@@ -32,6 +32,7 @@ const paths = {
   local:"M4 4h16v12H4ZM8 20h8m-4 0v-4",
   restore:"M3 4v6h6M3.4 10a9 9 0 1 1 1 7",
   clock:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2",
+  newPage:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6m-8 3v7m-3.5-3.5h7",
   edit:"M4 16 16 4l4 4L8 20H4Zm10-10 4 4",
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",expand:"M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",shrink:"M4 10h6V4m4 0v6h6m0 4h-6v6m-4 0v-6H4",
   plus:"M12 5v14M5 12h14", x:"m6 6 12 12M6 18 18 6", more:"M5 12h.2M12 12h.2M19 12h.2",
@@ -558,7 +559,7 @@ function agentControls(p) {
     <p>${esc(description(p,g))}</p><p class="sub">${esc(agentDescription(g))}</p>${g.provider?`<p class="sub">${esc(providerName(g.provider))} · ${esc(g.model)}</p>`:""}</div></div>
     ${g.role==="director"?guide:""}
     ${review?`<div class="reviewQuestion"><strong>R${review.num} · Read-only review for ${esc(label(p,review.asker))}</strong><p class="preserve">${esc(review.task)}</p></div>`:""}
-    ${g.can.reopen?`<button data-reopen="${id}">${g.provider?icon("restore")+" Reconnect agent":icon("terminal")+" Restart agent"}</button>`:""}
+    ${!p.closing&&g.can.reopen?`<button data-reopen="${id}">${icon("restore")} Reconnect agent</button>`:""}
     ${g.can.show?showAgent(p.id,g.id,g.shown):""}
     ${g.state==="failed"&&g.can.use_window?`<button data-window="${id}">Start in a Terminal window</button>`:""}
     ${g.provider?'<button data-prefs="2">Local model settings</button>':""}
@@ -730,13 +731,76 @@ function restoreButtons(p){
   one.title=p.why.restore||"Reopen and connect "+gone.map(g=>g.label).join(", ");
   $("#addAgent").classList.toggle("primary",one.hidden);
 }
-async function restore(all){
+// Reconnect one agent, one project or all projects with one decision.
+function reconnectList(all,project,agent){
+  return state.projects.filter(p=>all||p.id===project).flatMap(p=>
+    offline(p).filter(g=>!agent||g.id===agent).map(g=>({
+      project:p.id,name:p.name,closing:!!p.closing,id:g.id,label:g.label,kind:kind(p,g.id),
+      resume:!!g.can.pick_up,reason:g.why.pick_up||""
+    }))
+  );
+}
+function reconnectReason(a){
+  if(a.reason==="A local model keeps no conversation between turns.")return "Local model";
+  if(a.reason==="It has no earlier conversation here.")return "No saved conversation";
+  if(a.reason==="Its earlier conversation is no longer on this Mac.")return "No longer on this Mac";
+  return a.reason||"No saved conversation";
+}
+function askReconnect(list){
+  const box=$("#reconnect"), projects=new Set(list.map(a=>a.project));
+  const multiple=projects.size>1, one=list.length===1;
+  const saved=list.filter(a=>a.resume), fresh=list.filter(a=>!a.resume);
+  $("#reconnectScope").textContent=multiple?projects.size+" projects":list[0].name;
+  $("#reconnectTitle").textContent="Reconnect "+(one?list[0].label:list.length+" agents")+"?";
+  $("#pickUpLabel").textContent=saved.length===1?"Pick up the conversation":"Pick up conversations";
+  $("#pickUpDetail").textContent=one?"Keep what the agent worked out. Long chats use more of your plan.":"Keep what agents worked out. Long chats use more of your plan.";
+  $("#freshDetail").textContent=one?"The agent rereads the board and uses less of your plan.":"Each agent rereads the board and uses less of your plan.";
+  $("#freshEffect").textContent=saved.length===1?"If you start fresh, {{name}} won’t offer this chat again.":"If you start fresh, {{name}} won’t offer these chats again.";
+  const group=(title,rows)=>{
+    let last=null,html="";
+    for(const a of rows){
+      if(multiple&&last!==a.project)html+=`<h4>${esc(a.name)}</h4>`;
+      last=a.project;
+      html+=`<div class="resumeMember">${avatar(a.kind)}<div><b>${esc(a.label)}</b>
+        ${a.resume?"":`<span title="${esc(a.reason)}">${esc(reconnectReason(a))}</span>`}</div></div>`;
+    }
+    return `<section><h3 class="row">${title}<span class="count">${rows.length}</span></h3>${html}</section>`;
+  };
+  const detail=$("#reconnectList");
+  detail.hidden=!fresh.length;
+  detail.innerHTML=fresh.length?group("Can pick up",saved)+group("Will start fresh",fresh):"";
+  detail.scrollTop=0;
+  box.returnValue="";
+  show(box);
+  // Return must never restart a team just because the dialog opened.
+  $("#reconnectTitle").focus({preventScroll:true});
+  return new Promise(resolve=>box.addEventListener("close",()=>resolve(box.returnValue),{once:true}));
+}
+async function restore(all,agent){
   if(restoring)return;
+  const project=pick, controls=agent&&$("#agentControls");
   if(all)$("#sidebar").close();
-  restoring=true;restoreButtons(cur());
-  const r=all?await send("/api/restore-all"):await act("reopen");
-  restoring=false;restoreButtons(cur());
-  if(r?.problems?.length)toast(r.problems.join(" "));
+  const targets=()=>reconnectList(all,project,agent);
+  const list=targets();
+  if(!list.length||!$("#lost").hidden)return;
+  restoring=true;
+  restoreButtons(cur());
+  try{
+    let conversation="fresh";
+    if(list.some(a=>a.resume)){
+      conversation=await askReconnect(list);
+      if(!conversation||!$("#lost").hidden)return;
+      if(JSON.stringify(targets())!==JSON.stringify(list)){
+        toast("The agents or their conversations changed. Choose Reconnect again to review them.");
+        return;
+      }
+    }
+    const r=all?await send("/api/restore-all",{conversation}):await act("reopen",{agent,conversation},project);
+    if(r&&controls&&controls===$("#agentControls"))$("#sheet").close();
+    if(r?.problems?.length)toast(r.problems.join(" "));
+  }finally{
+    restoring=false;restoreButtons(cur());
+  }
 }
 // Browser only. The Mac app asks the same questions in native panels.
 async function quitDashboard(button){
@@ -1205,7 +1269,7 @@ function render(){
     if(displayed)drafts.set(displayed,{body:$("#notetext").value,to:pickedRecipient});
     displayed=pick;
     try{localStorage.setItem("project",pick)}catch{}
-    $("#sheet").close(); filter=""; $("#taskScroll").scrollTop=0;
+    $("#reconnect").close();$("#sheet").close(); filter=""; $("#taskScroll").scrollTop=0;
     $("#tasks details")?.removeAttribute("open");
   }
   sidebar(p);restoreButtons(p);
@@ -1284,6 +1348,7 @@ document.addEventListener("click",async e=>{
     b.disabled=true;const r=await send("/api/choose-folder");b.disabled=false;folderChosen(r?.path);
   }
   else if(b.id==="quit")await quitDashboard(b);
+  else if(d.conversation)$("#reconnect").close(d.conversation);
   else if(b.id==="restore"||b.id==="restoreAll")restore(b.id==="restoreAll");
   else if(b.id==="addAgent")addAgent(p);
   else if(d.prefs!==undefined){$("#sidebar").close();openPrefs(+d.prefs)}
@@ -1322,7 +1387,7 @@ document.addEventListener("click",async e=>{
   else if(d.agent)agentSheet(p,p.agents[d.agent]);
   else if(b.id==="prev"||b.id==="next")$("#clock").scrollBy({left:(b.id==="prev"?-1:1)*($(".face").offsetWidth+12),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
   else if(d.give)sheetAction("control",{to:d.give});
-  else if(d.reopen)sheetAction("reopen",{agent:d.reopen});
+  else if(d.reopen)restore(false,d.reopen);
   else if(b.id==="addTask")editTask(p);
   else if(d.edit)editTask(p,p.todos.find(t=>t.num===+d.edit));
   else if(d.drop){
@@ -1411,7 +1476,7 @@ $("#notetext").addEventListener("keydown",e=>{
 function listen(){
   const es=new EventSource("/api/events");
   es.onmessage=e=>{state=JSON.parse(e.data);at=Date.now();$("#lost").hidden=true;render()};
-  es.onerror=()=>{$("#lost").hidden=false;es.close();setTimeout(listen,1500)};
+  es.onerror=()=>{$("#lost").hidden=false;$("#reconnect").close();es.close();setTimeout(listen,1500)};
 }
 // The Mac window reads state and calls these three functions.
 Object.assign(window,{folderChosen,approvalAnswered,selectProject});
@@ -1628,6 +1693,43 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
 .stack .muted{color:var(--muted);font-weight:400}
 .error{padding:10px 12px;border-radius:9px;color:var(--red);background:var(--dangerFill);overflow-wrap:anywhere;font-size:13px;margin-top:12px}
 .info{background:var(--soft);padding:13px;border-radius:11px;max-height:35vh;overflow:auto}
+/* Conversations belong to individual agents, even when the choice covers several projects. */
+#reconnect{width:min(586px,94vw);max-height:94vh;padding:23px}
+#reconnect header{margin-bottom:16px;align-items:flex-start}
+#reconnectScope{font-size:12.5px;font-weight:600;color:var(--accentUI);overflow-wrap:anywhere;margin-bottom:3px}
+#reconnectTitle{font-size:22px;letter-spacing:-.55px;outline:none}
+#reconnectList{display:grid;grid-template-columns:1fr 1.16fr;max-height:min(43vh,324px);margin:0 0 16px;
+  padding:12px 15px;border:1px solid var(--line);border-radius:13px;background:var(--bg);scrollbar-gutter:stable}
+#reconnectList section+section{border-left:1px solid var(--line);padding-left:16px}
+#reconnectList section:first-child{padding-right:13px}
+#reconnectList h3{font-size:13px;gap:7px}
+#reconnectList section:first-child .count{background:var(--tint);color:var(--accentUI)}
+#reconnectList h4{margin:11px 0 0;font-size:12px;color:var(--muted);font-weight:575;overflow-wrap:anywhere}
+.resumeMember{display:flex;align-items:center;gap:8px;line-height:1.25;font-size:13px;margin-top:8px;overflow-wrap:anywhere}
+.resumeMember .avatar{width:25px;height:25px;border-radius:8px}
+.resumeMember b{font-weight:600}
+.resumeMember div span{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+.resumeChoice{width:100%;padding:13px 14px;gap:13px;text-align:left;border-radius:13px;white-space:normal}
+.resumeChoice+.resumeChoice{margin-top:9px}
+.resumeChoice strong{font-size:15px;font-weight:640;letter-spacing:-.2px}
+.resumeChoice .grow>span{display:block;font-size:13px;color:var(--muted);font-weight:440;margin-top:3px;line-height:1.35}
+.resumeChoice .resumeMark{flex:none;width:37px;height:37px;display:grid;place-items:center;color:var(--accentUI);background:var(--tint);border-radius:11px}
+.resumeChoice .resumeMark svg{width:21px;height:21px}
+.resumeChoice[data-conversation="fresh"] .resumeMark{color:var(--amber);background:var(--cream)}
+.resumeChoice [data-icon="right"]{color:var(--muted)}
+#reconnect .resumeChoice:hover:enabled,#reconnect .resumeChoice:focus-visible{border-color:var(--focus);background:var(--soft)}
+#reconnect footer{margin-top:16px;gap:22px}
+#freshEffect{margin-right:auto;line-height:1.4;font-size:12.5px}
+@media(max-height:700px){
+  #reconnect{padding:18px 21px}
+  #reconnect header,#reconnectList{margin-bottom:12px}
+  #reconnectList{padding-block:10px;max-height:calc(94vh - 306px)}
+  #reconnectList h4{margin-top:8px}
+  .resumeMember{margin-top:6px}
+  .resumeMember .avatar{width:23px;height:23px}
+  .resumeChoice{padding-block:11px}
+  #reconnect footer{margin-top:12px}
+}
 /* Keep the project and the decision visible while a long team list scrolls. */
 #sheet:has(#removal){width:494px;max-height:94vh}
 #removal{gap:15px}
@@ -2200,6 +2302,25 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
     </div>
   </form>
   <p class="error" role="alert" hidden></p>
+</dialog>
+<dialog id="reconnect" aria-labelledby="reconnectTitle" aria-describedby="reconnectScope">
+  <header class="row">
+    <div class="grow"><p id="reconnectScope"></p><h2 id="reconnectTitle" tabindex="-1" autofocus></h2></div>
+    <button class="ghost mini" data-close data-icon="x" aria-label="Close"></button>
+  </header>
+  <div id="reconnectList" class="scroll" role="region" tabindex="0" aria-label="Conversation availability" hidden></div>
+  <button class="resumeChoice" data-conversation="pick_up">
+    <span class="resumeMark" data-icon="chat"></span>
+    <span class="grow"><strong id="pickUpLabel"></strong>
+      <span id="pickUpDetail"></span></span>
+    <span data-icon="right"></span>
+  </button>
+  <button class="resumeChoice" data-conversation="fresh" aria-describedby="freshEffect">
+    <span class="resumeMark" data-icon="newPage"></span>
+    <span class="grow"><strong>Start fresh</strong><span id="freshDetail"></span></span>
+    <span data-icon="right"></span>
+  </button>
+  <footer class="row"><p class="sub grow" id="freshEffect"></p><button data-close>Cancel</button></footer>
 </dialog>
 <dialog id="sheet" aria-labelledby="heading">
   <header class="row"><h2 class="grow" id="heading"></h2><button class="ghost mini" data-close data-icon="x" aria-label="Close"></button></header>
