@@ -369,6 +369,7 @@ class LocalAgent:
         except (OSError, Refused):
             pass
         with self.b.cond:
+            extra = ("\nThe owner's rules for every project. Follow them, but what the owner asks for in this project comes first:\n" + self.b.rules() + "\n" if self.b.rules() else "") + extra
             name = self.b.name(self.pid, self.id)      # the owner can rename it at any time
         return RULES % {"label": name, "id": self.id, "root": files.root, "how": LOOK if look else WORK, "extra": extra}
 

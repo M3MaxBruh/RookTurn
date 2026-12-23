@@ -39,6 +39,8 @@ The first time, the app asks for your name (optional), checks your accounts, loo
 
 It starts dark. Choose Light or Match my Mac under Appearance in Settings.
 
+**My rules for every project**, also in Settings, is for what all your agents should follow, such as which kind of agent does which work.
+
 ## Add your accounts
 
 RookTurn has no accounts or sign-in of its own. It starts each maker's own command-line tool, and you sign in with that tool. Your password and sign-in never pass through RookTurn.

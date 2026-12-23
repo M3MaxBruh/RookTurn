@@ -23,6 +23,22 @@ def sweep(tmp):
             try: os.kill(p["pid"], signal.SIGKILL)
             except OSError: pass
 
+def left(tmp):
+    """Each process of one test that still runs, with its state, its parent and its command, so that a failure explains itself."""
+    rows = [l.split(None, 5) for l in subprocess.run(["/bin/ps", "-axww", "-o", "pid=,ppid=,stat=,etime=,tty=,command="], capture_output=True, text=True).stdout.splitlines()]
+    ours = {r[0] for r in rows if len(r) == 6 and tmp in r[5]}
+    while True:      # and what those started
+        more = {r[0] for r in rows if len(r) > 5 and r[1] in ours} - ours
+        if not more: break
+        ours |= more
+    return "\nStill running:\n" + ("\n".join("  id %s, parent %s, state %s, for %s, on %s: %s" % tuple(r) for r in rows if r[0] in ours) or "  nothing")
+
+def tried(tmp, r):
+    """An answer to a removal, which says what is left if it did not work."""
+    if not r.get("removed"): r["left"] = left(tmp)
+    return r
+def why(r): return "%s%s" % ({k: v for k, v in r.items() if k not in ("left", "plan")}, r.get("left", ""))
+
 class Closing(B.Flow):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(); self.term = Path(self.tmp) / "term"; self.data = Path(self.tmp) / "data"; self.addCleanup(self.stop)
@@ -50,7 +66,7 @@ class Closing(B.Flow):
         return pid
     def open(self, pid): return terminals.find(self.data / "launch", pid)
     def plan(self, pid): return post("/api/act/removal-plan", project=pid)
-    def remove(self, pid, **a): return post("/api/act/remove", project=pid, **a)
+    def remove(self, pid, **a): return tried(self.tmp, post("/api/act/remove", project=pid, **a))
     def windows(self): return len(list(self.term.glob("window-*.json")))
     def actions(self, plan): return {a["id"]: a["action"] for a in plan["agents"]}
 
@@ -62,7 +78,7 @@ class Closing(B.Flow):
         for bad in ("", self.plan(two)["token"]):                                                         # nothing confirmed, or confirmed for another project
             r = self.remove(one, close=True, token=bad); self.assertTrue(r["changed"]); self.assertFalse(r["removed"]); self.assertEqual(r["plan"]["token"], p["token"])
         self.assertEqual((len(self.open(one)), self.windows()), (2, 4))
-        r = self.remove(one, close=True, token=p["token"]); self.assertTrue(r["removed"], r); self.assertEqual({x["id"]: x["result"] for x in r["results"]}, {"claude": "closed", "codex": "closed"})
+        r = self.remove(one, close=True, token=p["token"]); self.assertTrue(r["removed"], why(r)); self.assertEqual({x["id"]: x["result"] for x in r["results"]}, {"claude": "closed", "codex": "closed"})
         self.assertEqual((self.open(one), self.open(two), self.windows()), ([], other, 2)); self.assertEqual(list(every()), [two])
         self.assertTrue(all(a["state"] in ("listening", "working") for a in every()[two]["agents"].values()))
 
@@ -75,7 +91,7 @@ class Closing(B.Flow):
     def test_refused_by_macos(self):
         pid = self.new("claude", "codex"); (self.term / "deny").touch(); p = self.plan(pid); before = self.open(pid)
         self.assertIn("System Settings", self.remove(pid, close=True, token=p["token"])["error"]); self.assertEqual(self.open(pid), before)
-        self.assertFalse(every()[pid]["closing"]); (self.term / "deny").unlink(); self.assertTrue(self.remove(pid, close=True, token=p["token"])["removed"])
+        self.assertFalse(every()[pid]["closing"]); (self.term / "deny").unlink(); r = self.remove(pid, close=True, token=p["token"]); self.assertTrue(r["removed"], why(r))
 
     def test_one_will_not_close(self):
         (self.term / "stubborn-codex").touch(); pid = self.new("claude", "codex"); p = self.plan(pid)
@@ -93,14 +109,14 @@ class Closing(B.Flow):
         idle = next(s for s in self.open(pid) if s["agent"] == "claude"); shell = terminals.below(terminals.processes(), idle["pid"])[0]
         w = next(json.loads(f.read_text()) for f in self.term.glob("window-*.json") if json.loads(f.read_text())["tty"] == idle["tty"])
         self.assertEqual(next(s for s in terminals.find(self.data / "launch", pid, dict(terminals.processes()) | {999999: {"pid": 999999, "ppid": shell, "uid": os.getuid(), "tty": idle["tty"], "start": "x", "command": "vim"}}) if s["agent"] == "claude")["use"], "other")
-        r = self.remove(pid, close=True, token=p["token"]); self.assertTrue(r["removed"]); self.assertEqual((self.windows(), self.open(pid)), (0, [])); self.assertTrue(w)
+        r = self.remove(pid, close=True, token=p["token"]); self.assertTrue(r["removed"], why(r)); self.assertEqual((self.windows(), self.open(pid)), (0, [])); self.assertTrue(w)
 
     def test_quitting_closes_ordinary_windows(self):
         one, two = self.new("claude", "codex"), self.new("codex", "claude"); (self.term / "deny").touch(); r = post("/api/end-all"); self.assertEqual(len(r["stuck"]), 4); self.assertIn("System Settings", r["stuck"][0]); self.assertEqual(self.windows(), 4)
         (self.term / "deny").unlink(); (self.term / "quit-claude").touch(); self.assertTrue(until(lambda: sum(s["use"] == "idle" for s in self.open(one) + self.open(two)) == 2)); self.assertEqual(post("/api/end-all"), {"stuck": []}); self.assertEqual((self.windows(), self.open(one) + self.open(two)), (0, []))
 
     def test_simple_removal(self):
-        pid = self.new("claude", "codex"); p = self.plan(pid); r = self.remove(pid, close=True, token=p["token"]); self.assertTrue(r["removed"], r)
+        pid = self.new("claude", "codex"); p = self.plan(pid); r = self.remove(pid, close=True, token=p["token"]); self.assertTrue(r["removed"], why(r))
         self.assertIn("no longer on the board", self.plan(pid)["error"]); self.assertIn("no longer on the board", self.remove(pid)["error"])
         pid = self.new("claude", "codex"); [(self.term / ("quit-" + a)).touch() for a in ("claude", "codex")]
         self.assertTrue(until(lambda: self.plan(pid)["can"]["remove"], 8)); self.assertTrue(self.remove(pid)["removed"]); self.assertEqual(self.windows(), 2)      # windows stay unless he asks

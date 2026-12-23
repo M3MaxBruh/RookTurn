@@ -8,6 +8,8 @@ Your opening message says who you are and gives your id, such as `claude` or `co
 
 {{GOAL}}
 
+{{RULES}}
+
 ## The clock
 
 The board works like a chess clock. One agent has control at a time, and only that one changes files in this folder.

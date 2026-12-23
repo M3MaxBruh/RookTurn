@@ -5,7 +5,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
 import test_board as B
 from test_board import post
-from test_terminals import every, until, sweep, FAKE
+from test_terminals import every, until, sweep, tried, why, FAKE
 import shell, terminals
 
 class Hidden(B.Flow):
@@ -25,7 +25,7 @@ class Hidden(B.Flow):
         return pid
     def up(self, pid): return all(a["state"] in ("listening", "working") and a["can"]["show"] for a in every()[pid]["agents"].values())
     def open(self, pid): return terminals.find(self.data / "launch", pid)
-    def remove(self, pid): p = post("/api/act/removal-plan", project=pid); return p, post("/api/act/remove", project=pid, close=True, token=p["token"])
+    def remove(self, pid): p = post("/api/act/removal-plan", project=pid); return p, tried(self.tmp, post("/api/act/remove", project=pid, close=True, token=p["token"]))
     def show(self, pid, agent, rows=33, cols=101):
         """Do what Terminal does with the script that Show opens. Returns the window's end of its terminal."""
         n = len(self.opened()); self.assertEqual(post("/api/act/show", project=pid, agent=agent), {"ok": True}); self.assertEqual(len(self.opened()), n + 1); child, fd = pty.fork()
@@ -47,7 +47,7 @@ class Hidden(B.Flow):
     def test_no_windows_and_only_its_own_end(self):
         one, two = self.new("claude", "codex"), self.new("codex", "claude"); a = every()[one]["agents"]["claude"]; self.assertEqual((a["hidden"], a["shown"], a["can"]["show"], a["can"]["use_window"]), (True, False, True, False)); self.assertEqual(self.opened(), [])
         self.assertEqual([s["hidden"] for s in self.open(one)], [True, True]); self.assertEqual(oct((self.data / "run").stat().st_mode & 0o777), "0o700"); other = self.open(two)
-        p, r = self.remove(one); self.assertEqual((p["windows"], p["can"], [(x["action"], x["hidden"]) for x in p["agents"]]), (0, {"close": True, "remove": False}, [("close", True)] * 2)); self.assertTrue(r["removed"], r); self.assertEqual([x["result"] for x in r["results"]], ["closed", "closed"])
+        p, r = self.remove(one); self.assertEqual((p["windows"], p["can"], [(x["action"], x["hidden"]) for x in p["agents"]]), (0, {"close": True, "remove": False}, [("close", True)] * 2)); self.assertTrue(r["removed"], why(r)); self.assertEqual([x["result"] for x in r["results"]], ["closed", "closed"])
         self.assertEqual((self.open(one), self.open(two)), ([], other)); self.assertTrue(until(lambda: not list((self.data / "run").glob("%d-*" % one)))); self.assertTrue(self.up(two))
 
 
@@ -105,7 +105,7 @@ class Hidden(B.Flow):
 
     def test_a_window_outlives_the_app(self):
         pid = self.new("claude", "codex"); child, fd = self.show(pid, "claude"); self.assertIn(b"I am claude", self.read(fd, b"I am claude")); self.srv.kill(); self.srv.wait(); os.write(fd, b"still here\r"); self.assertIn(b"You said still here", self.read(fd, b"You said still here")); self.boot(); self.assertTrue(until(lambda: every()[pid]["agents"]["claude"]["shown"]))      # a window stays, too
-        said = []; t = B.threading.Thread(target=lambda: said.append(self.read(fd, b"It has ended", 20))); t.start(); p, r = self.remove(pid); t.join(); self.assertEqual(p["windows"], 1); self.assertEqual([(x["id"], x["result"]) for x in r["results"]], [("claude", "window_left"), ("codex", "closed")]); self.assertTrue(r["removed"]); self.assertIn(b"It has ended", said[0])
+        said = []; t = B.threading.Thread(target=lambda: said.append(self.read(fd, b"It has ended", 20))); t.start(); p, r = self.remove(pid); t.join(); self.assertEqual(p["windows"], 1); self.assertEqual([(x["id"], x["result"]) for x in r["results"]], [("claude", "window_left"), ("codex", "closed")], why(r)); self.assertTrue(r["removed"], why(r)); self.assertIn(b"It has ended", said[0])
 
     def test_quitting_ends_them_all(self):
         one, two = self.new("claude", "codex"), self.new("codex", "claude"); (self.term / "screen-codex").write_text("x"); c = B.Agent(one, "claude"); self.addCleanup(lambda: (c.p.kill(), c.p.wait(), c.p.stdout.close(), c.p.stdin.close()))

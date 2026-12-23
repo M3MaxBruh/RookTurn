@@ -44,8 +44,9 @@ class Local(unittest.TestCase):
 
     # ---------- files ----------
     def test_rules_come_from_the_project(self):
-        me = mock.MagicMock(pid=1, id="local-1"); me.b.name.return_value = "Atlas"; f = L.Files(str(self.dir)); rules = lambda: next(c.rules(me, f, None) for c in vars(L).values() if hasattr(c, "rules")); a = self.dir / "AGENTS.md"; a.unlink(missing_ok=True)
+        me = mock.MagicMock(pid=1, id="local-1"); me.b.name.return_value = "Atlas"; me.b.rules.return_value = ""; f = L.Files(str(self.dir)); rules = lambda: next(c.rules(me, f, None) for c in vars(L).values() if hasattr(c, "rules")); a = self.dir / "AGENTS.md"; a.unlink(missing_ok=True)
         a.write_text("Use tabs\n%s\nboard rules\n%s\nBe kind" % L.MARKS); self.assertIn("Use tabs", rules()); self.assertIn("Be kind", rules()); self.assertNotIn("board rules", rules())
+        self.assertNotIn("every project", rules()); me.b.rules.return_value = "Pictures go to 100% Codex"; self.assertIn("in this project comes first:\nPictures go to 100% Codex\n", rules()); me.b.rules.return_value = ""
         out = Path(self.tmp) / "private.md"; out.write_text("private words"); a.unlink(); a.symlink_to(out); self.assertNotIn("private words", rules()); a.unlink(); (self.dir / ".env").write_text("K=1234"); a.symlink_to(self.dir / ".env"); self.assertNotIn("K=1234", rules())
 
     def test_files_stay_inside(self):

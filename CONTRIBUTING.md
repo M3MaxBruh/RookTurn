@@ -15,6 +15,8 @@ TEST_TIMES=1 tools/test.sh      # also shows how long each one took
 
 Always run tests through `tools/test.sh`. Each test gets its own port and data folder. The tests use stand-ins for the agents and the models, so they need no account and spend nothing. They never use your real board.
 
+The tests that open and close windows (`test_terminals.py`, `test_hidden.py`, `test_window.py`) can fail now and then on a busy Mac. Run that one again by itself. If it still fails, open an issue with its whole output, your macOS and Python versions, and what else was running. When a window does not close, the output lists each process that was left; take out anything personal, such as your user name in a path.
+
 To see the page with made-up data, run `python3 tools/preview.py`. It needs no agents and changes nothing.
 
 To try the whole app, also next to one you are using, build it and open a test copy:

@@ -186,6 +186,11 @@ class Sample:
             if len(name) > 40:
                 raise Refused("A name can have 40 characters at most.")
             s["setup"]["owner_name"] = name
+        elif path == "/api/setup/rules":
+            text = "\n".join(line.rstrip() for line in str(d.get("rules") or "").splitlines()).strip()
+            if len(text) > 1000:
+                raise Refused("Your rules can have 1,000 characters at most. These have %s." % format(len(text), ","))
+            s["setup"]["rules"] = text
         elif path == "/preview/answer":
             return self.answer(d)
         elif path == "/api/act/show" or path == "/api/act/use-window":

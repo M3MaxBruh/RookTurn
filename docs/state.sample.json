@@ -34,16 +34,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798064400.07361,
-     "started": 1798064402.07361
+     "created": 1798066539.862429,
+     "started": 1798066541.862429
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798064400.07361,
-     "started": 1798064401.07361
+     "created": 1798066539.862429,
+     "started": 1798066540.862429
     }
    ],
    "roster": [
@@ -466,7 +466,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798064430.07361
+     "answered": 1798066569.862429
     }
    ],
    "approvals": [],
@@ -491,7 +491,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798059090.07361
+     "created": 1798061229.862429
     },
     {
      "id": 2,
@@ -501,7 +501,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798063590.07361
+     "created": 1798065729.862429
     },
     {
      "id": 3,
@@ -511,7 +511,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798063890.07361
+     "created": 1798066029.862429
     },
     {
      "id": 4,
@@ -521,7 +521,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798063990.07361
+     "created": 1798066129.862429
     },
     {
      "id": 5,
@@ -531,7 +531,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798064090.07361
+     "created": 1798066229.862429
     },
     {
      "id": 6,
@@ -541,7 +541,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798064190.07361
+     "created": 1798066329.862429
     },
     {
      "id": 9,
@@ -551,7 +551,7 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798064290.07361
+     "created": 1798066429.862429
     },
     {
      "id": 10,
@@ -561,7 +561,7 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798064340.07361
+     "created": 1798066479.862429
     },
     {
      "id": 11,
@@ -571,7 +571,7 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798064400.07361
+     "created": 1798066539.862429
     },
     {
      "id": 12,
@@ -581,7 +581,7 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798064400.07361
+     "created": 1798066539.862429
     }
    ]
   },
@@ -734,7 +734,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798064190.07361
+     "created": 1798066329.862429
     },
     {
      "id": 8,
@@ -744,14 +744,15 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798064290.07361
+     "created": 1798066429.862429
     }
    ]
   }
  ],
  "setup": {
   "done": true,
-  "owner_name": "Robin"
+  "owner_name": "Robin",
+  "rules": "Pictures and page design go to Codex.\nAsk me before adding a new dependency."
  },
  "accounts": [
   {

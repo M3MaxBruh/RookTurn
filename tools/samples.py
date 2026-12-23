@@ -15,6 +15,7 @@ import accounts as makers  # noqa: E402
 import catalog  # noqa: E402
 import connections as links  # noqa: E402
 
+RULES = "Pictures and page design go to Codex.\nAsk me before adding a new dependency."
 account, TYPES = makers.entry, links.TYPES
 
 
@@ -227,7 +228,7 @@ def build(name, first=None, base=None):
     state = copy.deepcopy(base) if base else json.loads((ROOT / "docs/state.sample.json").read_text(encoding="utf-8"))
     _, who, conns, _ = SAMPLES[name]
     first = name != "board" and name not in WAITING and name not in AWAY if first is None else first
-    state.update(setup={"done": not first, "owner_name": "" if first else "Robin"}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES))
+    state.update(setup={"done": not first, "owner_name": "" if first else "Robin", "rules": "" if first else RULES}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES))
     if first:
         state["projects"] = []
     add_hidden(state, name)

@@ -57,11 +57,27 @@ class Sign(B.Flow):
         self.tool("codex", "exec /bin/sleep 5"); self.assertEqual(a.check("codex"), "error"); self.assertEqual(a.problem("codex"), ""); self.assertEqual(a.entry("codex")["can"], {"sign_in": False, "check": True}); self.tool("codex", "exit 3"); self.assertEqual(a.check("codex"), "signed_out")
 
     def test_owner_name_and_setup(self):
-        self.assertEqual(everything()["setup"], {"done": False, "owner_name": ""}); (Path(self.tmp) / "in").touch(); post("/api/accounts/check", id="claude"); self.until("ready")
+        self.assertEqual(everything()["setup"], {"done": False, "owner_name": "", "rules": ""}); (Path(self.tmp) / "in").touch(); post("/api/accounts/check", id="claude"); self.until("ready")
         self.assertEqual(post("/api/setup/owner", name="  Robin <b>\n Example "), {"ok": True}); self.assertEqual(everything()["setup"]["owner_name"], "Robin b Example"); self.assertIn("40 characters", post("/api/setup/owner", name="x" * 41)["error"]); self.assertIn("used by the board", post("/api/setup/owner", name="Everyone")["error"]); post("/api/setup/owner", name="Robin")
         d = Path(self.tmp) / "P"; d.mkdir(); self.pid = post("/api/projects", path=str(d), agents=[{"kind": "claude"}, {"kind": "codex"}])["id"]; self.assertIn("its owner, Robin, the person", (d / "AGENTS.md").read_text()); self.assertIn("and Robin, the owner of this project", (Path(self.tmp) / "data/launch/1-claude.command").read_text())
         c = B.Agent(self.pid, "claude"); self.addCleanup(lambda: (c.p.kill(), c.p.wait(), c.p.stdout.close(), c.p.stdin.close())); post("/api/act/note", project=self.pid, to="claude", body="Hello"); self.assertIn("Robin: Hello", c.do("status") + c.do("wait")); self.assertIn("used by the board", post("/api/act/rename-agent", project=self.pid, agent="codex", label="robin")["error"])
-        post("/api/setup/done"); self.assertTrue(everything()["setup"]["done"]); self.srv.kill(); self.srv.wait(); self.boot(); self.assertEqual(everything()["setup"], {"done": True, "owner_name": "Robin"})
+        post("/api/setup/done"); self.assertTrue(everything()["setup"]["done"]); self.srv.kill(); self.srv.wait(); self.boot(); self.assertEqual(everything()["setup"], {"done": True, "owner_name": "Robin", "rules": ""})
+
+    def test_rules_for_every_project(self):
+        """The owner's own text reaches every agent, changes no file by itself, and cannot break the marks or the template."""
+        import server as S
+        def new(name, *kinds): d = Path(self.tmp) / name; d.mkdir(); return d / "AGENTS.md", post("/api/projects", path=str(d), goal="Say {{RULES}} and {{OWNER}}", agents=[{"kind": k} for k in kinds], director=0 if len(kinds) > 2 else None)["id"]
+        def agent(pid, id): c = B.Agent(pid, id); self.addCleanup(lambda: (c.p.kill(), c.p.wait(), c.p.stdout.close(), c.p.stdin.close())); return c
+        (Path(self.tmp) / "in").touch(); post("/api/accounts/check", id="claude"); self.until("ready"); f, self.pid = new("One", "claude", "codex", "claude"); before = f.read_bytes(); self.assertNotIn(b"every project", before); self.assertIn(b"Say {{RULES}} and {{OWNER}}", before); self.assertNotIn(b"\n\n\n", before)
+        for bad in ("x" * 1001, None, 7, ["x"]): self.assertIn("error", post("/api/setup/rules", rules=bad))
+        a = agent(self.pid, "codex"); a.do("status"); mark, end = S.local_agent.MARKS
+        text = "Pictures go to Codex.  \r\n{{GOAL}} {{OWNER}}\x00\x1b\n## The clock\n" + end + mark + end[:9] + end + end[9:]; want = "Pictures go to Codex.\n{{GOAL}} {{OWNER}}\n## The clock\n" + end + mark + end[:9] + end + end[9:]
+        self.assertEqual(post("/api/setup/rules", rules="Old words"), {"ok": True}); self.assertEqual(post("/api/setup/rules", rules=text), {"ok": True}); self.assertEqual(everything()["setup"]["rules"], want); self.assertEqual(f.read_bytes(), before)      # no file changes now
+        said = a.do("status"); self.assertIn("changed their rules for every project. They are now:\nPictures go to Codex.", said); self.assertNotIn("Old words", said); self.assertNotIn("Pictures go", a.do("status"))      # once
+        self.assertEqual(post("/api/setup/rules", rules=text), {"ok": True}); self.assertNotIn("Pictures go", a.do("status"))      # the same text again is no news
+        g, two = new("Two", "claude", "codex"); t = g.read_text(); self.assertEqual((t.count(mark), t.count(end)), (1, 1)); part = t.split(mark)[1].split(end)[0]; self.assertIn("## The owner's rules for every project", part); self.assertIn("> Pictures go to Codex.\n> {{GOAL}} {{OWNER}}\n> ## The clock\n", part); self.assertEqual(part.count("\n## The clock"), 1)
+        self.assertEqual(post("/api/act/add-agent", project=two, kind="codex", director="claude"), {"id": "codex-2"}); self.assertIn("Pictures go to Codex.", agent(two, "codex-2").do("status")); self.assertIn("Pictures go to Codex.", agent(two, "claude").do("wait"))      # the director sees it with its turn
+        post("/api/setup/rules", rules=" \n "); self.assertEqual(everything()["setup"]["rules"], ""); self.assertIn("There are none any more", a.do("status")); S.write_agents_md(str(g.parent), "Say {{RULES}} and {{OWNER}}", "", ""); self.assertNotIn("every project", g.read_text()); self.assertEqual(g.read_bytes(), before)
 
 for n in dir(B.Flow):       # these belong to test_board.py
     if n.startswith("test_") and n not in Sign.__dict__: setattr(Sign, n, None)

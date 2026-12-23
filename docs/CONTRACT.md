@@ -137,7 +137,7 @@ Any agent can be removed, as long as two remain and it is not in the middle of a
 
 Four top-level fields, next to `projects`:
 
-    "setup": {"done": false, "owner_name": ""},
+    "setup": {"done": false, "owner_name": "", "rules": ""},
     "accounts": [...], "connections": [...], "connection_types": [...]
 
 ### First run
@@ -150,6 +150,16 @@ Show setup while `setup.done` is false, and let it be opened again later. Every 
 4. **First project.** It needs two agents, and they can be the same kind or the same local model twice.
 
 `POST /api/setup/owner` with `name` (40 characters at most, `""` clears it). `POST /api/setup/done` with `{}`.
+
+### My rules for every project
+
+`setup.rules` is the owner's own text, `""` for none. It can have line breaks. Every agent in every project gets it as the owner's rules, such as who should do which work.
+
+`POST /api/setup/rules` with `rules`, a string of 1,000 characters at most (`[...text].length`, since an emoji counts as one). `""` clears it. Spaces at the ends of lines and
+characters that cannot be shown are taken out, so show `setup.rules` after saving. A text that is too long is refused with `{"error": "..."}`, never cut. None of the agents' board tools can change it.
+
+When it takes effect, to say next to the field: agents hear about a change the next time they use the board, and nobody is interrupted for it. No file changes at that moment. The rules part of AGENTS.md has the
+new text the next time a project starts or its agents reconnect. Local models have it from their next turn. A director also sees it at each of its turns, when it gives out work.
 
 Links to other sites are ordinary `https` links with `target="_blank"`. The Mac window opens them in the default browser.
 

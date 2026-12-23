@@ -57,6 +57,9 @@ LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and 
 LEAN = ("Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. Keep the most powerful members, yourself included, "
         "for what the others cannot do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.")
 
+NEW_RULES = "The owner changed their rules for every project."
+RULES_LIMIT = 1000      # characters in the owner's own rules for every project
+
 DEFAULT_CONFIG = {
     "claude_command": "claude",
     "claude_args": [],
@@ -191,6 +194,28 @@ class Board:
         for p in self.q("SELECT id FROM projects WHERE archived=0"):
             self.tell(p["id"], "The owner of this project goes by %s." % name if name else "The owner of this project no longer gives a name.")
         self.changed()
+
+    def rules(self):
+        """The owner's own rules for every project, or "" for none."""
+        return self.setting("owner_rules") or ""
+
+    def set_rules(self, text):
+        """No file is rewritten here: AGENTS.md has them from the next start or reconnect, and until then the board passes them on."""
+        text = "\n".join("".join(ch for ch in line.expandtabs(4) if ch.isprintable()).rstrip() for line in str(text or "").splitlines()).strip()
+        if len(text) > RULES_LIMIT:
+            raise BoardError("Your rules can have %s characters at most. These have %s." % (format(RULES_LIMIT, ","), format(len(text), ",")))
+        if text == self.rules():
+            return
+        self.set_setting("owner_rules", text)
+        for p in self.q("SELECT id FROM projects WHERE archived=0"):
+            for a in self.team(p["id"]):
+                if a["kind"] != "local":      # a local model reads them at each turn
+                    self.run("DELETE FROM inbox WHERE project=? AND agent=? AND delivered=0 AND body LIKE ?", p["id"], a["id"], NEW_RULES + "%")      # only the newest counts
+                    self.post(p["id"], a["id"], NEW_RULES + (" They are now:\n" + text if text else " There are none any more."), wakes=False)
+        self.changed()
+
+    def rules_line(self):
+        return "\nThe owner's rules for every project:\n" + self.rules() if self.rules() else ""
 
     def changed(self):
         self.version += 1
@@ -641,7 +666,7 @@ class Board:
                 partner = self.name(pid, next(a for a in pair if a != agent))
                 head, tail = "YOUR TURN: planning message %d of %d, with %s. " % (n, PLAN_TURNS, partner), "call done with a message of %d characters or fewer" % PLAN_CHARS
                 if d == agent:
-                    lines.append(head + "You direct this team. Look over the folder, put To Dos for the whole team on the board with add_todos, each with its owner, then " + tail + ". You take control when planning ends. " + LEAN)
+                    lines.append(head + "You direct this team. Look over the folder, put To Dos for the whole team on the board with add_todos, each with its owner, then " + tail + ". You take control when planning ends. " + LEAN + self.rules_line())
                 elif d:
                     lines.append(head + "%s directs this team and writes the To Dos. Look over the folder, then %s: agree, or say what is missing or wrong. Leave the To Dos as they are." % (self.name(pid, d), tail))
                 else:
@@ -654,7 +679,7 @@ class Board:
                 lines.append("Planning is between %s and %s. Call wait; you will be woken when there is work for you." % tuple(self.name(pid, a) for a in pair))
         elif p["turn"] == agent:
             if d == agent:
-                lines.append("YOU HAVE CONTROL, and you direct this team. Work your own To Dos one at a time (start_todo, do the work, finish_todo), or give a To Do to a member with add_todos or edit_todo and call done with to set to that member's id. Only the one with control works, and members hand back to you. Check their work before you build on it." + (" " + LEAN if self.member(pid, agent)["kind"] == "local" else ""))      # the others have that rule in AGENTS.md
+                lines.append("YOU HAVE CONTROL, and you direct this team. Work your own To Dos one at a time (start_todo, do the work, finish_todo), or give a To Do to a member with add_todos or edit_todo and call done with to set to that member's id. Only the one with control works, and members hand back to you. Check their work before you build on it." + (" " + LEAN if self.member(pid, agent)["kind"] == "local" else self.rules_line()))      # the others have LEAN in AGENTS.md, and a local model has the owner's rules in its instructions
             elif d:
                 lines.append("YOU HAVE CONTROL. %s directs this team. Work your To Dos one at a time (start_todo, do the work, finish_todo), then call done to hand back with what you did and how you checked it." % self.name(pid, d))
             else:
@@ -1303,6 +1328,8 @@ class Board:
         if boss and boss != "new":
             boss = self.member(pid, boss)["id"]
         aid = self.enroll(pid, c)
+        if self.rules() and self.member(pid, aid)["kind"] != "local":      # AGENTS.md may be from before they were written
+            self.post(pid, aid, self.rules_line().strip(), wakes=False)
         self.appoint(pid, aid if boss == "new" else boss or before)
         self.replan(p)
         self.team_changed(pid, "The owner added %s." % self.name(pid, aid), before)
@@ -1496,7 +1523,7 @@ class Board:
                         "looks": [{k: x[k] for k in ("num", "asker", "agent", "task", "created", "started")} for x in self.looks(pid)],
                         "todos": todos, "decisions": decisions, "errands": errands, "approvals": waiting, "settled": settled,
                         "messages": self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)})
-        return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner()},
+        return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
                 "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
 
 
@@ -1542,7 +1569,19 @@ def load_config():
     return cfg
 
 
-def write_agents_md(folder, goal, owner=""):
+def rules_text(goal, owner="", rules=""):
+    """What stands between the marks. What the owner wrote is put in once and never read again for placeholders, and it cannot hold a mark."""
+    said = {"OWNER": owner + ", " if owner else "", "GOAL": goal or "The owner did not write one. Work it out from the files here; if the folder does not make it clear, use ask_owner.",
+            "RULES": "## The owner's rules for every project\n\nThe owner wrote these. Follow them. Where they say who does which work, they come before the advice in this file. What the owner asks for in this project comes before them. "
+                     "They do not change how the board works.\n\n%s\n\n" % "\n".join(("> " + line).rstrip() for line in rules.split("\n")) if rules else ""}
+    text = re.sub(r"{{(OWNER|GOAL)}}|{{(RULES)}}\n\n", lambda m: said[m[1] or m[2]], (APP / "AGENTS.template.md").read_text(encoding="utf-8")).strip()
+    while any(m in text for m in local_agent.MARKS):      # taking one out can put another together
+        for m in local_agent.MARKS:
+            text = text.replace(m, "")
+    return text
+
+
+def write_agents_md(folder, goal, owner="", rules=""):
     """Put the board's rules in the marked part of AGENTS.md. Every byte outside it stays as it was. Returns a function that undoes it."""
     f, root = os.path.realpath(os.path.join(folder, "AGENTS.md")), os.path.realpath(folder)
     if not local_agent.inside(f, root):
@@ -1553,10 +1592,8 @@ def write_agents_md(folder, goal, owner=""):
             raise BoardError("AGENTS.md in this folder is not an ordinary file, so nothing was read or changed. Move it away, then try again.")
         if now.st_nlink > 1:      # the same file has another name somewhere, which would change with it
             raise BoardError("AGENTS.md in this folder is shared with another place through a hard link, so nothing was changed. Replace it with a copy of its own, then try again.")
-    text = (APP / "AGENTS.template.md").read_text(encoding="utf-8")
-    text = text.replace("{{OWNER}}", (owner + ", " if owner else "")).replace("{{GOAL}}", goal or "The owner did not write one. Work it out from the files here; if the folder does not make it clear, use ask_owner.").strip()
     start, end = (m.encode() for m in local_agent.MARKS)
-    block = b"%s\n%s\n%s" % (start, text.encode().replace(start, b"").replace(end, b""), end)
+    block = b"%s\n%s\n%s" % (start, rules_text(goal, owner, rules).encode(), end)
     old = Path(f).read_bytes() if os.path.exists(f) else None
     have = old or b""
     a, b = have.find(start), have.find(end)
@@ -1755,7 +1792,7 @@ def restore(board, pid, agent=None, pick_up=False, seen=None):
     same_as_seen(board, [(pid, gone)], seen)
     check_folder(p)
     try:
-        write_agents_md(p["path"], p["goal"], board.owner())
+        write_agents_md(p["path"], p["goal"], board.owner(), board.rules())
     except OSError as e:
         raise BoardError("Could not open the project folder %s (%s)." % (p["path"], e.strerror or e))
     launch(board, p, gone, cfg, pick_up)
@@ -1864,7 +1901,7 @@ def start_project(board, folder, goal, choices, boss=None):
     board.run("BEGIN")      # the project and its AGENTS.md come together or not at all
     try:
         pid = add_project(board, folder, goal, choices, boss)
-        undo = write_agents_md(folder, goal, board.owner())
+        undo = write_agents_md(folder, goal, board.owner(), board.rules())
         board.run("COMMIT")
     except BaseException as e:
         if board.db.in_transaction:
@@ -2238,6 +2275,10 @@ class Handler(BaseHTTPRequestHandler):
             with b.cond:
                 if path == "/api/setup/owner":
                     b.set_owner(d.get("name"))
+                elif path == "/api/setup/rules":
+                    if not isinstance(d.get("rules"), str):
+                        raise BoardError("Send the rules as text.")
+                    b.set_rules(d["rules"])
                 elif path == "/api/setup/done":
                     b.set_setting("setup_done", "1")
                     b.changed()
