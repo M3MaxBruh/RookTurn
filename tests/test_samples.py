@@ -54,12 +54,18 @@ class Samples(unittest.TestCase):
                 for x in p["approvals"]:
                     seen[x["kind"]] = x; self.assertEqual(set(x) - fields, set()); self.assertEqual("answer" in x["why"], not x["can"]["answer"]); self.assertTrue(p["agents"][x["agent"]]["attention"])
                 for a in p["agents"].values():
-                    states.add(a["state"]); self.assertEqual({k for k in ("show", "use_window", "reopen") if k in a["why"]}, {k for k in ("show", "use_window", "reopen") if not a["can"][k]}, a["id"])
+                    states.add(a["state"]); self.assertEqual({k for k in ("show", "use_window", "reopen", "pick_up") if k in a["why"]}, {k for k in ("show", "use_window", "reopen", "pick_up") if not a["can"][k]}, a["id"])
         self.assertEqual(set(seen) | {"tool"}, kinds); self.assertTrue({"trust", "failed", "approve"} <= states)
         s = preview.Sample("approvals"); p = s.state["projects"][0]; ask = lambda num, answer, mark=None: s.answer({"project": p["id"], "num": num, "answer": answer, "mark": mark or "sample-%d" % num}); self.assertIn("just changed", ask(2, "allow", "old")["error"])
         self.assertTrue(ask(2, "allow")["ok"]); self.assertIn("no longer waiting", ask(2, "allow")["error"]); self.assertFalse(ask(4, "allow")["ok"]); self.assertFalse(ask(1, "yes")["ok"]); self.assertEqual([x["num"] for x in p["approvals"]], [1, 3, 4])
         self.assertTrue(ask(3, "deny")["ok"]); self.assertEqual(p["agents"]["codex-2"]["state"], "offline"); s.settle(p["id"], 1, "expired"); self.assertEqual([x["outcome"] for x in p["settled"]], ["expired", "denied", "allowed"])
         self.assertNotIn("messageHandlers.approval", CONTRACT.split("## What the page can send")[1])      # answers never get a web address
+
+    def test_reconnecting(self):
+        s = preview.Sample("reconnect"); team = s.state["projects"][0]["agents"]; self.assertEqual({a["state"] for p in s.state["projects"] for a in p["agents"].values()}, {"offline"}); self.assertEqual({a["why"].get("pick_up", "") for a in team.values()}, {"", *samples.NO_TALK.values()})
+        with self.assertRaises(preview.Refused): s.post("/api/act/reopen", {"project": 1, "conversation": "latest"})
+        pid = s.state["projects"][0]["id"]; s.post("/api/act/reopen", {"project": pid, "agent": "claude", "conversation": "pick_up"}); self.assertEqual([a["id"] for a in team.values() if a["state"] != "offline"], ["claude"]); self.assertTrue(s.state["projects"][0]["can"]["restore"])
+        self.assertEqual(s.post("/api/restore-all", {})["restored"], 8); self.assertFalse(any(p["can"]["restore"] for p in s.state["projects"])); self.assertFalse(any(a["can"]["pick_up"] for p in samples.build("reconnect-fresh")["projects"] for a in p["agents"].values()))
 
     def test_what_the_preview_answers(self):
         s = preview.Sample("nothing"); post = lambda path, **d: s.post("/api/connections/" + path, d)

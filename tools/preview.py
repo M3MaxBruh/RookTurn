@@ -194,6 +194,21 @@ class Sample:
             if not a or not a["can"].get(can):
                 raise Refused(a["why"][can] if a else "There is no such agent.")
             a.update(shown=True) if can == "show" else a.update(hidden=False, state="starting", detail="", attention=False)
+        elif path in ("/api/act/reopen", "/api/restore-all"):
+            if d.get("conversation") not in (None, "fresh", "pick_up"):
+                raise Refused("Choose pick_up or fresh.")
+            back = [(p, a) for p in s["projects"] if path.endswith("all") or p["id"] == d.get("project") for a in p["agents"].values() if a["can"]["reopen"] and d.get("agent") in (None, a["id"])]
+            if not back:
+                raise Refused("Nothing to reconnect. Every agent is connected or starting.")
+            for p, a in back:
+                a.update(state="listening", detail="")
+                a["can"].update(reopen=False, show=a["kind"] != "local")
+                a["why"]["reopen"] = "It is not offline."
+                p["can"]["restore"] = any(x["can"]["reopen"] for x in p["agents"].values())
+                p["why"].update({} if p["can"]["restore"] else {"restore": "Nothing to reconnect. Every agent is connected or starting."})
+            self.changed()
+            if path.endswith("all"):
+                return {"restored": len(back), "problems": []}
         elif path == "/api/setup/done":
             s["setup"]["done"] = True
         elif path in ("/api/accounts/check", "/api/accounts/sign-in"):

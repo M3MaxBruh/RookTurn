@@ -136,6 +136,28 @@ def add_hidden(state, name):
             a["why"].update({} if a["state"] == "offline" else {"reopen": "It is not offline."})
 
 
+# After a quit: who has a conversation to pick up. The local ones never have.
+NO_TALK = {"local": "A local model keeps no conversation between turns.", "none": "It has no earlier conversation here.", "gone": "Its earlier conversation is no longer on this Mac."}
+AWAY = {"reconnect": {"codex": "none", "claude-3": "gone"}, "reconnect-fresh": dict.fromkeys(("claude", "codex", "claude-2", "claude-3", "codex-2"), "none")}
+
+
+def take_away(state, name):
+    """Every agent is offline, as after a quit."""
+    for i, p in enumerate(state["projects"]):
+        for a in p["agents"].values():
+            why = "local" if a["kind"] == "local" else AWAY[name].get(a["id"]) if not i or name == "reconnect-fresh" else None
+            a.update(state="offline", detail="Not connected", attention=False, activity="", running=False, shown=False, doing=None, quiet=0)
+            a["can"].update(reopen=True, show=False, use_window=False, pick_up=not why)
+            for k in ("reopen", "pick_up"):
+                a["why"].pop(k, None)
+            a["why"].update({"show": "A local model has no window." if a["kind"] == "local" else "It is not running."}, **{"pick_up": NO_TALK[why]} if why else {})
+        for t in p["todos"]:
+            t["status"] = "open" if t["status"] == "doing" else t["status"]
+        p["looks"], p["turn"] = [], p["turn"] if p["phase"] == "planning" else "open"
+        p["can"]["restore"] = True
+        p["why"].pop("restore", None)
+
+
 NONE, READY = ("missing",) * 3, ("ready",) * 3
 # name -> (what it shows, accounts, connections, something to try)
 SAMPLES = {
@@ -169,7 +191,9 @@ SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("approval-window", "Something only the agent's window can answer", "Only Show."),
     ("approvals", "Four at once", ""),
     ("approvals-settled", "Every way a request can end", ""),
-    ("hidden-failed", "An agent that could not start without a window", ""))})
+    ("hidden-failed", "An agent that could not start without a window", ""),
+    ("reconnect", "After a quit: some agents can pick up their conversation, some cannot, and local ones never do", "Reconnect, with either choice. In the first project one conversation is gone and one agent never had any."),
+    ("reconnect-fresh", "After a quit, and nobody has a conversation to pick up", "There is nothing to choose."))})
 
 
 def gemini_models():
@@ -202,9 +226,11 @@ def build(name, first=None, base=None):
     """The whole state for one sample. first: show it as the first run, or as Settings on a board in use."""
     state = copy.deepcopy(base) if base else json.loads((ROOT / "docs/state.sample.json").read_text(encoding="utf-8"))
     _, who, conns, _ = SAMPLES[name]
-    first = name != "board" and name not in WAITING if first is None else first
+    first = name != "board" and name not in WAITING and name not in AWAY if first is None else first
     state.update(setup={"done": not first, "owner_name": "" if first else "Robin"}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES))
     if first:
         state["projects"] = []
     add_hidden(state, name)
+    if name in AWAY:
+        take_away(state, name)
     return refresh(state)

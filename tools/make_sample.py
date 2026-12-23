@@ -13,11 +13,13 @@ def agent(id, label, kind, role, state, **more):
     a = {"id": id, "label": label, "kind": kind, "provider": None, "provider_type": None, "model": None, "role": role, "state": state, "detail": "",
          "activity": "", "attention": state in ("approve", "idle"), "doing": None, "clock": 0, "running": False, "quiet": 0,
          "plans": 0, "pick": None, "hidden": kind != "local", "shown": False,
-         "can": {"give_control": True, "remove": True, "reopen": state == "offline", "direct": role == "member", "show": kind != "local" and state != "offline", "use_window": False}, "why": {}}
+         "can": {"give_control": True, "remove": True, "reopen": state == "offline", "pick_up": kind != "local", "direct": role == "member", "show": kind != "local" and state != "offline", "use_window": False}, "why": {}}
     a.update(more)
     a["why"]["use_window"] = "A local model has no window." if kind == "local" else "It can run without a window."
     if not a["can"]["show"]:
         a["why"]["show"] = "A local model has no window." if kind == "local" else "It is not running."
+    if kind == "local":
+        a["why"]["pick_up"] = "A local model keeps no conversation between turns."
     if role != "member":
         a["why"]["direct"] = label + " already directs this team." if role == "director" else "Two agents work as a pair, without a director."
     if state != "offline":
