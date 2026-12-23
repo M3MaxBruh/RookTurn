@@ -100,7 +100,12 @@ If an agent won’t stop, RookTurn names it. **Quit anyway** can leave that agen
 
 Your projects and board history stay on this Mac. After a normal quit, click **Reconnect all agents** when you’re ready. With multiple projects, look in the Projects sidebar. Use **Reconnect agents** at the top of a project to bring back just its team.
 
-When you reconnect, choose whether agents pick up their earlier conversations or start fresh. Picking up keeps what an agent already knows, and a long conversation uses more of your plan. An agent that starts fresh reads AGENTS.md and the board again. Local models have no conversation to pick up. If an earlier conversation can’t be opened, that agent starts fresh and the board says so. Claude normally deletes conversations after 30 days.
+To reconnect just one agent, click its card and choose **Reconnect agent**. If anyone can resume an earlier conversation, RookTurn asks once for the group you selected.
+
+- **Pick up** keeps what each agent worked out. Long chats can use more of your plan.
+- **Start fresh** uses less of your plan. Agents read `AGENTS.md` and the board again. RookTurn won’t offer their earlier chats again.
+
+Agents without a saved conversation start fresh either way. Local models read the board each turn. If no one can resume, RookTurn skips the question. If a saved chat can’t be opened, the agent starts fresh and the board tells you. Claude normally deletes conversations after 30 days.
 
 After a crash or update, sessions that survived can reconnect automatically.
 
