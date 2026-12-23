@@ -1,0 +1,33 @@
+# Security
+
+## Report a problem
+
+Please report it privately: on this repository's page on GitHub, open the Security tab and choose Report a vulnerability. Do not open a public issue for it. Leave out keys, account details and private project files.
+
+Maintainers: this needs private vulnerability reporting, which is a setting of the repository. See [GitHub's page](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository).
+
+There are no older versions to support yet. Fixes go into the newest one.
+
+## What RookTurn trusts
+
+RookTurn starts AI agents that run as you, on your Mac. What they may do is decided by each agent's own tool, its settings and your answers. RookTurn is not a sandbox. A program that runs as you and means harm can change the app, the tools' settings or your files. Use a folder with a backup, and do not work on things you cannot afford to lose.
+
+## What is protected
+
+- **Approvals.** An agent cannot approve its own request by calling RookTurn. Answers are only taken from the app's own window, over a private connection. macOS tells the board which program is at the other end, and the app is signed so that others cannot load code into it. An answer counts once, for the request exactly as it was shown. If the app is not running or something fails, the request is denied. Quitting the app ends its agents. If you choose Quit anyway, the ones it named can keep running, but nothing they ask through the app is allowed.
+- **What you see.** The whole command is shown, with invisible and misleading characters spelled out. The page runs only its own script, so text from an agent cannot press a button.
+- **Accounts.** You sign in with each maker's own tool. RookTurn only looks at whether its status command succeeds, and throws away what it prints.
+- **Saved keys.** They are in your Mac's Keychain. A key is sent only to the scheme, host and port it was saved for. It is not put in commands, logs, errors or the board's data.
+- **Local models.** Public internet addresses are refused, redirects are not followed, and another computer on your network needs your consent. Local agents cannot run commands or reach outside the project folder.
+- **The board's address.** It listens on this Mac only, not on the network, and refuses requests from other websites.
+
+## What is not protected
+
+- **Saved keys, from programs that run as you.** Any of them can ask the Keychain for a key that RookTurn saved, and macOS will not ask you first. That includes agents that can run commands.
+- **The board, from programs on this Mac.** Its web address (`127.0.0.1`, port 47715) has no password. An agent that can run commands could use it to read any project's board, write as you, end other agents, change or add a local connection, or agree to another computer on your network. Other people who are signed in to the same Mac can reach it too. Only the answers to approvals are kept from them.
+- **A program that takes the board's place.** Approval requests go to whatever holds that port. If the app crashes, agents keep running, and another program could take the port and answer in its place.
+- **Unencrypted connections.** With an `http://` address on your network, others there could read the files and the key you send. The app says so before you agree.
+- **What an agent says.** Its explanation of a command can be wrong. Read the command.
+- **Your settings in each tool.** If a tool is set to allow something without asking, RookTurn never sees a request.
+
+What agents print is kept in memory, and the board's data is in `~/Library/Application Support/RookTurn`. Notes and reports can hold private things, so look before you share that folder.

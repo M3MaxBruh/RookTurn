@@ -1,0 +1,2386 @@
+#!/usr/bin/env python3
+"""The board the agents and their owner share.
+
+Standard library only (Python 3.9+). Serves the dashboard window and the API
+the agents' board tools talk to. Everything stays on 127.0.0.1.
+"""
+import base64
+import collections
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+sys.dont_write_bytecode = True      # the app folder must stay as it was signed and shipped
+import local_agent  # noqa: E402
+import accounts  # noqa: E402
+import approvals  # noqa: E402
+import catalog  # noqa: E402
+import connections  # noqa: E402
+import hidden  # noqa: E402
+import shell  # noqa: E402
+import terminals  # noqa: E402
+
+APP = Path(__file__).resolve().parent
+ABOUT = json.loads((APP / "app.json").read_text(encoding="utf-8"))      # the app's name, id, version and port, in one place
+VERSION = ABOUT["build"]      # the launcher restarts a running board that is older than this build
+APP_NAME = ABOUT["name"] + (" TEST" if os.environ.get("BOARD_DATA") or os.environ.get("BOARD_HOME") else "")      # a test copy says so wherever its name is shown
+PORT = int(os.environ.get("BOARD_PORT") or ABOUT["port"])
+DATA = Path(os.environ.get("BOARD_DATA") or Path.home() / "Library/Application Support" / ABOUT["data_folder"])
+NAME = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "owner": "Owner", "system": "Board"}
+PLAN_TURNS = 3
+PLAN_CHARS = 200
+OPEN_GRACE = 30      # seconds the other agent gets first pick of an open board
+NUDGES = 6           # reminders before the window says an agent has gone idle
+MAX_AGENTS = 8
+CLOSING = "This project's Terminal windows are being closed."
+QUITTING = "The app is quitting and ending its agents."
+RESERVED = {"owner", "board", "you", "everyone"}      # names the page and the messages already use
+STARTING = 90        # seconds a new terminal gets to connect before it counts as offline
+RETURN_AFTER = float(os.environ.get("BOARD_RETURN_AFTER", "60"))      # seconds before a lost agent's control goes back
+SETTLE = float(os.environ.get("BOARD_SETTLE", "10"))      # seconds after opening in which terminals left open reconnect by themselves
+LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not connected"
+LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and use the board.",
+                "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}
+LEAN = ("Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. Keep the most powerful members, yourself included, "
+        "for what the others cannot do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.")
+
+DEFAULT_CONFIG = {
+    "claude_command": "claude",
+    "claude_args": [],
+    "codex_command": "codex",
+    "codex_args": [],
+    "gemini_command": "agy",
+    "gemini_args": [],
+}
+
+
+class BoardError(Exception):
+    """A rule was broken. The text is written for the agent or for the owner."""
+
+
+# The longest text the board takes, in characters. Longer text is refused, never cut, so nothing is lost without a word.
+LIMITS = {"message": 4000, "task": 4000, "report": 8000, "title": 300, "question": 600, "context": 2000, "details": 3000, "result": 2000}
+
+
+def fits(text, what):
+    """This text, trimmed at the ends, or an error if it is too long."""
+    text = str(text or "").strip()
+    if len(text) > LIMITS[what]:
+        raise BoardError("That %s is too long: %s characters, and the limit is %s. Nothing was saved or sent. Shorten it and try again%s." % (
+            what, format(len(text), ","), format(LIMITS[what], ","), ", or put the details in a file in the project folder and name the file" if what in ("message", "task", "report", "context", "details") else ""))
+    return text
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects(
+  id INTEGER PRIMARY KEY, name TEXT, path TEXT, goal TEXT, created REAL,
+  phase TEXT DEFAULT 'planning', turn TEXT DEFAULT 'open',
+  epoch INTEGER DEFAULT 0, opened_by TEXT, opened_at REAL DEFAULT 0,
+  stop INTEGER DEFAULT 0, stop_epoch INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
+  since REAL, planners TEXT DEFAULT '[]', director TEXT, asked INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS todos(
+  id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, owner TEXT, title TEXT,
+  status TEXT DEFAULT 'open', note TEXT DEFAULT '', created_by TEXT,
+  created REAL, started REAL, finished REAL);
+CREATE TABLE IF NOT EXISTS messages(
+  id INTEGER PRIMARY KEY, project INTEGER, sender TEXT, recipient TEXT,
+  body TEXT, kind TEXT, round INTEGER, pick TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS decisions(
+  id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, asker TEXT, question TEXT,
+  context TEXT, options TEXT, todo INTEGER, answer TEXT, created REAL, answered REAL,
+  acked REAL, shown INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS errands(
+  id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, asker TEXT, title TEXT,
+  details TEXT, todo INTEGER, result TEXT DEFAULT '', created REAL, finished REAL,
+  acked REAL, shown INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS inbox(
+  id INTEGER PRIMARY KEY, project INTEGER, agent TEXT, body TEXT, created REAL,
+  delivered INTEGER DEFAULT 0, wakes INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS agents(
+  seq INTEGER PRIMARY KEY, project INTEGER, id TEXT, kind TEXT, provider TEXT, model TEXT,
+  label TEXT, clock REAL DEFAULT 0, pick TEXT, added REAL, removed REAL, effort TEXT, base TEXT, provider_type TEXT, own_window INTEGER DEFAULT 0, away INTEGER DEFAULT 0, UNIQUE(project, id));
+CREATE TABLE IF NOT EXISTS looks(
+  id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, asker TEXT, agent TEXT, task TEXT,
+  report TEXT, created REAL, started REAL, finished REAL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS connections(
+  seq INTEGER PRIMARY KEY, id TEXT UNIQUE, type TEXT, name TEXT, url TEXT, key_source TEXT, key_origin TEXT, consent TEXT);
+"""
+
+
+class Board:
+    def __init__(self, path):
+        self.db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+        self.add_columns()
+        for p in self.q("SELECT id FROM projects WHERE archived=0"):
+            self.tidy_names(p["id"])
+        self.db.execute("UPDATE projects SET since=NULL")
+        self.cond = threading.Condition(threading.RLock())
+        self.version = 1
+        self.opened = time.time()      # main sets it again once agents can really connect
+        self.live = {}        # (project, agent) -> live connection facts, not saved
+        self.closing = set()  # projects whose Terminal windows are being closed
+        self.quitting = False # every agent is being ended, because the app quits
+        self.models = None    # the local model connections, set by main
+        self.always_windows = False      # config.json can ask for an ordinary Terminal window for every agent
+        self.hidden = None    # agents without windows, set by main
+        self.hook_command = shlex.join([sys.executable or "/usr/bin/python3", str(APP / "permission_hook.py")])      # the same for every agent
+        self.approvals = approvals.Approvals(self, notify, STARTING)
+        self.accounts = None  # Claude, Codex and Gemini on this Mac, set by main
+        self.catalog = catalog.Catalog(None, load_config)      # models and effort levels; main gives it the connections and accounts
+        self.on_team = lambda: None      # called when a team changes, so local agents start and stop
+
+    # ---------- small helpers ----------
+    def add_columns(self):
+        """A board from an earlier version gets the columns that came later. Nothing else about it changes."""
+        new = sqlite3.connect(":memory:")
+        new.executescript(SCHEMA)
+        for (table,) in new.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+            have = {c[1] for c in self.db.execute("PRAGMA table_info(%s)" % table)}
+            for _, name, kind, _, usual, _ in new.execute("PRAGMA table_info(%s)" % table):
+                if name not in have:
+                    self.db.execute("ALTER TABLE %s ADD COLUMN %s %s%s" % (table, name, kind, " DEFAULT %s" % usual if usual is not None else ""))
+        new.close()
+
+    # Only under self.cond. All threads share one connection, and two that run the same query at once can each find nothing.
+    def q(self, sql, *a):
+        return [dict(r) for r in self.db.execute(sql, a).fetchall()]
+
+    def one(self, sql, *a):
+        r = self.db.execute(sql, a).fetchone()
+        return dict(r) if r else None
+
+    def run(self, sql, *a):
+        return self.db.execute(sql, a).lastrowid
+
+    def setting(self, key):
+        r = self.one("SELECT value FROM settings WHERE key=?", key)
+        return r["value"] if r else None
+
+    def set_setting(self, key, value):
+        self.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value)
+
+    def owner(self):
+        """The name the owner goes by, or "" for none."""
+        return self.setting("owner_name") or ""
+
+    def set_owner(self, name):
+        name = "".join(ch for ch in " ".join(str(name or "").split()) if ch.isprintable() and ch not in "<>")      # it goes into AGENTS.md, between two markers
+        if len(name) > 40:
+            raise BoardError("A name can have 40 characters at most.")
+        if name.lower() in ("board", "everyone", *NAME) and name.lower() != "owner":
+            raise BoardError("%s is used by the board itself. Choose another name." % name)
+        if name == self.owner():
+            return
+        self.set_setting("owner_name", name)
+        for p in self.q("SELECT id FROM projects WHERE archived=0"):
+            self.tell(p["id"], "The owner of this project goes by %s." % name if name else "The owner of this project no longer gives a name.")
+        self.changed()
+
+    def changed(self):
+        self.version += 1
+        self.cond.notify_all()
+
+    def project(self, pid):
+        p = self.one("SELECT * FROM projects WHERE id=? AND archived=0", pid)
+        if not p:
+            raise BoardError("This project is no longer on the board. End your turn; there is nothing left to do here.")
+        return p
+
+    # ---------- the team ----------
+    def everyone(self, pid):
+        """Every agent this project ever had, in the order they joined."""
+        return self.q("SELECT * FROM agents WHERE project=? ORDER BY seq", pid)
+
+    def team(self, pid):
+        return [a for a in self.everyone(pid) if not a["removed"]]
+
+    def ids(self, pid):
+        return [a["id"] for a in self.team(pid)]
+
+    def name(self, pid, who):
+        if who in ("owner", "system"):
+            return who == "owner" and self.owner() or NAME[who]
+        a = self.one("SELECT label FROM agents WHERE project=? AND id=?", pid, who)
+        return a["label"] if a else str(who)
+
+    def member(self, pid, who):
+        """This agent's row, or an error that lists who there is."""
+        who = str(who or "").strip().lower()
+        a = next((a for a in self.team(pid) if a["id"] == who), None)
+        if not a:
+            raise BoardError("There is no agent '%s' on this project. The team is: %s." % (who[:40], ", ".join("%s (%s)" % (a["id"], a["label"]) for a in self.team(pid))))
+        return a
+
+    def director(self, pid):
+        """Who directs, chosen by the owner. A pair has no director."""
+        row, team = self.one("SELECT director FROM projects WHERE id=?", pid), self.ids(pid)
+        return row["director"] if row and len(team) > 2 and row["director"] in team else None
+
+    def appoint(self, pid, agent):
+        self.run("UPDATE projects SET director=? WHERE id=?", agent, pid)
+
+    def lead(self, pid):
+        """Who picks up what a missing agent leaves behind."""
+        return self.director(pid) or self.ids(pid)[0]
+
+    def partner(self, pid, agent):
+        """Who this agent hands to unless it says otherwise: the other of a pair, or a member's director."""
+        d = self.director(pid)
+        if d:
+            return None if d == agent else d
+        return next(a for a in self.ids(pid) if a != agent)
+
+    def planners(self, p):
+        return json.loads(p["planners"])
+
+    def choose_planners(self, pid, keep=()):
+        """The two who plan: the first two picked, or in a team the director and the first of the others."""
+        team = self.ids(pid)
+        first = keep[0] if keep else self.director(pid) or team[0]
+        second = next(a for a in team if a != first)
+        self.run("UPDATE projects SET planners=? WHERE id=?", json.dumps([first, second]), pid)
+        return [first, second]
+
+    def next_planner(self, p):
+        """Whoever has sent fewer planning messages, or None when both have sent theirs."""
+        pair = self.planners(p)
+        n = min((self.plan_count(p["id"], a), pair.index(a)) for a in pair)
+        return pair[n[1]] if n[0] < PLAN_TURNS else None
+
+    def tell(self, pid, text, *wake, skip=()):
+        """Post to everyone; only the ones named are woken for it."""
+        for a in self.ids(pid):
+            if a not in skip:
+                self.post(pid, a, text, wakes=a in wake)
+
+    def facts(self, pid, agent):
+        return self.live.setdefault((pid, agent), {
+            "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
+            "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
+            "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
+            "failed": "", "reached": False})
+
+    def settling(self, pid, agent):
+        """The board has just opened and this agent has not been heard from: its terminal may still be open. Not after a proper quit, which ended it."""
+        return not self.facts(pid, agent)["met"] and time.time() - self.opened < SETTLE and not self.member(pid, agent)["away"]
+
+    def restorable(self, pid):
+        """(ids of the agents to bring back, why not)"""
+        if pid in self.closing:
+            return [], CLOSING
+        gone = [a["id"] for a in self.team(pid) if self.mood(pid, a)[0] in ("offline", "failed")]
+        if not gone:
+            return [], "Nothing to reconnect. Every agent is connected or starting."
+        if any(self.settling(pid, a) for a in gone):
+            return [], "Checking which agents are still running. Try again in a few seconds."
+        return gone, ""
+
+    def connected(self, pid, agent):
+        f = self.facts(pid, agent)
+        return time.time() - f["seen"] < LOST_AFTER and not f["down"]
+
+    def say(self, pid, sender, body, recipient="", kind="system", rnd=None, pick=None):
+        self.run("INSERT INTO messages(project,sender,recipient,body,kind,round,pick,created) VALUES(?,?,?,?,?,?,?,?)",
+                 pid, sender, recipient, body, kind, rnd, pick, time.time())
+
+    def post(self, pid, agent, body, wakes=True):
+        self.run("INSERT INTO inbox(project,agent,body,created,wakes) VALUES(?,?,?,?,?)", pid, agent, body, time.time(), int(wakes))
+
+    def drain(self, pid, agent):
+        rows = self.q("SELECT * FROM inbox WHERE project=? AND agent=? AND delivered=0 ORDER BY id", pid, agent)
+        if rows:
+            self.run("UPDATE inbox SET delivered=1 WHERE project=? AND agent=? AND delivered=0", pid, agent)
+        self.facts(pid, agent)["last_mail"] = [r["id"] for r in rows]
+        return [r["body"] for r in rows]
+
+    def has_mail(self, pid, agent):
+        return bool(self.one("SELECT 1 x FROM inbox WHERE project=? AND agent=? AND delivered=0 AND wakes=1", pid, agent))
+
+    def todos(self, pid, agent=None, *statuses):
+        rows = self.q("SELECT * FROM todos WHERE project=? ORDER BY num", pid)
+        return [t for t in rows if (not agent or t["owner"] == agent) and (not statuses or t["status"] in statuses)]
+
+    def todo(self, pid, num):
+        t = self.one("SELECT * FROM todos WHERE project=? AND num=?", pid, num)
+        if not t:
+            raise BoardError("There is no To Do #%s on this project." % num)
+        return t
+
+    # ---------- the clock ----------
+    def settle(self, p):
+        """Bank the running side's time, leaving the clock paused."""
+        if p["since"] and p["turn"] != "open":
+            self.run("UPDATE agents SET clock=clock+? WHERE project=? AND id=?", time.time() - p["since"], p["id"], p["turn"])
+            self.run("UPDATE projects SET since=NULL WHERE id=?", p["id"])
+        else:
+            self.run("UPDATE projects SET since=NULL WHERE id=?", p["id"])
+
+    def start_clock(self, pid):
+        p = self.project(pid)
+        if p["turn"] != "open" and not p["since"] and self.connected(pid, p["turn"]) and not self.is_stopped(p):
+            self.run("UPDATE projects SET since=? WHERE id=?", time.time(), pid)
+
+    def set_turn(self, p, turn, opened_by=None):
+        self.close_looks(p["id"], "It was given control instead.", turn)
+        self.settle(p)
+        if turn == "open":
+            self.run("UPDATE projects SET turn='open', epoch=epoch+1, opened_by=?, opened_at=? WHERE id=?",
+                     opened_by, time.time(), p["id"])
+        else:
+            self.run("UPDATE projects SET turn=? WHERE id=?", turn, p["id"])
+            self.start_clock(p["id"])
+
+    def ring_open_board(self, pid):
+        """Something new arrived while the board is open: let both look again."""
+        p = self.project(pid)
+        if p["turn"] == "open":
+            self.run("UPDATE projects SET epoch=epoch+1, opened_by=NULL, opened_at=? WHERE id=?", time.time(), pid)
+
+    def is_stopped(self, p):
+        if not p["stop"] or self.todos(p["id"], None, "doing"):
+            return False
+        return all(self.facts(p["id"], a)["waiting"] or not self.connected(p["id"], a) for a in self.ids(p["id"]))
+
+    # ---------- looking into things at once ----------
+    def looks(self, pid):
+        """Questions that are out with someone, oldest first."""
+        return self.q("SELECT * FROM looks WHERE project=? AND finished IS NULL ORDER BY num", pid)
+
+    def look_for(self, pid, agent):
+        return next((x for x in self.looks(pid) if x["agent"] == agent), None)
+
+    def ask_members(self, pid, agent, tasks):
+        """Whoever has control asks others to look into things, all at the same time. They change nothing."""
+        p, d = self.project(pid), self.director(pid)
+        self.need_control(p, agent)
+        if p["stop"]:
+            raise BoardError("STOP WORK is on. Do not start anything new.")
+        if p["phase"] == "planning":
+            raise BoardError("Wait until planning is finished.")
+        if d and d != agent:
+            raise BoardError("Only the director asks members to look into things. Suggest it in your done message.")
+        if not isinstance(tasks, list) or not tasks:
+            raise BoardError("Give a list of tasks, each with a member and a task.")
+        checked = []
+        for t in tasks:
+            if not isinstance(t, dict) or not str(t.get("task") or "").strip():
+                raise BoardError("Every task needs a member and a task.")
+            who = self.member(pid, t.get("member"))["id"]
+            if who == agent:
+                raise BoardError("You cannot ask yourself. Name other agents.")
+            if who in [c[0] for c in checked] or self.look_for(pid, who):
+                raise BoardError("%s can look into one thing at a time." % self.name(pid, who))
+            if self.reachable(pid, who):
+                raise BoardError(self.reachable(pid, who))
+            checked.append((who, fits(t["task"], "task")))
+        num = self.one("SELECT MAX(num) n FROM looks WHERE project=?", pid)["n"] or 0
+        for i, (who, task) in enumerate(checked, num + 1):
+            self.run("INSERT INTO looks(project,num,asker,agent,task,created) VALUES(?,?,?,?,?,?)", pid, i, agent, who, task, time.time())
+            self.say(pid, agent, task, who, "ask", i)
+        self.changed()
+        return "Asked %s. They look at the same time and change nothing. Carry on yourself, or call get_reports to wait for all of them. You cannot hand over while a report is out." % (
+            ", ".join("%s (R%d)" % (self.name(pid, who), i) for i, (who, _) in enumerate(checked, num + 1)))
+
+    def close_look(self, look, text, sender="system"):
+        """Record a report, or why there will not be one, and pass it to whoever asked."""
+        pid = look["project"]
+        self.run("UPDATE looks SET finished=?, report=? WHERE id=?", time.time(), text, look["id"])
+        name = self.name(pid, look["agent"])
+        if sender == "system":
+            self.say(pid, "system", "No report from %s on R%d: %s" % (name, look["num"], text))
+        else:
+            self.say(pid, sender, text, look["asker"], "report", look["num"])
+        self.post(pid, look["asker"], "Report R%d from %s, asked to: %s\n%s" % (look["num"], name, look["task"][:200], text))
+        self.changed()
+
+    def close_looks(self, pid, why, agent=None):
+        for x in self.looks(pid):
+            if agent in (None, x["agent"]):
+                self.close_look(x, why)
+
+    def report(self, pid, agent, text):
+        look, text = self.look_for(pid, agent), str(text or "").strip()
+        if not look:
+            raise BoardError("Nobody is waiting for a report from you. Call wait.")
+        if not text:
+            raise BoardError("Write what you found.")
+        self.close_look(look, fits(text, "report"), agent)
+        return "Your report went to %s." % self.name(pid, look["asker"])
+
+    def get_reports(self, pid, agent, seconds, alive=lambda: True):
+        """Hold until every report this agent asked for is in. None means keep waiting."""
+        end, f = time.time() + seconds, self.facts(pid, agent)
+        with self.cond:
+            f["collecting"] += 1
+            cancels = f["cancels"]
+            self.changed()
+            try:
+                while True:
+                    self.project(pid)
+                    if f["cancels"] == cancels:
+                        f["seen"] = f["last_call"] = time.time()
+                    out = [x for x in self.looks(pid) if x["asker"] == agent]
+                    if not out:
+                        return self.reply(pid, agent, "All reports are in. They say what each member saw; check anything you rely on.")
+                    if time.time() >= end or not alive():
+                        return None
+                    self.cond.wait(min(end - time.time(), 1.0))
+            finally:
+                f["collecting"] -= 1
+                self.changed()
+
+    # ---------- waiting for a turn ----------
+    def wake_reason(self, p, agent):
+        f = self.facts(p["id"], agent)
+        if p["stop"]:
+            return "stop" if f["stop_seen"] != p["stop_epoch"] else None
+        if p["turn"] == agent:
+            return "turn"
+        if self.look_for(p["id"], agent):
+            return "look"
+        if p["turn"] == "open" and f["epoch_seen"] != p["epoch"]:
+            d = self.director(p["id"])
+            if d:       # in a team only the director picks up an open board
+                work = p["opened_by"] != agent and self.todos(p["id"], None, "open", "doing")
+                return "open" if d == agent and (work or self.has_mail(p["id"], agent)) else None
+            if not (self.todos(p["id"], agent, "open", "doing") or self.has_mail(p["id"], agent)):
+                return None
+            if agent != p["opened_by"]:
+                return "open"
+            o = self.partner(p["id"], agent)
+            of = self.facts(p["id"], o)
+            other_may_take = (self.connected(p["id"], o) and not (of["epoch_seen"] == p["epoch"] and of["waiting"]) and
+                              (self.todos(p["id"], o, "open", "doing") or self.has_mail(p["id"], o)))
+            if not other_may_take or time.time() - p["opened_at"] > OPEN_GRACE:
+                return "open"
+        return None
+
+    def wait(self, pid, agent, seconds, alive=lambda: True):
+        """Block until this agent has something to do. None means keep waiting."""
+        end = time.time() + seconds
+        with self.cond:
+            f = self.facts(pid, agent)
+            f["waiting"] += 1
+            f["needs"] = ""
+            f["nudges"] = 0
+            cancels = f["cancels"]
+            p = self.project(pid)
+            if self.is_stopped(p):
+                self.settle(p)
+            self.changed()
+            try:
+                while True:
+                    p = self.project(pid)
+                    if f["cancels"] == cancels:      # not after its goodbye, which also wakes this call
+                        f["seen"] = time.time()
+                    why = self.wake_reason(p, agent)
+                    if why:
+                        if why == "stop":
+                            f["stop_seen"] = p["stop_epoch"]
+                        if why == "open":
+                            f["epoch_seen"] = p["epoch"]
+                        if why == "look":
+                            look = self.look_for(pid, agent)
+                            tries = f["looks"][look["id"]] = f["looks"].get(look["id"], 0) + 1
+                            if tries > 2:       # it came back twice without an answer
+                                self.close_look(look, "It gave no report.")
+                                continue
+                            self.run("UPDATE looks SET started=COALESCE(started,?) WHERE id=?", time.time(), look["id"])
+                        return self.brief(pid, agent, why)
+                    left = end - time.time()
+                    if left <= 0 or f["cancels"] != cancels or not alive():
+                        return None
+                    self.cond.wait(min(left, 1.0))
+            finally:
+                f["waiting"] -= 1
+                f["last_call"] = time.time()
+                p = self.one("SELECT * FROM projects WHERE id=? AND archived=0", pid)
+                if p and p["turn"] == agent:
+                    self.start_clock(pid)
+                self.changed()
+
+    # ---------- what the owner owes the agents, and what they have finished ----------
+    def pending(self, pid, agent, shown_only=False):
+        """Things this agent gave the owner that they have finished and it has not acknowledged yet."""
+        rows = [("D%d" % d["num"], d["question"], "decided: " + d["answer"], "decisions", d["id"], d["shown"]) for d in
+                self.q("SELECT * FROM decisions WHERE project=? AND asker=? AND answered IS NOT NULL AND acked IS NULL ORDER BY num", pid, agent)]
+        rows += [("Y%d" % e["num"], e["title"], "completed" + (". They wrote: " + e["result"] if e["result"] else ""), "errands", e["id"], e["shown"]) for e in
+                 self.q("SELECT * FROM errands WHERE project=? AND asker=? AND finished IS NOT NULL AND acked IS NULL ORDER BY num", pid, agent)]
+        return [r for r in rows if r[5] or not shown_only]
+
+    def ack_line(self, pid, agent):
+        """Tell the agent what to acknowledge. Marks those items as read by it."""
+        rows = self.pending(pid, agent)
+        if not rows:
+            return ""
+        for _, _, _, table, rid, _ in rows:
+            self.run("UPDATE %s SET shown=1 WHERE id=?" % table, rid)
+        return "ACKNOWLEDGE: The owner has finished what you asked of them. %s. Take it in, then call acknowledge with %s so it leaves their board." % (
+            "; ".join("%s (%s) %s" % r[:3] for r in rows), json.dumps([r[0] for r in rows]))
+
+    def owner_lines(self, pid):
+        out = []
+        ds = self.q("SELECT * FROM decisions WHERE project=? AND acked IS NULL ORDER BY num", pid)
+        es = self.q("SELECT * FROM errands WHERE project=? AND acked IS NULL ORDER BY num", pid)
+        if ds:
+            out.append("The owner's decisions: " + "; ".join("D%d %s (%s)" % (d["num"], d["question"], "decided: " + d["answer"] if d["answered"] else "not decided yet") for d in ds))
+        if es:
+            out.append("The owner's To Dos: " + "; ".join("Y%d %s (from %s, %s)" % (e["num"], e["title"], self.name(pid, e["asker"]),
+                       "completed" + (": " + e["result"] if e["result"] else "") if e["finished"] else "not done yet") for e in es))
+        return out
+
+    def item(self, pid, key):
+        key = str(key).strip().upper()
+        table = {"D": "decisions", "Y": "errands"}.get(key[:1])
+        row = self.one("SELECT * FROM %s WHERE project=? AND num=?" % table, pid, int(key[1:])) if table and key[1:].isdigit() else None
+        if not row:
+            raise BoardError("There is no item %s. Decisions are D1, D2 and so on; the owner's To Dos are Y1, Y2 and so on." % key)
+        return key, table, row
+
+    def acknowledge(self, pid, agent, items):
+        if isinstance(items, str):
+            items = [items]
+        if not items:
+            raise BoardError("Name the items, such as [\"Y1\", \"D2\"].")
+        found = [self.item(pid, k) for k in items]
+        for key, table, row in found:
+            if row["asker"] != agent:
+                raise BoardError("%s is from %s, who acknowledges it." % (key, self.name(pid, row["asker"])))
+            if not row["answered" if table == "decisions" else "finished"]:
+                raise BoardError("The owner has not finished %s yet. If you no longer need it, use withdraw." % key)
+        for key, table, row in found:
+            self.run("UPDATE %s SET acked=COALESCE(acked,?) WHERE id=?" % table, time.time(), row["id"])
+        self.changed()
+        return "Acknowledged %s. Off the owner's board." % ", ".join(f[0] for f in found)
+
+    def withdraw(self, pid, agent, key, reason=""):
+        look = next((x for x in self.looks(pid) if "R%d" % x["num"] == str(key).strip().upper()), None)
+        if look:
+            if look["asker"] != agent:
+                raise BoardError("R%d was asked by %s." % (look["num"], self.name(pid, look["asker"])))
+            self.close_look(look, "It is no longer needed.")
+            return "R%d is withdrawn." % look["num"]
+        key, table, row = self.item(pid, key)
+        if row["asker"] != agent:
+            raise BoardError("%s is from %s. Ask with done if it should go." % (key, self.name(pid, row["asker"])))
+        done, text = ("answered", "answer") if table == "decisions" else ("finished", "result")
+        if row[done]:
+            raise BoardError("The owner already finished %s. Read it and call acknowledge." % key)
+        now = time.time()
+        self.run("UPDATE %s SET %s=?, acked=?, %s=? WHERE id=?" % (table, done, text), now, now, "withdrawn", row["id"])
+        self.unblock(row["todo"])
+        self.say(pid, "system", "%s took back %s%s." % (self.name(pid, agent), key, ": " + str(reason).strip().rstrip(".")[:200] if reason else ""))
+        self.changed()
+        return "%s is off the owner's board." % key
+
+    def unblock(self, tid):
+        if tid and not self.one("SELECT 1 x FROM decisions WHERE todo=? AND answered IS NULL", tid) \
+               and not self.one("SELECT 1 x FROM errands WHERE todo=? AND finished IS NULL", tid):
+            self.run("UPDATE todos SET status='open' WHERE id=? AND status='blocked'", tid)
+
+    def need_acks(self, pid, agent):
+        if self.pending(pid, agent):
+            raise BoardError(self.ack_line(pid, agent) + " Then hand over.")
+
+    # ---------- what an agent reads ----------
+    def listing(self, pid, agent):
+        rows = self.todos(pid, agent, "open", "doing", "blocked")
+        if not rows:
+            return "none"
+        tag = {"doing": " (in progress)", "blocked": " (waiting on the owner)", "open": ""}
+        return "; ".join("#%d %s%s" % (t["num"], t["title"], tag[t["status"]]) for t in rows)
+
+    def plan_count(self, pid, agent):
+        return self.one("SELECT COUNT(*) n FROM messages WHERE project=? AND kind='plan' AND sender=?", pid, agent)["n"]
+
+    def team_line(self, pid, agent, short=False):
+        d, out = self.director(pid), []
+        for a in self.team(pid):
+            f, on = self.facts(pid, a["id"]), self.connected(pid, a["id"])
+            is_ = ["you"] if a["id"] == agent else [] if on else [f["down"] or "not connected"]
+            if a["id"] == d:
+                is_.insert(0, "director")
+            if short:
+                out.append("%s (%s)%s" % (a["id"], a["label"], ": " + ", ".join(is_) if is_ else ""))
+                continue
+            about = self.catalog.describe(a)
+            is_ += [about["model"] + (" on %s effort" % catalog.effort_name(a["effort"]).lower() if a["effort"] else ""), "suited to " + about["hint"]]
+            out.append("%s (%s)%s" % (a["id"], a["label"], ": " + ", ".join(is_) if is_ else ""))
+        lean = ""
+        if d == agent:
+            order = sorted(self.team(pid), key=lambda a: (self.catalog.describe(a)["size"], catalog.ORDER.index(a["effort"]) if a["effort"] in catalog.ORDER else 3))
+            lean = "\nLeanest first: %s." % ", ".join(a["id"] for a in order)
+        return "Team, by id: " + "; ".join(out) + "." + lean
+
+    def brief(self, pid, agent, why=None, full=False):
+        """What to do now. full: the whole board, for an agent that asked to see it."""
+        p, d = self.project(pid), self.director(pid)
+        lines = []
+        if p["stop"]:
+            lines.append("STOP WORK: The owner has stopped this project. Finish only the To Do you have in progress, then call wait to stand by. Do not start anything new.")
+        elif p["phase"] == "planning":
+            pair = self.planners(p)
+            if p["turn"] == agent:
+                n = self.plan_count(pid, agent) + 1
+                partner = self.name(pid, next(a for a in pair if a != agent))
+                head, tail = "YOUR TURN: planning message %d of %d, with %s. " % (n, PLAN_TURNS, partner), "call done with a message of %d characters or fewer" % PLAN_CHARS
+                if d == agent:
+                    lines.append(head + "You direct this team. Look over the folder, put To Dos for the whole team on the board with add_todos, each with its owner, then " + tail + ". You take control when planning ends. " + LEAN)
+                elif d:
+                    lines.append(head + "%s directs this team and writes the To Dos. Look over the folder, then %s: agree, or say what is missing or wrong. Leave the To Dos as they are." % (self.name(pid, d), tail))
+                else:
+                    lines.append(head + "Look over the folder, put your own To Dos on the board with add_todos, then " + tail + " and your pick for who takes control first.")
+                if not d and agent == pair[1] and n == PLAN_TURNS:
+                    lines.append("This is the last planning message, so your pick settles who goes first. %s's latest pick: %s." % (partner, self.name(pid, self.member(pid, pair[0])["pick"] or "none")))
+            elif agent in pair:
+                lines.append("Planning: it is %s's turn. Call wait." % self.name(pid, p["turn"]))
+            else:
+                lines.append("Planning is between %s and %s. Call wait; you will be woken when there is work for you." % tuple(self.name(pid, a) for a in pair))
+        elif p["turn"] == agent:
+            if d == agent:
+                lines.append("YOU HAVE CONTROL, and you direct this team. Work your own To Dos one at a time (start_todo, do the work, finish_todo), or give a To Do to a member with add_todos or edit_todo and call done with to set to that member's id. Only the one with control works, and members hand back to you. Check their work before you build on it." + (" " + LEAN if self.member(pid, agent)["kind"] == "local" else ""))      # the others have that rule in AGENTS.md
+            elif d:
+                lines.append("YOU HAVE CONTROL. %s directs this team. Work your To Dos one at a time (start_todo, do the work, finish_todo), then call done to hand back with what you did and how you checked it." % self.name(pid, d))
+            else:
+                lines.append("YOU HAVE CONTROL. Work your To Dos one at a time (start_todo, do the work, finish_todo). When you are ready to hand over, call done with a message, or open_board if you have nothing to say.")
+        elif self.look_for(pid, agent):
+            look = self.look_for(pid, agent)
+            lines.append("LOOK, DO NOT CHANGE ANYTHING: %s asks you to look into R%d while others work: %s" % (self.name(pid, look["asker"]), look["num"], look["task"]))
+            lines.append("You do not have control. Read whatever you need, but change no files and no To Dos. Then call report with what you found: name files and lines, and say what you are unsure of.")
+        elif p["turn"] == "open":
+            lines.append("THE BOARD IS OPEN. Call take_control if you have something to do now, or wait to leave it." if not d or d == agent else "The board is open. %s directs; call wait." % self.name(pid, d))
+        else:
+            lines.append("%s has control. Call wait; you will be woken the moment that changes." % self.name(pid, p["turn"]))
+        mail = self.drain(pid, agent)
+        if mail:
+            lines += ["", "New for you:"] + ["- " + m for m in mail]
+        short = bool(d) and d != agent and not full      # the director hands out the work, so a member needs only its own
+        lines += ["", self.team_line(pid, agent, short), "Your To Dos: " + self.listing(pid, agent)]
+        if short:
+            n = sum(len(self.todos(pid, a, "open", "doing", "blocked")) for a in self.ids(pid) if a != agent)
+            lines += ["The others have %d To Do%s. Call status if you need to see them." % (n, "" if n == 1 else "s")] if n else []
+        else:
+            lines += ["%s's To Dos: %s" % (self.name(pid, a), self.listing(pid, a)) for a in self.ids(pid) if a != agent]
+        out = [x for x in self.looks(pid) if x["asker"] == agent]
+        if out:
+            lines.append("Reports still out: " + "; ".join("R%d from %s" % (x["num"], self.name(pid, x["agent"])) for x in out) + ". Call get_reports to wait for them.")
+        lines += self.owner_lines(pid)
+        ack = self.ack_line(pid, agent)
+        return "\n".join(lines + (["", ack] if ack else []))
+
+    def reply(self, pid, agent, text):
+        """A tool answer, plus anything that arrived since the agent last checked in."""
+        p, out = self.project(pid), [text]
+        out += ["New for you: " + m for m in self.drain(pid, agent)]
+        ack = self.ack_line(pid, agent)
+        if ack:
+            out.append(ack)
+        if p["stop"]:
+            self.facts(pid, agent)["stop_seen"] = p["stop_epoch"]
+            busy = self.todos(pid, agent, "doing")
+            out.append("STOP WORK: The owner has stopped this project. " +
+                       ("Finish #%d, then call wait to stand by." % busy[0]["num"] if busy else "Do not start anything new. Call wait to stand by."))
+        return "\n\n".join(out)
+
+    # ---------- agent tools ----------
+    def need_control(self, p, agent):
+        if p["turn"] == agent:
+            return
+        if p["turn"] == "open":
+            raise BoardError("The board is open. Call take_control first.")
+        raise BoardError("%s has control right now. Call wait." % self.name(p["id"], p["turn"]))
+
+    def status(self, pid, agent):
+        return self.background(pid, agent, self.brief(pid, agent, full=True))
+
+    def recent(self, pid, agent, said=""):
+        """(the latest messages meant for this agent, how many others were sent since the first of them)
+
+        In a pair both see everything. In a team a member gets what is to it, from it and to everyone, and the director also what the
+        owner said to a member. What said already holds is not repeated. A member gets 6 and the others 12, because every one of them costs tokens.
+        """
+        rows, d = self.q("SELECT * FROM messages WHERE project=? AND kind!='system' ORDER BY id DESC LIMIT 400", pid), self.director(pid)
+        most = 6 if d and d != agent else 12
+        mine = [m for m in rows if not d or agent in (m["sender"], m["recipient"]) or m["recipient"] in ("all", "") or (agent == d and m["sender"] == "owner")]
+        ids, mine = {m["id"] for m in mine}, [m for m in mine if len(m["body"]) < 40 or m["body"] not in said][:most]
+        others = [m for m in rows if m["id"] not in ids and (not mine or m["id"] > mine[-1]["id"])]
+        return mine[::-1], len(others)
+
+    def background(self, pid, agent, *middle, said=""):
+        """What the project is and what has happened so far, as far as this agent needs it."""
+        p, d = self.project(pid), self.director(pid)
+        member = bool(d) and d != agent
+        parts = ["Project: %s\nFolder: %s\nGoal from the owner: %s" % (p["name"], p["path"], p["goal"] or "none given"), *middle]
+
+        def last(what, rows, most, text):
+            if rows:
+                early = len(rows) - most
+                parts.append(what + ": " + "; ".join(text(r) for r in rows[-most:]) + (". Before that: %d more" % early if early > 0 else ""))
+        done = sorted(self.todos(pid, None, "done"), key=lambda t: t["finished"] or 0)
+        note = lambda t: "#%d %s (%s)%s" % (t["num"], t["title"], self.name(pid, t["owner"]), ": " + t["note"] if t["note"] else "")
+        if member:      # how the others did theirs is the director's to know
+            last("You finished", [t for t in done if t["owner"] == agent], 6, note)
+            last("The others finished", [t for t in done if t["owner"] != agent], 6, lambda t: "#%d %s" % (t["num"], t["title"]))
+        else:
+            last("Finished", done, 12, note)
+        last("The owner did earlier", self.q("SELECT * FROM errands WHERE project=? AND acked IS NOT NULL ORDER BY num", pid), 6, lambda e: "Y%d %s%s" % (e["num"], e["title"], ": " + e["result"] if e["result"] else ""))
+        last("The owner decided", self.q("SELECT * FROM decisions WHERE project=? AND acked IS NOT NULL ORDER BY num", pid), 12, lambda e: "D%d %s Answer: %s" % (e["num"], e["question"], e["answer"]))
+        mine, others = self.recent(pid, agent, said)
+        if mine:
+            parts.append("Recent messages:\n" + "\n".join("%s: %s" % (self.name(pid, m["sender"]), m["body"]) for m in mine))
+        if others:
+            parts.append("%d message%s between others %s not shown." % (others, "" if others == 1 else "s", "is" if others == 1 else "are"))
+        return "\n\n".join(parts)
+
+    def add_todos(self, pid, by, items):
+        p = self.project(pid)
+        if by != "owner":
+            self.need_control(p, by)
+        if isinstance(items, str) or not items:
+            raise BoardError("Give a list of To Dos.")
+        made, woke, checked = [], False, []
+        for it in items:        # all of them before the first is saved
+            it = {"title": it} if isinstance(it, str) else it
+            title = fits(it.get("title"), "title")
+            if not title:
+                raise BoardError("Every To Do needs a title.")
+            checked.append((title, self.member(pid, str(it.get("owner") or by).lower())["id"]))
+        for title, owner in checked:
+            num = (self.one("SELECT MAX(num) n FROM todos WHERE project=?", pid)["n"] or 0) + 1
+            self.run("INSERT INTO todos(project,num,owner,title,created_by,created) VALUES(?,?,?,?,?,?)",
+                     pid, num, owner, title, by, time.time())
+            made.append("#%d %s (%s)" % (num, title, self.name(pid, owner)))
+            if by == "owner":
+                self.post(pid, owner, "The owner added To Do #%d for you: %s" % (num, title))
+                self.tell_director(pid, owner, "The owner added To Do #%d for %s: %s" % (num, self.name(pid, owner), title))
+                woke = True
+        if woke:
+            self.ring_open_board(pid)
+        self.changed()
+        return "Added " + "; ".join(made) + "."
+
+    def tell_director(self, pid, about, text):
+        """In a team the director hears what the owner says to a member, since only the director acts on an open board."""
+        d = self.director(pid)
+        if d and d != about:
+            self.post(pid, d, text)
+
+    def start_todo(self, pid, agent, num):
+        p, t = self.project(pid), self.todo(pid, num)
+        if p["stop"]:
+            raise BoardError("STOP WORK is on. Do not start anything new. Call wait to stand by.")
+        if p["phase"] == "planning":
+            raise BoardError("Planning is not finished. Each of you sends %d planning messages before work starts." % PLAN_TURNS)
+        self.need_control(p, agent)
+        if t["owner"] != agent:
+            raise BoardError("#%d is %s's To Do. If you agreed to take it, change its owner with edit_todo first." % (num, self.name(pid, t["owner"])))
+        busy = [b for b in self.todos(pid, agent, "doing") if b["num"] != num]
+        if busy:
+            raise BoardError("You are still on #%d %s. Finish it first, or set it back to open with edit_todo." % (busy[0]["num"], busy[0]["title"]))
+        if t["status"] == "blocked":
+            raise BoardError("#%d is waiting on the owner's decision." % num)
+        if t["status"] != "doing":
+            self.run("UPDATE todos SET status='doing', started=?, finished=NULL WHERE id=?", time.time(), t["id"])
+        self.changed()
+        return "Started #%d %s. The owner can see you are on it." % (num, t["title"])
+
+    def finish_todo(self, pid, agent, num, note=""):
+        t = self.todo(pid, num)
+        if t["owner"] != agent:
+            raise BoardError("#%d is %s's To Do." % (num, self.name(pid, t["owner"])))
+        if t["status"] != "doing":
+            raise BoardError("#%d is not in progress. Start it with start_todo first." % num)
+        self.run("UPDATE todos SET status='done', note=?, finished=? WHERE id=?", fits(note, "result"), time.time(), t["id"])
+        self.changed()
+        left = self.todos(pid, agent, "open")
+        return "Finished #%d. " % num + ("Next for you: #%d %s." % (left[0]["num"], left[0]["title"]) if left else "You have no open To Dos left.")
+
+    def edit_todo(self, pid, by, num, title=None, owner=None, status=None):
+        t = self.todo(pid, num)
+        if by == "owner" and t["status"] not in ("open", "blocked"):      # their window may be a moment behind
+            raise BoardError("#%d is %s now, so it was not changed." % (num, {"doing": "in progress", "done": "finished"}.get(t["status"], "off the board")))
+        title = fits(title, "title")
+        if title:
+            self.run("UPDATE todos SET title=? WHERE id=?", title, t["id"])
+        if owner:
+            owner = self.member(pid, owner)["id"]
+            if t["status"] == "doing" and owner != t["owner"]:
+                raise BoardError("#%d is in progress. Set it back to open before handing it over." % num)
+            self.run("UPDATE todos SET owner=? WHERE id=?", owner, t["id"])
+            if by == "owner" and owner != t["owner"]:
+                self.post(pid, owner, "The owner moved To Do #%d to you: %s" % (num, title or t["title"]))
+                self.tell_director(pid, owner, "The owner moved To Do #%d to %s: %s" % (num, self.name(pid, owner), title or t["title"]))
+                self.ring_open_board(pid)
+        if status:
+            if status not in ("open", "dropped"):
+                raise BoardError("status can be open or dropped. Use start_todo and finish_todo for the rest.")
+            self.run("UPDATE todos SET status=? WHERE id=?", status, t["id"])
+            if by == "owner" and status == "dropped":
+                for a in {owner or t["owner"], self.director(pid)} - {None}:
+                    self.post(pid, a, "The owner removed To Do #%d: %s. Leave it." % (num, t["title"]))
+        self.changed()
+        return "Updated #%d." % num
+
+    def ask_owner(self, pid, agent, question, options=None, context="", todo=None):
+        p = self.project(pid)
+        question, context = fits(question, "question"), fits(context, "context")
+        if not question:
+            raise BoardError("Write the question the owner needs to answer.")
+        options = [str(o).strip() for o in (options or []) if str(o).strip()][:6]
+        tid = None
+        if todo:
+            tid = self.block(pid, todo)
+        num = (self.one("SELECT MAX(num) n FROM decisions WHERE project=?", pid)["n"] or 0) + 1
+        self.run("INSERT INTO decisions(project,num,asker,question,context,options,todo,created) VALUES(?,?,?,?,?,?,?,?)",
+                 pid, num, agent, question, context, json.dumps(options), tid, time.time())
+        self.changed()
+        notify("%s needs a decision" % self.name(pid, agent), "%s: %s" % (p["name"], question), pid)
+        return "D%d is in the owner's Required Decision column. Carry on with other To Dos; their answer reaches you through the board. If nothing else is left, hand over with done or open_board." % num
+
+    def block(self, pid, num):
+        t = self.todo(pid, num)
+        if t["status"] in ("done", "dropped"):
+            raise BoardError("#%d is already finished, so it cannot wait on the owner. Leave todo_number out." % num)
+        self.run("UPDATE todos SET status='blocked' WHERE id=?", t["id"])
+        return t["id"]
+
+    def give_owner_todo(self, pid, agent, title, details="", todo=None):
+        p, title, details = self.project(pid), fits(title, "title"), fits(details, "details")
+        if not title:
+            raise BoardError("Write what the owner needs to do.")
+        tid = self.block(pid, todo) if todo else None
+        num = (self.one("SELECT MAX(num) n FROM errands WHERE project=?", pid)["n"] or 0) + 1
+        self.run("INSERT INTO errands(project,num,asker,title,details,todo,created) VALUES(?,?,?,?,?,?,?)",
+                 pid, num, agent, title, details, tid, time.time())
+        self.changed()
+        notify("%s has a To Do for you" % self.name(pid, agent), "%s: %s" % (p["name"], title), pid)
+        return "Y%d is in the owner's My To Do column. Carry on with other To Dos; you will see it here when they complete it." % num
+
+    def ready_to_hand_over(self, pid, agent):
+        out = [x for x in self.looks(pid) if x["asker"] == agent]
+        if out:
+            raise BoardError("%s still out. Call get_reports to wait for %s, or withdraw what you no longer need." % (
+                ", ".join("R%d from %s" % (x["num"], self.name(pid, x["agent"])) for x in out) + (" is" if len(out) == 1 else " are"), "it" if len(out) == 1 else "them"))
+        busy = self.todos(pid, agent, "doing")
+        if busy:
+            raise BoardError("#%d %s is still in progress. Finish it, or set it back to open with edit_todo, before handing over." % (busy[0]["num"], busy[0]["title"]))
+
+    def reachable(self, pid, agent):
+        """Why this agent cannot take control now, or None."""
+        f = self.facts(pid, agent)
+        return None if self.connected(pid, agent) else "%s is not available: %s." % (self.name(pid, agent), f["down"] or "it is not connected")
+
+    def done(self, pid, agent, message, first_control=None, to=None):
+        p, d = self.project(pid), self.director(pid)
+        self.need_control(p, agent)
+        message = fits(message, "message")
+        if not message:
+            raise BoardError("Write a message, or use open_board if you have nothing to say.")
+        self.need_acks(pid, agent)
+        if p["phase"] == "planning":
+            return self.plan(p, agent, d, message, first_control)
+        o = self.partner(pid, agent)
+        if d == agent:
+            if not to:
+                raise BoardError("Say who takes control: set to to a member's id. " + self.team_line(pid, agent))
+            o = self.member(pid, to)["id"]
+            if o == agent:
+                raise BoardError("You already have control. Name another agent, or use open_board.")
+            why = self.reachable(pid, o)
+            if why:
+                raise BoardError(why + " Choose someone else, or do it yourself.")
+        elif to and self.member(pid, to)["id"] != o:
+            raise BoardError("You hand back to %s, who directs this team. Say in your message who should go next." % self.name(pid, o) if d else "The other agent here is %s." % self.name(pid, o))
+        self.ready_to_hand_over(pid, agent)
+        self.say(pid, agent, message, o, "work")
+        self.post(pid, o, "%s: %s" % (self.name(pid, agent), message))
+        self.set_turn(p, o)
+        self.changed()
+        return "Sent to %s." % self.name(pid, o)
+
+    def plan(self, p, agent, d, message, first_control):
+        pid, pair = p["id"], self.planners(p)
+        o = next(a for a in pair if a != agent)
+        if len(message) > PLAN_CHARS:
+            raise BoardError("Planning messages are %d characters at most; this one is %d. Shorten it and call done again." % (PLAN_CHARS, len(message)))
+        pick = d or str(first_control or "").strip().lower()
+        if pick not in self.ids(pid):
+            raise BoardError("Say who should take control first: set first_control to %s." % " or ".join(self.ids(pid)))
+        n = self.plan_count(pid, agent) + 1
+        if n == PLAN_TURNS and not d and not self.todos(pid, agent):
+            raise BoardError("This is your last planning message and your column is empty. Put your To Dos on the board with add_todos first.")
+        self.run("UPDATE agents SET pick=? WHERE project=? AND id=?", pick, pid, agent)
+        self.say(pid, agent, message, o, "plan", n, pick)
+        self.post(pid, o, "%s (planning %d of %d%s): %s" % (self.name(pid, agent), n, PLAN_TURNS, "" if d else ", picks %s to go first" % self.name(pid, pick), message))
+        self.after_planning(p, pick)
+        self.changed()
+        return "Sent."
+
+    def after_planning(self, p, pick):
+        """Give the turn to whoever plans next, or start the work."""
+        pid, nxt = p["id"], self.next_planner(p)
+        if nxt:
+            return self.set_turn(p, nxt)
+        d, pair = self.director(pid), self.planners(p)
+        self.run("UPDATE projects SET phase='working' WHERE id=?", pid)
+        if d:
+            pick, why = d, " and directs the team"
+        else:
+            picks = {self.member(pid, a)["pick"] for a in pair}
+            why = ", as both agreed" if len(picks) == 1 else "; %s had the final pick" % self.name(pid, pair[1])
+        self.say(pid, "system", "Planning is done. %s takes control first%s." % (self.name(pid, pick), why))
+        self.set_turn(p, pick)
+
+    def open_board(self, pid, agent):
+        p, d = self.project(pid), self.director(pid)
+        self.need_control(p, agent)
+        if p["phase"] == "planning":
+            raise BoardError("The board cannot be opened during planning. Call done with your planning message.")
+        if d and d != agent:
+            raise BoardError("%s directs this team. Hand back with done, and say what you did." % self.name(pid, d))
+        self.need_acks(pid, agent)
+        self.ready_to_hand_over(pid, agent)
+        left = [t for t in self.todos(pid, None, "open") if self.connected(pid, t["owner"])] if d else []
+        if left:        # nobody else may pick these up, so the team would stall
+            raise BoardError("There is still work to give out: %s. Do it, hand control to its owner with done, or drop it." % "; ".join("#%d %s (%s)" % (t["num"], t["title"], self.name(pid, t["owner"])) for t in left))
+        self.set_turn(p, "open", agent)
+        self.say(pid, "system", "%s opened the board." % self.name(pid, agent))
+        self.changed()
+        return "The board is open."
+
+    def take_control(self, pid, agent):
+        p, d = self.project(pid), self.director(pid)
+        if p["stop"]:
+            raise BoardError("STOP WORK is on. Call wait to stand by.")
+        if p["phase"] == "planning":
+            self.need_control(p, agent)
+        if d and d != agent and p["turn"] != agent:
+            raise BoardError("%s directs this team and decides who has control. Call wait." % self.name(pid, d))
+        if p["turn"] not in ("open", agent) and not (d and self.reachable(pid, p["turn"])):
+            raise BoardError("%s has control. Call wait." % self.name(pid, p["turn"]))
+        if p["turn"] != agent:
+            if p["turn"] != "open":
+                self.reopen_work(pid, p["turn"])
+            self.set_turn(p, agent)
+            self.say(pid, "system", "%s took control." % self.name(pid, agent))
+            self.changed()
+        return self.brief(pid, agent)
+
+    def reopen_work(self, pid, agent):
+        """Put back what an agent had in progress. Returns the numbers, for telling whoever takes over."""
+        busy = self.todos(pid, agent, "doing")
+        for t in busy:
+            self.run("UPDATE todos SET status='open' WHERE id=?", t["id"])
+        return " #%d is open again and may be half done." % busy[0]["num"] if busy else ""
+
+    def rescue(self):
+        """Take control back from an agent that has been gone for a while, so the others are not stuck."""
+        for p in self.q("SELECT * FROM projects WHERE archived=0 AND phase='working' AND stop=0"):
+            pid, who = p["id"], p["turn"]
+            for a in self.ids(pid):
+                f = self.facts(pid, a)
+                f["lost"] = 0.0 if self.connected(pid, a) or (a != who and not self.look_for(pid, a)) else f["lost"] or time.time()
+                if a != who and f["lost"] and time.time() - f["lost"] >= RETURN_AFTER:
+                    self.close_looks(pid, (f["down"] or "It is not connected") + ".", a)
+            if who == "open":
+                continue
+            f, to = self.facts(pid, who), self.partner(pid, who)
+            if not to or not f["lost"] or time.time() - f["lost"] < RETURN_AFTER or not self.connected(pid, to):
+                continue
+            if not self.director(pid) and not f["down"]:
+                continue        # a pair waits for a closed terminal
+            why = f["down"] or "it is not connected"
+            text = "%s cannot continue (%s), so control went to %s.%s" % (self.name(pid, who), why, self.name(pid, to), self.reopen_work(pid, who))
+            self.say(pid, "system", text)
+            self.post(pid, to, text)
+            self.set_turn(p, to)
+            self.changed()
+
+    def use(self, tool, pid, agent, a):
+        """Every board tool except wait, by name."""
+        if tool == "status":
+            return {"text": self.status(pid, agent)}
+        if tool == "take_control":
+            return {"text": self.take_control(pid, agent)}
+        if tool == "done":
+            return {"text": self.done(pid, agent, a.get("message"), a.get("first_control"), a.get("to")), "wait": True}
+        if tool == "open_board":
+            return {"text": self.open_board(pid, agent), "wait": True}
+        if tool == "add_todos":
+            text = self.add_todos(pid, agent, a.get("items"))
+        elif tool == "start_todo":
+            text = self.start_todo(pid, agent, int(a["number"]))
+        elif tool == "finish_todo":
+            text = self.finish_todo(pid, agent, int(a["number"]), a.get("result"))
+        elif tool == "edit_todo":
+            text = self.edit_todo(pid, agent, int(a["number"]), a.get("title"), a.get("owner"), a.get("status"))
+        elif tool == "ask_owner":
+            text = self.ask_owner(pid, agent, a.get("question"), a.get("options"), a.get("context"), a.get("todo_number"))
+        elif tool == "give_owner_todo":
+            text = self.give_owner_todo(pid, agent, a.get("title"), a.get("details"), a.get("todo_number"))
+        elif tool == "acknowledge":
+            text = self.acknowledge(pid, agent, a.get("items"))
+        elif tool == "ask_members":
+            text = self.ask_members(pid, agent, a.get("tasks"))
+        elif tool == "report":
+            return {"text": self.report(pid, agent, a.get("report")), "wait": True}
+        elif tool == "withdraw":
+            text = self.withdraw(pid, agent, a.get("item"), a.get("reason"))
+        else:
+            raise BoardError("Unknown board tool.")
+        return {"text": self.reply(pid, agent, text)}
+
+    # ---------- the owner's controls ----------
+    def give_control(self, pid, to):
+        p = self.project(pid)
+        if to != "open":
+            to = self.member(pid, to)["id"]
+        if p["phase"] == "planning":
+            raise BoardError("Control follows the planning order until planning is finished.")
+        if p["turn"] == to:
+            return
+        if to != "open" and self.director(pid) and self.reachable(pid, to):
+            raise BoardError(self.reachable(pid, to))
+        if p["turn"] != "open":
+            busy = self.todos(pid, p["turn"], "doing")
+            if busy:
+                raise BoardError("%s is in the middle of #%d. Use Stop Work, or wait for it to finish." % (self.name(pid, p["turn"]), busy[0]["num"]))
+        self.set_turn(p, to, None)
+        self.say(pid, "system", "The owner opened the board." if to == "open" else "The owner gave %s control." % self.name(pid, to))
+        self.changed()
+
+    def stop_work(self, pid, on):
+        p = self.project(pid)
+        if bool(p["stop"]) == bool(on):
+            return
+        self.run("UPDATE projects SET stop=?, stop_epoch=stop_epoch+1 WHERE id=?", int(on), pid)
+        self.say(pid, "system", "The owner stopped work. Each agent finishes the current To Do and stands by." if on else "The owner resumed work.")
+        if on:
+            self.close_looks(pid, "The owner stopped work.")
+            if self.is_stopped(self.project(pid)):
+                self.settle(p)
+        else:
+            self.ring_open_board(pid)
+            self.start_clock(pid)
+        self.changed()
+
+    def note(self, pid, to, body):
+        self.project(pid)
+        body = str(body or "").strip()
+        if not body:
+            raise BoardError("Write a note first.")
+        everyone = to in ("all", "both")
+        targets = self.ids(pid) if everyone else [self.member(pid, to)["id"]]
+        self.say(pid, "owner", body, "all" if everyone else targets[0], "note")
+        for t in targets:
+            self.post(pid, t, self.name(pid, "owner") + ": " + body)
+        if not everyone:
+            self.tell_director(pid, targets[0], "The owner to %s: %s" % (self.name(pid, targets[0]), body))
+        self.ring_open_board(pid)
+        self.changed()
+
+    def decide(self, pid, num, answer):
+        p = self.project(pid)
+        answer = str(answer or "").strip()
+        d = self.one("SELECT * FROM decisions WHERE project=? AND num=?", pid, num)
+        if not d or d["answered"]:
+            raise BoardError("That decision is already answered.")
+        if not answer:
+            raise BoardError("Choose an option or write an answer.")
+        self.run("UPDATE decisions SET answer=?, answered=? WHERE id=?", answer, time.time(), d["id"])
+        text = "The owner decided D%d (%s): %s" % (num, d["question"], answer)
+        self.unblock(d["todo"])
+        self.tell(pid, text, d["asker"], self.director(pid))
+        self.say(p["id"], "owner", "D%d: %s" % (num, answer), d["asker"], "note")
+        self.ring_open_board(pid)
+        self.changed()
+
+    def complete(self, pid, num, done=True, result=""):
+        """The owner ticks off one of their own To Dos, or takes the tick back before it is acknowledged."""
+        self.project(pid)
+        _, _, e = self.item(pid, "Y%d" % num)
+        if e["acked"]:
+            raise BoardError("%s already acknowledged that one, so it is off the board." % self.name(pid, e["asker"]))
+        if bool(e["finished"]) == bool(done):
+            return
+        result = fits(result, "result")
+        if done:
+            self.run("UPDATE errands SET finished=?, result=?, shown=0 WHERE id=?", time.time(), result, e["id"])
+            self.unblock(e["todo"])
+            text = "The owner completed Y%d (%s)%s" % (num, e["title"], ". They wrote: " + result if result else "")
+            self.say(pid, "owner", "Y%d completed: %s%s" % (num, e["title"], "\n" + result if result else ""), e["asker"], "note")
+        else:
+            self.run("UPDATE errands SET finished=NULL, result='', shown=0 WHERE id=?", e["id"])
+            if e["todo"]:
+                self.run("UPDATE todos SET status='blocked' WHERE id=? AND status='open'", e["todo"])
+            text = "The owner took back their tick on Y%d (%s). It is not done yet." % (num, e["title"])
+            self.say(pid, "owner", "Y%d is not done after all: %s" % (num, e["title"]), e["asker"], "note")
+        self.tell(pid, text, e["asker"], self.director(pid))
+        self.ring_open_board(pid)
+        self.changed()
+
+    # ---------- connection facts ----------
+    def beat(self, pid, agent, was=None):
+        f = self.facts(pid, agent)
+        was = self.connected(pid, agent) if was is None else was
+        f["seen"], f["launched"], f["met"], f["reached"], f["failed"] = time.time(), 0.0, True, True, ""
+        if not was:
+            if self.director(pid) and self.todos(pid, agent, "open"):
+                self.ring_open_board(pid)       # its work can be given out again
+            self.start_clock(pid)
+            self.changed()
+
+    def pulse(self, pid, agent, down):
+        """The same for a local agent, which also says when its model has gone."""
+        f, was = self.facts(pid, agent), self.connected(pid, agent)
+        if not down:
+            f["down"] = ""
+            return self.beat(pid, agent, was)
+        f["down"], f["seen"], f["met"] = down, time.time(), True
+        if was:
+            p = self.project(pid)
+            if p["turn"] == agent:
+                self.settle(p)
+            self.changed()
+
+    def bye(self, pid, agent):
+        self.facts(pid, agent)["cancels"] += 1
+        self.facts(pid, agent).update(launched=0.0, seen=0.0, met=True, needs="", idle=False, nudges=0, last_call=0.0)
+        p = self.one("SELECT * FROM projects WHERE id=?", pid)
+        if p and p["turn"] == agent:
+            self.settle(p)
+        self.changed()
+
+    def cancel_wait(self, pid, agent, undo):
+        """The agent was interrupted while listening. Give back anything it never got to read."""
+        f = self.facts(pid, agent)
+        f["cancels"] += 1
+        if undo:
+            for i in f["last_mail"]:
+                self.run("UPDATE inbox SET delivered=0 WHERE id=?", i)
+            f["epoch_seen"] = f["stop_seen"] = -1
+        self.changed()
+
+    def left_early(self, pid, agent):
+        """An agent ended its turn without waiting on the board. Say what to do, a few times at most."""
+        p = self.one("SELECT * FROM projects WHERE id=? AND archived=0", pid)
+        f = self.facts(pid, agent)
+        f["needs"] = ""
+        self.changed()
+        if not p or f["waiting"] or agent not in self.ids(pid):
+            return None
+        if f["nudges"] >= NUDGES:
+            f["idle"] = True
+            return None
+        f["nudges"] += 1
+        if not f["last_call"]:      # reading the file also refreshes its list of tools
+            return "Read AGENTS.md in this folder now, then call the board tool wait."
+        if self.look_for(pid, agent) and not p["stop"]:
+            return "You were asked to look into something and have not reported yet. Finish looking, then call the board tool report."
+        if p["turn"] == agent and not p["stop"]:
+            return "You still have control of the board, so %s. Continue your work, or call the board tool done or open_board to hand over." % (
+                "the team is waiting on you" if self.director(pid) == agent else self.name(pid, self.partner(pid, agent)) + " is waiting on you")
+        return "You are not listening to the board. Call the board tool wait now so you are woken when it is your turn."
+
+    # ---------- adding and removing agents ----------
+    def check_choice(self, choice):
+        """One agent the owner picked: {kind, model, label}. Returns it cleaned, or says what is wrong."""
+        kind = str((choice or {}).get("kind") or "").lower()
+        label = " ".join(str(choice.get("label") or "").split())[:40] if choice else ""
+        model = str((choice or {}).get("model") or "")
+        local = kind not in catalog.NAMES and bool(self.models) and any(c["id"] == kind for c in self.models.snapshot())
+        if local and model:
+            why = self.models.problem(kind, model)
+            if why:
+                raise BoardError("%s cannot join: %s." % (connections.short_name(model), why))
+        try:
+            model, effort = self.catalog.check(kind, model, (choice or {}).get("effort"))
+        except catalog.ChoiceError as e:
+            raise BoardError(str(e))
+        return {"kind": "local" if local else kind, "provider": kind if local else None, "provider_type": next(c["type"] for c in self.models.snapshot() if c["id"] == kind) if local else None, "model": model, "effort": effort, "label": label}
+
+    def enroll(self, pid, c):
+        """Give a checked choice an id nobody on this project has had, and a name nobody on the team has now."""
+        past = self.everyone(pid)
+        n = sum(a["kind"] == c["kind"] for a in past) + 1
+        aid = "local-%d" % n if c["kind"] == "local" else c["kind"] if n == 1 else "%s-%d" % (c["kind"], n)
+        base = c["label"] or (connections.short_name(c["model"]) if c["kind"] == "local" else NAME[c["kind"]])
+        taken, label, i = {a["label"].lower() for a in past if not a["removed"]} | RESERVED | {self.owner().lower()}, base, 1
+        while label.lower() in taken:
+            i += 1
+            label = "%s %d" % (base[:36], i)
+        self.run("INSERT INTO agents(project,id,kind,provider,provider_type,model,effort,label,base,added) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                 pid, aid, c["kind"], c["provider"], c["provider_type"], c["model"], c["effort"], label, base, time.time())
+        return aid
+
+    def tidy_names(self, pid):
+        """Drop the number from a name once no one else on the team shares it: Codex 4 becomes Codex. Names the owner chose stay."""
+        team, out = self.team(pid), []
+        for a in team:
+            same = [o for o in team if o is not a and a["base"].lower() in (o["base"].lower(), o["label"].lower())]
+            if a["label"] != a["base"] and not same and a["base"].lower() not in RESERVED:
+                self.run("UPDATE agents SET label=? WHERE seq=?", a["base"], a["seq"])
+                out.append("%s is now just %s." % (a["label"], a["base"]))
+        return "".join(" " + t for t in out)
+
+    def rename_agent(self, pid, agent, label):
+        """Only the name changes. The id stays, so its terminal, To Dos and messages carry on."""
+        a, label = self.member(pid, agent), " ".join(str(label or "").split())
+        if not label:
+            raise BoardError("Write a name.")
+        if len(label) > 40:
+            raise BoardError("A name can have 40 characters at most.")
+        if label.lower() in RESERVED | {self.owner().lower()}:
+            raise BoardError("%s is used by the board itself. Choose another name." % label)
+        if any(o["label"].lower() == label.lower() for o in self.team(pid) if o["id"] != a["id"]):
+            raise BoardError("Another agent on this team is called %s. Choose another name." % label)
+        if label == a["label"]:
+            return
+        self.run("UPDATE agents SET label=?, base=? WHERE seq=?", label, label, a["seq"])
+        text = "The owner renamed %s to %s.%s" % (a["label"], label, self.tidy_names(pid))
+        self.say(pid, "system", text)
+        self.tell(pid, text + " Ids stay the same: %s is still %s." % (label, a["id"]))
+        self.changed()
+
+    def add_agent(self, pid, choice):
+        p, team = self.project(pid), self.ids(pid)
+        if pid in self.closing:
+            raise BoardError(CLOSING)
+        if len(team) >= MAX_AGENTS:
+            raise BoardError("A project can have %d agents at most. Remove one first." % MAX_AGENTS)
+        before, c, boss = self.director(pid), self.check_choice(choice), str(choice.get("director") or "").lower()
+        if not boss and not before:
+            raise BoardError("That makes %d agents, so choose who directs them." % (len(team) + 1))
+        if boss and boss != "new":
+            boss = self.member(pid, boss)["id"]
+        aid = self.enroll(pid, c)
+        self.appoint(pid, aid if boss == "new" else boss or before)
+        self.replan(p)
+        self.team_changed(pid, "The owner added %s." % self.name(pid, aid), before)
+        return aid
+
+    def set_director(self, pid, agent):
+        p, agent, before = self.project(pid), self.member(pid, agent)["id"], self.director(pid)
+        if not before:
+            raise BoardError("Two agents work as a pair, without a director.")
+        if agent != before:
+            self.appoint(pid, agent)
+            self.replan(p)
+            self.team_changed(pid, "The owner changed the director.", before)
+
+    def replan(self, p, gone=None):
+        """While planning, the director has to be one of the two who plan. Messages already sent still count."""
+        pid, pair, d = p["id"], [a for a in self.planners(p) if a != gone], self.director(p["id"])
+        if p["phase"] != "planning" or (len(pair) == 2 and (not d or d in pair)):
+            return
+        self.choose_planners(pid, [] if d and d not in pair else pair)
+        p = self.project(pid)
+        if p["turn"] not in self.planners(p):
+            self.after_planning(p, d or self.lead(pid))
+
+    def team_changed(self, pid, text, before):
+        d = self.director(pid)
+        if d != before:
+            text += " %s now directs the team." % self.name(pid, d) if d else " Two agents are left, so they work as a pair again."
+        self.say(pid, "system", text)
+        self.tell(pid, text + " Call status if you need the whole picture.", d or self.lead(pid))
+        self.ring_open_board(pid)
+        self.changed()
+        self.on_team()
+
+    def cannot_remove(self, pid, agent):
+        if len(self.team(pid)) <= 2:
+            return "A project needs at least two agents. Add another first."
+        busy = self.todos(pid, agent, "doing")
+        if busy and self.connected(pid, agent):
+            return "%s is on #%d. Wait for it to finish, or use Stop Work." % (self.name(pid, agent), busy[0]["num"])
+        return None
+
+    def remove_agent(self, pid, agent, director=None):
+        p, agent, before = self.project(pid), self.member(pid, agent)["id"], self.director(pid)
+        why = self.cannot_remove(pid, agent)
+        if why:
+            raise BoardError(why)
+        name, left = self.name(pid, agent), [a for a in self.ids(pid) if a != agent]
+        boss = self.member(pid, director)["id"] if director else before if before != agent else None
+        if len(left) > 2 and boss not in left:
+            raise BoardError("%s directs this team. Choose who directs it next." % name)
+        if p["turn"] == agent:
+            self.settle(p)
+        self.appoint(pid, boss if len(left) > 2 else None)
+        self.run("UPDATE agents SET removed=? WHERE project=? AND id=?", time.time(), pid, agent)
+        to, moved = self.lead(pid), self.todos(pid, agent, "open", "doing", "blocked")
+        self.run("UPDATE todos SET owner=?, status=CASE status WHEN 'doing' THEN 'open' ELSE status END WHERE project=? AND owner=? AND status IN ('open','doing','blocked')", to, pid, agent)
+        self.run("UPDATE looks SET asker=? WHERE project=? AND asker=? AND finished IS NULL AND agent!=?", to, pid, agent, to)
+        self.close_looks(pid, "It was removed.", agent)
+        self.close_looks(pid, "%s, who asked, was removed." % name, to)
+        for table in ("decisions", "errands"):
+            self.run("UPDATE %s SET asker=?, shown=0 WHERE project=? AND asker=? AND acked IS NULL" % table, to, pid, agent)
+        p = self.project(pid)
+        if p["phase"] == "planning":
+            self.replan(p, agent)
+        elif p["turn"] == agent:
+            self.set_turn(p, to)
+        self.live.pop((pid, agent), None)
+        self.team_changed(pid, "The owner removed %s.%s" % (name, " Its unfinished To Dos went to %s: %s." % (self.name(pid, to), ", ".join("#%d" % t["num"] for t in moved)) if moved else "") + self.tidy_names(pid), before)
+
+    # ---------- what the window shows ----------
+    def badge(self):
+        live = [p["id"] for p in self.q("SELECT id FROM projects WHERE archived=0")]
+        count = sum(self.one("SELECT COUNT(*) n FROM %s t JOIN projects p ON p.id=t.project WHERE p.archived=0 AND t.%s IS NULL" % pair)["n"]
+                    for pair in (("decisions", "answered"), ("errands", "finished")))
+        team = [(pid, a) for pid in live for a in self.team(pid)]
+        count += sum(len(self.approvals.waiting[pid]) for pid in live)
+        count += sum(self.mood(pid, a)[0] in ("approve", "idle", "failed") and not self.approvals.of(pid, a["id"]) for pid, a in team)
+        # local agents are left out: they have no program of their own
+        names = {a["label"]: 1 for pid, a in team if a["kind"] != "local" and self.connected(pid, a["id"])}
+        with NOTICE_LOCK:
+            return {"app": ABOUT["id"], "build": VERSION, "waiting": count, "connected": list(names), "notices": list(NOTICES)}
+
+    def mood(self, pid, a):
+        """(state, one plain sentence about it)"""
+        f, on = self.facts(pid, a["id"]), self.connected(pid, a["id"])
+        if f["down"]:
+            return "unavailable", f["down"]
+        near, asks = self.window_of(a), self.approvals.mood(pid, a["id"])
+        if asks:
+            return asks
+        if not on:
+            if f["failed"]:
+                return "failed", f["failed"]
+            if time.time() - f["launched"] < STARTING:
+                return "starting", ("Google asks once whether you trust this folder. Answer in its Terminal window" if a["kind"] == "gemini" and near else "Starting")
+            if self.runs_hidden(pid, a["id"]) and not f["reached"]:
+                return "starting", "It is taking long to start"
+            return "offline", "Checking whether it is still running" if self.settling(pid, a["id"]) else "Not connected"
+        if f["needs"]:
+            return "approve", "Needs your approval" + (" in its Terminal window" if near else "")
+        look = self.look_for(pid, a["id"])
+        if look and look["started"] and not f["idle"]:
+            return "looking", "Looking into R%d for %s: %s" % (look["num"], self.name(pid, look["asker"]), look["task"][:300])
+        if f["waiting"]:
+            return "listening", ""
+        if f["collecting"]:
+            return "working", "Waiting for reports"
+        if f["idle"]:
+            return "idle", "Stopped without handing over" + ("" if a["kind"] == "local" else ". Type continue in its Terminal window" if near else ". Click Show, then type continue")
+        return "working", ""
+
+    def window_of(self, a):
+        """Whether this agent has an ordinary Terminal window of its own."""
+        return a["kind"] != "local" and bool(a["own_window"] or self.always_windows)
+
+    def runs_hidden(self, pid, agent):
+        return bool(self.hidden and self.hidden.link(pid, agent))
+
+    def agent_view(self, p, a, d, now):
+        pid, aid = p["id"], a["id"]
+        f, (state, detail), doing = self.facts(pid, aid), self.mood(pid, a), self.todos(pid, aid, "doing")
+        why = {}
+        holder = self.todos(pid, p["turn"], "doing") if p["turn"] != "open" else []
+        if p["phase"] == "planning":
+            why["give_control"] = "Control follows the planning order until planning is finished."
+        elif p["turn"] == aid:
+            why["give_control"] = "%s already has control." % a["label"]
+        elif holder:
+            why["give_control"] = "%s is in the middle of #%d." % (self.name(pid, p["turn"]), holder[0]["num"])
+        elif d and self.reachable(pid, aid):
+            why["give_control"] = self.reachable(pid, aid)
+        if self.cannot_remove(pid, aid):
+            why["remove"] = self.cannot_remove(pid, aid)
+        if state != "offline":
+            why["reopen"] = "It is not offline."
+        elif self.settling(pid, aid):
+            why["reopen"] = "Checking whether it is still running."
+        link = self.hidden.link(pid, aid) if self.hidden else None
+        if not link:
+            why["show"] = "A local model has no window." if a["kind"] == "local" else "It runs in a Terminal window of its own." if self.window_of(a) else "It is not running."
+        if state != "failed":
+            why["use_window"] = "A local model has no window." if a["kind"] == "local" else "It has one." if self.window_of(a) else "It can run without a window."
+        if not d or d == aid:
+            why["direct"] = "%s already directs this team." % a["label"] if d else "Two agents work as a pair, without a director."
+        running = bool(p["since"] and p["turn"] == aid)
+        return {"id": aid, "label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "model": a["model"],
+                "model_label": self.catalog.describe(a)["model"], "effort": a["effort"], "effort_label": catalog.effort_name(a["effort"]),
+                "role": "peer" if not d else "director" if d == aid else "member", "state": state, "detail": detail,
+                "activity": f["activity"] if state in ("working", "looking") else "", "attention": state in ("approve", "trust", "idle", "failed"), "hidden": a["kind"] != "local" and not self.window_of(a), "shown": bool(link and link.shown),
+                "doing": doing[0]["num"] if doing else None, "clock": a["clock"] + (now - p["since"] if running else 0), "running": running,
+                "quiet": int(now - f["last_call"]) if state in ("approve", "idle", "working", "looking") and f["last_call"] else 0,
+                "plans": self.plan_count(pid, aid), "pick": a["pick"],
+                "can": {k: k not in why for k in ("give_control", "remove", "reopen", "direct", "show", "use_window")}, "why": why}
+
+    def snapshot(self):
+        now, out = time.time(), []
+        for p in self.q("SELECT * FROM projects WHERE archived=0 ORDER BY id DESC"):
+            pid, d = p["id"], self.director(p["id"])
+            team = self.team(pid)
+            agents = {a["id"]: self.agent_view(p, a, d, now) for a in team}
+            why = {}
+            if p["phase"] == "planning":
+                why["open_board"] = "Control follows the planning order until planning is finished."
+            elif p["turn"] == "open":
+                why["open_board"] = "The board is already open."
+            elif agents[p["turn"]]["doing"]:
+                why["open_board"] = "%s is in the middle of #%d." % (agents[p["turn"]]["label"], agents[p["turn"]]["doing"])
+            if pid in self.closing:
+                why["add_agent"] = CLOSING
+            elif len(team) >= MAX_AGENTS:
+                why["add_agent"] = "A project can have %d agents at most." % MAX_AGENTS
+            if self.restorable(pid)[1]:
+                why["restore"] = self.restorable(pid)[1]
+            todos = [t for t in self.todos(pid) if t["status"] != "dropped"]
+            decisions = self.q("SELECT * FROM decisions WHERE project=? AND acked IS NULL ORDER BY num", pid)
+            errands = self.q("SELECT * FROM errands WHERE project=? AND acked IS NULL ORDER BY num", pid)
+            for item in decisions:
+                item["options"] = json.loads(item["options"] or "[]")
+            waiting, settled = self.approvals.view(pid)
+            for item in decisions + errands:
+                item["todo"] = next((t["num"] for t in todos if t["id"] == item["todo"]), None)
+            out.append({"id": pid, "name": p["name"], "path": p["path"], "goal": p["goal"], "phase": p["phase"],
+                        "turn": p["turn"], "stop": bool(p["stop"]), "stopped": self.is_stopped(p),
+                        "closing": pid in self.closing, "mode": "director" if d else "pair", "director": d, "planners": self.planners(p),
+                        "can": {k: k not in why for k in ("open_board", "add_agent", "restore")}, "why": why,
+                        "roster": [a["id"] for a in team], "agents": agents,
+                        "names": {a["id"]: {"label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "removed": bool(a["removed"])} for a in self.everyone(pid)},
+                        "looks": [{k: x[k] for k in ("num", "asker", "agent", "task", "created", "started")} for x in self.looks(pid)],
+                        "todos": todos, "decisions": decisions, "errands": errands, "approvals": waiting, "settled": settled,
+                        "messages": self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)})
+        return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner()},
+                "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
+
+
+# ---------- Mac side: folder picker, notifications, terminals ----------
+def osascript(*lines, timeout=None):
+    args = ["/usr/bin/osascript"]
+    for line in lines:
+        args += ["-e", line]
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+
+
+NOTICES = collections.deque(maxlen=50)
+NOTICE_LOCK = threading.Lock()
+
+
+def notify(title, body, project=None):
+    """Leave an alert for the Mac window, which posts it so that a click opens the app."""
+    with NOTICE_LOCK:       # ids are times, so they keep rising when the board restarts
+        last = NOTICES[-1]["id"] if NOTICES else 0
+        NOTICES.append({"id": max(int(time.time() * 1000), last + 1), "title": title, "body": " ".join(body.split())[:180], "project": project})
+
+
+def choose_folder():
+    if sys.platform != "darwin":
+        raise BoardError("The folder picker needs macOS. Paste the folder path instead.")
+    r = osascript("tell current application to activate",
+                  'POSIX path of (choose folder with prompt "Choose the project folder")')
+    if r.returncode:
+        if "-128" in r.stderr:
+            return ""
+        raise BoardError("The folder picker did not open. Paste the folder path instead.")
+    return r.stdout.strip().rstrip("/") or "/"
+
+
+def load_config():
+    cfg = dict(DEFAULT_CONFIG)
+    f = DATA / "config.json"
+    if f.exists():
+        try:
+            cfg.update(json.loads(f.read_text(encoding="utf-8")))
+        except ValueError:
+            raise BoardError("%s is not valid JSON. Fix it, then try again." % f)
+    return cfg
+
+
+def write_agents_md(folder, goal, owner=""):
+    """Put the board's rules in the marked part of AGENTS.md. Every byte outside it stays as it was. Returns a function that undoes it."""
+    f, root = os.path.realpath(os.path.join(folder, "AGENTS.md")), os.path.realpath(folder)
+    if not local_agent.inside(f, root):
+        raise BoardError("AGENTS.md in this folder is a link to a file outside it, so nothing was read or changed. Put a real AGENTS.md there, or remove the link, then try again.")
+    if os.path.lexists(f):
+        now = os.lstat(f)
+        if not stat.S_ISREG(now.st_mode):
+            raise BoardError("AGENTS.md in this folder is not an ordinary file, so nothing was read or changed. Move it away, then try again.")
+        if now.st_nlink > 1:      # the same file has another name somewhere, which would change with it
+            raise BoardError("AGENTS.md in this folder is shared with another place through a hard link, so nothing was changed. Replace it with a copy of its own, then try again.")
+    text = (APP / "AGENTS.template.md").read_text(encoding="utf-8")
+    text = text.replace("{{OWNER}}", (owner + ", " if owner else "")).replace("{{GOAL}}", goal or "The owner did not write one. Work it out from the files here; if the folder does not make it clear, use ask_owner.").strip()
+    start, end = (m.encode() for m in local_agent.MARKS)
+    block = b"%s\n%s\n%s" % (start, text.encode().replace(start, b"").replace(end, b""), end)
+    old = Path(f).read_bytes() if os.path.exists(f) else None
+    have = old or b""
+    a, b = have.find(start), have.find(end)
+    if (have.count(start), have.count(end)) == (0, 0):
+        new = have + (b"\n\n" if have.strip() else b"") + block + b"\n"
+    elif (have.count(start), have.count(end)) == (1, 1) and a < b:
+        new = have[:a] + block + have[b + len(end):]
+    else:
+        raise BoardError("The part of AGENTS.md that %s looks after is damaged: it needs one line %s and, below it, one line %s. Repair or delete those lines in %s, then try again. Nothing was changed." % (ABOUT["name"], *local_agent.MARKS, f))
+
+    def undo():
+        if new != old:
+            Path(f).write_bytes(old) if old is not None else os.unlink(f)
+    if new != old:
+        try:
+            Path(f).write_bytes(new)
+        except OSError:
+            try:
+                undo()      # a full disk can leave half a file
+            except OSError:
+                pass
+            raise
+    return undo
+
+
+def toml(v):
+    return json.dumps(v)     # strings, numbers, booleans and flat lists share TOML's syntax
+
+
+def usual_args(args, *drop):
+    """The extra arguments from config.json, without the ones the owner's own choice replaces."""
+    out, skip = [], False
+    for x in args:
+        if skip or x in drop:
+            skip = not skip
+        elif not any(x.startswith(d + "=") for d in drop):
+            out.append(x)
+    return out
+
+
+def launch_plan(p, a, others, cfg, owner="", asks=None):
+    """The exact command for one Claude, Codex or Gemini. Returns (argv, env, files to write).
+
+    asks: the command that asks the owner through the app, for an agent without a window. In a window the tool asks there.
+    """
+    pid, agent, label = p["id"], a["id"], a["label"]
+    folder = DATA / "launch"
+    base = "http://127.0.0.1:%d" % PORT
+    py = sys.executable or "/usr/bin/python3"
+    mcp_args = [str(APP / "board_mcp.py"), "--url", base, "--project", str(pid), "--agent", agent]
+    prompt = ("You are %s, working with %s and %s of this project. Your id on the board is %s. Read AGENTS.md in this folder first, "
+              "then call the board tool wait. It returns when it is your turn and tells you what to do next."
+              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent))
+    files, link = {}, {"BOARD_HOOK_URL": "%s/api/hook/ask?project=%d&agent=%s" % (base, pid, agent)} if asks else {}
+    if a["kind"] == "claude":
+        def hook(kind):
+            url = "%s/api/hook/%s?project=%d&agent=%s" % (base, kind, pid, agent)
+            return {"type": "command", "timeout": 30, "command":
+                    "/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' --data-binary @- %s || true" % shlex.quote(url)}
+        settings = folder / ("%d-%s-settings.json" % (pid, agent))
+        mcp = folder / ("%d-%s-mcp.json" % (pid, agent))
+        env = {"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", "MCP_TOOL_TIMEOUT": "2000000000"}
+        hooks = {"Stop": [{"hooks": [hook("stop")]}],
+                 "Notification": [{"matcher": "permission_prompt", "hooks": [hook("needs")]}],
+                 "PostToolUse": [{"matcher": "*", "hooks": [hook("clear")]}], "PostToolUseFailure": [{"matcher": "*", "hooks": [hook("clear")]}]}
+        if asks:      # a hook that fails or runs out of time counts as no
+            hooks["PermissionRequest"] = [{"matcher": "*", "hooks": [{"type": "command", "command": asks, "timeout": approvals.HOOK_LIMIT, "onFailure": "block"}]}]
+        files[settings] = json.dumps({"env": env, "hooks": hooks}, indent=1)
+        files[mcp] = json.dumps({"mcpServers": {"board": {"type": "stdio", "command": py, "args": mcp_args, "alwaysLoad": True}}}, indent=1)
+        argv = [cfg["claude_command"], prompt, "--settings", str(settings), "--mcp-config", str(mcp),
+                "--allowedTools", "mcp__board", "--name", "Board: %s, %s" % (p["name"], label)] + usual_args(cfg["claude_args"], *(["--model", "--effort"] if a["model"] else []))
+        argv += (["--model", a["model"]] if a["model"] else []) + (["--effort", a["effort"]] if a["effort"] else [])
+        return argv, dict(env, **link), files
+    if a["kind"] == "gemini":
+        # A folder of its own gives each Gemini its own board connection, and nothing is written to the project or to the owner's agy settings.
+        side = folder / ("%d-%s" % (pid, agent)) / ".agents"
+        files[side / "mcp_config.json"] = json.dumps({"mcpServers": {"board": {"command": py, "args": mcp_args, "timeoutSeconds": 2000000}}}, indent=1)
+        url = "%s/api/hook/stop?project=%d&agent=%s" % (base, pid, agent)
+        files[side / "hooks.json"] = json.dumps({"board": {"Stop": [{"type": "command", "timeout": 30, "command":
+            "/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' --data-binary @- %s || echo '{}'" % shlex.quote(url)}]}}, indent=1)
+        # Never pay for more once the plan's own quota runs out, whatever the owner's usual setting is.
+        rules = {"useG1Credits": False, "notifications": True, "permissions": {"allow": ["mcp(board/*)"]}}
+        argv = [cfg["gemini_command"], "--no-server", "--add-dir", str(side.parent), "--settings", json.dumps(rules)] + usual_args(cfg["gemini_args"], *(["--model", "--effort"] if a["model"] else []))
+        argv += ["--model", a["model"] + ("-" + a["effort"] if a["effort"] else "")] if a["model"] else []
+        return argv + ["-i", prompt], {}, files
+    over = {"mcp_servers.board.command": py, "mcp_servers.board.args": mcp_args,
+            "mcp_servers.board.tool_timeout_sec": 2000000, "mcp_servers.board.startup_timeout_sec": 30,
+            "mcp_servers.board.required": True, "mcp_servers.board.default_tools_approval_mode": "approve",
+            # Codex's tools normally run inside a wrapper that returns after 30 seconds. The board must be able to hold.
+            "features.code_mode.direct_only_tool_namespaces": ["mcp__board"],
+            "notify": [py, str(APP / "codex_notify.py"), base, str(pid), agent]}
+    if a["effort"]:
+        over["model_reasoning_effort"] = a["effort"]
+    argv = [cfg["codex_command"], "--no-daemon"]
+    for k, v in over.items():
+        argv += ["-c", "%s=%s" % (k, toml(v))]
+    if asks:      # Codex has the owner review this once, in its own window. It must stay the same for every agent, or it asks again.
+        argv += ["-c", 'hooks.PermissionRequest=[{matcher="*",hooks=[{type="command",timeout=%d,command=%s}]}]' % (approvals.HOOK_LIMIT, toml(asks))]
+    argv += (usual_args(cfg["codex_args"], "-m", "--model") + ["-m", a["model"]] if a["model"] else list(cfg["codex_args"])) + [prompt]
+    return argv, link, files
+
+
+def start_hidden(board, pid, agent, script):
+    """Not under the board's lock: ending an old one and starting a new one take a moment."""
+    if board.quitting:
+        return
+    try:
+        board.hidden.start(pid, agent, script)
+    except hidden.HiddenError as e:
+        with board.cond:
+            if agent in board.ids(pid):
+                board.facts(pid, agent).update(failed=str(e), launched=0.0)
+                board.changed()
+
+
+def hidden_ended(board, pid, agent, code, expected):
+    """A hidden agent's program is over. If it never reached the board, say why it probably could not start."""
+    with board.cond:
+        if board.one("SELECT 1 x FROM projects WHERE id=? AND archived=0", pid) and agent in board.ids(pid):
+            f = board.facts(pid, agent)
+            board.approvals.ended(pid, agent)
+            if board.connected(pid, agent):
+                board.bye(pid, agent)
+            elif not f["reached"] and not expected and pid not in board.closing and not board.quitting:
+                name = catalog.NAMES[board.member(pid, agent)["kind"]]
+                f.update(launched=0.0, failed="It could not start: %s." % {127: "the %s command was not found" % name, 126: "its project folder could not be opened"}.get(code, "%s closed before it reached the board. A window shows why" % name))
+        board.changed()
+
+
+def launch(board, p, ids, cfg):
+    """Start these agents: a hidden terminal, or a window, for each one that has a program of its own. Local agents run inside the dashboard."""
+    team = board.team(p["id"])
+    if board.quitting:
+        raise BoardError(QUITTING)
+    check_folder(p)
+    try:
+        for a in team:
+            if a["id"] in ids:
+                board.run("UPDATE agents SET away=0 WHERE seq=?", a["seq"])
+                if a["kind"] != "local":
+                    window = board.window_of(a)
+                    script = write_script(p, a, [o["label"] for o in team if o["id"] != a["id"]], cfg, board.owner(), window, None if window else board.hook_command)
+                    if window:
+                        open_script(script)
+                    elif board.hidden and not os.environ.get("BOARD_NO_TERMINAL"):
+                        threading.Thread(target=start_hidden, args=(board, p["id"], a["id"], script), daemon=True).start()
+                # only once it has opened, so one that failed can be tried again at once
+                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, needs="")
+    finally:
+        board.changed()
+        board.on_team()
+
+
+def restore(board, pid, agent=None):
+    """Bring back the agents this project had: all that are offline, or just one."""
+    cfg, p = load_config(), board.project(pid)
+    gone, why = board.restorable(pid)
+    if agent and pid not in board.closing:
+        a = board.member(pid, agent)["id"]
+        gone = [a] if board.mood(pid, board.member(pid, a))[0] in ("offline", "failed") and not board.settling(pid, a) else []
+    if not gone:
+        raise BoardError(why or "It is connected or starting.")
+    check_folder(p)
+    try:
+        write_agents_md(p["path"], p["goal"], board.owner())
+    except OSError as e:
+        raise BoardError("Could not open the project folder %s (%s)." % (p["path"], e.strerror or e))
+    launch(board, p, gone, cfg)
+    return len(gone)
+
+
+def restore_all(board):
+    """The same for every project. One that cannot be restored does not hold up the others."""
+    count, problems, pids = 0, [], [p["id"] for p in board.q("SELECT id FROM projects WHERE archived=0 ORDER BY id")]
+    offline = [pid for pid in pids if any(board.mood(pid, a)[0] in ("offline", "failed") for a in board.team(pid))]
+    for pid in offline:
+        if not board.restorable(pid)[0]:
+            raise BoardError(board.restorable(pid)[1])
+    if not offline:
+        raise BoardError("Nothing to reconnect. Every agent is connected or starting.")
+    for pid in offline:
+        try:
+            count += restore(board, pid)
+        except BoardError as e:
+            problems.append("%s: %s" % (board.project(pid)["name"], e))
+    if problems and not count:
+        raise BoardError(" ".join(problems))
+    return {"restored": count, "problems": problems}
+
+
+def write_script(p, a, others, cfg, owner, window, asks=None):
+    """The script that runs one agent in the person's own login shell. terminals.py knows its session by this file."""
+    argv, env, files = launch_plan(p, a, others, cfg, owner, asks)
+    agent, name = a["id"], a["label"]
+    folder = DATA / "launch"
+    folder.mkdir(parents=True, exist_ok=True)
+    for f, text in files.items():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+    cmd, label = argv[0], "%s: %s" % (name, p["name"])
+    install = accounts.MAKERS[a["kind"]][2]
+    script = ["#!/bin/zsh -il", "cd %s || exit 126" % shlex.quote(p["path"])]
+    script += ["printf '\\e]0;%%s\\a' %s" % shlex.quote(label), "clear"] if window else []
+    script += [shell.prepare(), "if ! command -v %s >/dev/null; then" % shlex.quote(cmd)]
+    script += ["  echo %s" % shlex.quote("%s could not start: the '%s' command is not installed on this Mac. Install it from %s, then click Reconnect agents in %s." % (name, cmd, install, APP_NAME))] if window else ["  exit 127"]
+    script += ["else"] + ["  export %s=%s" % (k, shlex.quote(v)) for k, v in env.items()] + ["  " + " ".join(shlex.quote(a) for a in argv)]
+    script += ["  echo", "  echo %s" % shlex.quote("%s has left the board. Click Reconnect agents in %s to bring it back." % (name, APP_NAME)),
+               "fi", "/bin/zsh -il", ""] if window else ["fi", ""]      # not exec: the window is known by this script, also after the agent has left
+    f = folder / ("%d-%s.command" % (p["id"], agent))
+    f.write_text("\n".join(script), encoding="utf-8")
+    f.chmod(0o755)
+    return f
+
+
+def open_script(f):
+    """Run a script in a new Terminal window."""
+    if os.environ.get("BOARD_NO_TERMINAL"):
+        return
+    r = subprocess.run([*shlex.split(os.environ.get("BOARD_OPEN", "/usr/bin/open -a Terminal")), str(f)], capture_output=True, text=True)
+    if r.returncode:
+        raise BoardError("Terminal did not open: " + (r.stderr.strip() or "unknown reason"))
+
+
+def same_folder(a, b):
+    """Whether two paths lead to one folder, whatever links or capitals they are written with."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return a == b
+
+
+def too_wide(folder):
+    """Whether this is a disk, the home folder or something above it, which no project may be."""
+    home = Path(os.path.realpath(Path.home()))
+    return os.path.ismount(os.path.realpath(folder)) or any(same_folder(folder, up) for up in (home, *home.parents))
+
+
+def check_folder(p):
+    """Before agents start in a project's folder: it is still the one that was chosen, and still allowed."""
+    if local_agent.moved(p["path"]):
+        raise BoardError("The folder of %s is no longer at %s, or a link now leads somewhere else, so nothing was started or changed. Put it back, or remove the project here and add its folder again." % (p["name"], p["path"]))
+    if too_wide(p["path"]):
+        raise BoardError("The folder of %s is now your home folder, a disk or a folder above them, so nothing was started or changed. Remove the project here and choose a folder inside it." % p["name"])
+
+
+def start_project(board, folder, goal, choices, boss=None):
+    folder = os.path.expanduser(str(folder or "").strip())
+    if not os.path.isabs(folder) or "\0" in folder or not os.path.isdir(folder):
+        raise BoardError("Choose a folder that exists.")
+    folder = os.path.realpath(folder)      # not by a link's name: a link can lead somewhere else tomorrow
+    if too_wide(folder):
+        raise BoardError("Choose a project folder, not your whole home folder or disk.")
+    if any(same_folder(p["path"], folder) for p in board.q("SELECT path FROM projects WHERE archived=0")):
+        raise BoardError("That folder is already on the board. Open it in Projects and click Reconnect agents.")
+    if not isinstance(choices, list) or len(choices) < 2:
+        raise BoardError("Choose at least two agents. They can be any mix of Claude, Codex, Gemini and local models, including two of the same.")
+    if len(choices) > MAX_AGENTS:
+        raise BoardError("A project can have %d agents at most." % MAX_AGENTS)
+    if len(choices) > 2 and (not isinstance(boss, int) or isinstance(boss, bool) or not 0 <= boss < len(choices)):
+        raise BoardError("Choose who directs this team. Any of the %d agents can." % len(choices))
+    choices = [board.check_choice(c) for c in choices]
+    cfg, goal = load_config(), str(goal or "").strip()
+    undo = lambda: None
+    board.run("BEGIN")      # the project and its AGENTS.md come together or not at all
+    try:
+        pid = add_project(board, folder, goal, choices, boss)
+        undo = write_agents_md(folder, goal, board.owner())
+        board.run("COMMIT")
+    except BaseException as e:
+        if board.db.in_transaction:
+            board.run("ROLLBACK")
+        try:
+            undo()
+        except OSError:
+            pass
+        if isinstance(e, OSError):
+            raise BoardError("Could not write AGENTS.md in that folder (%s). If macOS blocked it, allow %s in System Settings, Privacy & Security, Files and Folders." % (e.strerror or e, APP_NAME))
+        raise
+    launch(board, board.project(pid), board.ids(pid), cfg)
+    return {"id": pid}
+
+
+def add_project(board, folder, goal, choices, boss):
+    pid = board.run("INSERT INTO projects(name,path,goal,created) VALUES(?,?,?,?)", os.path.basename(folder), folder, goal, time.time())
+    for c in choices:
+        board.enroll(pid, c)
+    if len(choices) > 2:
+        board.appoint(pid, board.ids(pid)[boss])
+    first = board.choose_planners(pid)[0]
+    board.run("UPDATE projects SET turn=? WHERE id=?", first, pid)
+    board.say(pid, "system", "Project started with %s. %s sends the first plan%s." % (", ".join(a["label"] for a in board.team(pid)), board.name(pid, first), " and directs the team" if len(choices) > 2 else ""))
+    return pid
+
+
+def running_now(board):
+    """{project: (its sessions, windows onto its hidden agents)} for every project this board ever had."""
+    try:
+        procs = terminals.processes()
+        with board.cond:
+            ids = [p["id"] for p in board.q("SELECT id FROM projects")]
+        return {i: (terminals.find(DATA / "launch", i, procs), terminals.viewers(DATA / "run", i, procs)) for i in ids}
+    except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
+        raise BoardError("The running agents could not be checked, so nothing was changed. %s" % e)
+
+
+def listing(words):
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def quit_plan(board):
+    """Which agents end when the app quits, in the words the owner is asked with. count is 0 when there is nothing to ask."""
+    now, rows, busy, count = running_now(board), [], [], 0
+    with board.cond:
+        for p in board.q("SELECT * FROM projects WHERE archived=0 ORDER BY id"):
+            on = [a for a in board.team(p["id"]) if board.connected(p["id"], a["id"]) or any(s["agent"] == a["id"] and s["use"] == "agent" for s in now[p["id"]][0])]
+            count += len(on)
+            if on:
+                rows.append("%s in %s" % (listing([a["label"] for a in on]), p["name"]))
+            busy += ["%s in %s is working on #%d, %s." % (a["label"], p["name"], t["num"], t["title"].rstrip(".")) for a in on for t in board.todos(p["id"], a["id"], "doing")]
+    text = [("It ends: " if count == 1 else "These end: ") + "; ".join(rows) + "."]
+    if busy:
+        text.append(" ".join(busy) + (" That To Do is open again afterwards and may be half done." if len(busy) == 1 else " Those To Dos are open again afterwards and may be half done."))
+    text.append("Anything waiting for your approval is denied. Your boards stay as they are. Next time, click Reconnect all agents to carry on.")
+    return {"count": count, "title": "Quit %s and end %s?" % (APP_NAME, "1 agent" if count == 1 else "%d agents" % count), "text": "\n\n".join(text)}
+
+
+def end_all(board):
+    """End every agent this app started, because the owner quits. Never forces one. Returns {"stuck": [who is left and why]}."""
+    with board.cond:
+        if board.quitting or board.closing:
+            raise BoardError(QUITTING if board.quitting else CLOSING)
+        board.quitting = True
+        board.changed()
+    try:
+        errors, tried, ours = {}, set(), set()      # ours: the agents whose sessions were found
+        if board.hidden:
+            board.hidden.expect_all()
+
+        def close(pid, group):
+            try:
+                for r in terminals.close(DATA / "launch", pid, group, DATA / "run"):
+                    if r["result"] == "still_open":
+                        errors[(pid, r["agent"])] = r["detail"]
+            except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
+                for s in group:
+                    errors[(pid, s["agent"])] = str(e)
+        end = time.time() + 6
+        while True:      # one that is just opening shows up a moment later
+            now = running_now(board)
+            new = {pid: [s for s in found if s["use"] != "other" and (s["pid"], s["start"]) not in tried] for pid, (found, _) in now.items()}
+            tried |= {(s["pid"], s["start"]) for found in new.values() for s in found}
+            ours |= {(pid, s["agent"]) for pid, found in new.items() for s in found}
+            work = [threading.Thread(target=close, args=(pid, group)) for pid, found in new.items() for group in ([s for s in found if s["hidden"]], [s for s in found if not s["hidden"]]) if group]
+            for t in work:
+                t.start()
+            for t in work:
+                t.join()
+            with board.cond:
+                # also one that connected just after the look above: it is here, and no session of it was seen yet
+                opening = any(a["kind"] != "local" and (p["id"], a["id"]) not in ours and (board.mood(p["id"], a)[0] == "starting" or board.connected(p["id"], a["id"]))
+                              for p in board.q("SELECT id FROM projects WHERE archived=0") for a in board.team(p["id"]))
+            if not work and (not opening or time.time() > end):
+                break
+            time.sleep(0.2)
+        now, stuck = running_now(board), []
+        with board.cond:
+            for p in board.q("SELECT * FROM projects WHERE archived=0"):
+                pid = p["id"]
+                for a in board.team(pid):
+                    aid, why = a["id"], ""
+                    if (pid, aid) in errors or any(s["agent"] == aid and s["use"] == "agent" for s in now[pid][0]):
+                        why = errors.get((pid, aid)) or "It was asked to end but is still running."
+                    elif board.connected(pid, aid) and a["kind"] != "local" and (pid, aid) not in ours:
+                        why = "It is connected, but not from a terminal %s can recognise. Close it yourself." % APP_NAME
+                    if why:
+                        stuck.append("%s in %s: %s" % (a["label"], p["name"], why))
+                        continue
+                    board.bye(pid, aid)
+                    said = board.reopen_work(pid, aid)
+                    if said:
+                        said = "%s was quit while %s was working.%s" % (APP_NAME, a["label"], said)
+                        board.say(pid, "system", said)
+                        board.post(pid, aid, said)
+                    board.run("UPDATE agents SET away=1 WHERE seq=?", a["seq"])
+            board.on_team()
+        return {"stuck": stuck}
+    finally:
+        with board.cond:
+            board.quitting = False
+            board.changed()
+
+
+def removal_plan(board, pid, sessions, shows=()):
+    """What removing this project would close, for the owner to confirm. The token stands for exactly this answer."""
+    p, agents, scope = board.project(pid), [], []
+    for a in board.everyone(pid):
+        aid, mine = a["id"], [s for s in sessions if s["agent"] == a["id"]]
+        if a["removed"] and not mine:
+            continue
+        doing = [] if a["removed"] else board.todos(pid, aid, "doing")
+        state, detail = ("removed", "No longer on the team") if a["removed"] else board.mood(pid, a)
+        on, shut = not a["removed"] and board.connected(pid, aid), [s for s in mine if s["use"] != "other"]
+        running, why = any(s["use"] == "agent" for s in mine), ""
+        secret, open_now = not board.window_of(a), [v for v in shows if v["agent"] == aid]
+        if a["kind"] == "local":
+            action, why = "stop", "It has no window. It stops when the project is removed."
+        elif on and not running and shut:
+            action, why = "blocked", "%s has just left. Try again in a moment." % a["label"]
+        elif on and not running:
+            action, why = "blocked", "%s is connected, but not from a terminal %s can recognise. Close it yourself." % (a["label"], APP_NAME)
+        elif state == "starting" and not mine:
+            action, why = "blocked", "%s is still opening. Try again in a moment." % a["label"]
+        elif shut:
+            action = "close"
+            if doing:
+                why = "It is in the middle of #%d, which will be interrupted." % doing[0]["num"]
+            elif state in ("approve", "trust"):
+                why = "It is waiting for your approval, which will count as no." if secret else "It is waiting for your approval in its window."
+            elif not running:
+                why = "It has left, but its window is still open."
+        elif mine:
+            action, why = "leave", "It has left and something else is running in its window, so the window stays open."
+        else:
+            action, why = "none", "It is not running." if secret else "No window was found. If you can still see one, close it yourself."
+        agents.append({"id": aid, "label": a["label"], "kind": a["kind"], "on_team": not a["removed"], "action": action, "why": why,
+                       "running": running or on, "windows": sum(not s["hidden"] for s in shut) + len(open_now) if action == "close" else 0, "hidden": action in ("close", "stop") and all(s["hidden"] for s in shut) and not open_now, "state": state, "detail": detail,
+                       "doing": {"num": doing[0]["num"], "title": doing[0]["title"]} if doing else None})
+        scope.append([aid, action, doing[0]["num"] if doing else 0, [[s["pid"], s["start"], s["use"]] for s in mine], [v["pid"] for v in open_now]])
+    stuck, count = [a["why"] for a in agents if a["action"] == "blocked"], sum(a["windows"] for a in agents)
+    why = {}
+    if stuck:
+        why["close"] = " ".join(stuck)
+    elif not any(a["action"] == "close" for a in agents):
+        why["close"] = "Nothing needs closing."
+    if stuck or any(a["running"] and a["action"] == "close" for a in agents):
+        why["remove"] = " ".join(stuck) or "Its agents are still running. End them first, then remove the project."
+    return {"project": {"id": pid, "name": p["name"]}, "agents": agents, "windows": count,
+            "can": {k: k not in why for k in ("close", "remove")}, "why": why,
+            "token": hashlib.sha256(json.dumps([pid, scope]).encode()).hexdigest()[:32]}
+
+
+def remove_project(board, pid, close=False, token=""):
+    """Take a project off the board, closing its Terminal windows first only if the owner confirmed exactly those."""
+    folder = DATA / "launch"
+    def look():
+        try:
+            procs = terminals.processes()
+            return terminals.find(folder, pid, procs), terminals.viewers(DATA / "run", pid, procs)
+        except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
+            raise BoardError("The running agents could not be checked, so nothing was changed. %s" % e)
+    def archive():
+        board.run("UPDATE projects SET archived=1 WHERE id=?", pid)
+        board.changed()
+        board.on_team()
+    sessions, shows = look()      # not under the lock: it runs another program
+    with board.cond:
+        plan = removal_plan(board, pid, sessions, shows)
+        if pid in board.closing:
+            raise BoardError(CLOSING)
+        if not close:
+            if not plan["can"]["remove"]:
+                raise BoardError(plan["why"]["remove"])
+            archive()
+            return {"removed": True, "changed": False, "results": [], "error": ""}
+        if token != plan["token"]:
+            return {"removed": False, "changed": True, "results": [], "plan": plan,
+                    "error": "The agents or their windows changed, so nothing was closed. Check the list and confirm again."}
+        if not plan["can"]["close"]:
+            raise BoardError(plan["why"]["close"])
+        wanted = [s for s in sessions if s["use"] != "other" and any(a["id"] == s["agent"] and a["action"] == "close" for a in plan["agents"])]
+        board.closing.add(pid)
+        board.changed()
+    try:
+        try:
+            results = terminals.close(folder, pid, wanted, DATA / "run")
+        except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
+            raise BoardError(str(e))
+        after, shows = look()
+        with board.cond:
+            for r in results:
+                r["id"] = r.pop("agent")
+                r["label"] = board.name(pid, r["id"])
+                if r["result"] in ("closed", "window_left") and not any(s["agent"] == r["id"] and s["use"] == "agent" for s in after):
+                    board.bye(pid, r["id"])
+            stuck = [r["label"] for r in results if r["result"] == "still_open"]
+            stuck += [board.name(pid, s["agent"]) for s in after if s["use"] == "agent" and board.name(pid, s["agent"]) not in stuck]
+            if not stuck:
+                archive()
+                return {"removed": True, "changed": False, "results": results, "error": ""}
+            return {"removed": False, "changed": False, "results": results, "plan": removal_plan(board, pid, after, shows),
+                    "error": "The project is still on the board, because %s could not be closed." % " and ".join(stuck)}
+    finally:
+        with board.cond:
+            board.closing.discard(pid)
+            board.changed()
+
+
+def nudge_codex(pid, thread, text):
+    """Codex can take a queued message for a session that is already open."""
+    cfg = load_config()
+    if thread:
+        shell.run([cfg["codex_command"], "queue", "--thread", thread, "--message", text], 30)
+
+
+# ---------- HTTP ----------
+def page():
+    """(the dashboard page with the app's name put in, what a browser may run and load on it)
+
+    Agents write text that this page shows, beside a button that says Allow. So only the page's own script and style may run,
+    known by their hashes, and nothing may come from or go to anywhere else.
+    """
+    text = (APP / "index.html").read_text(encoding="utf-8").replace("{{name}}", APP_NAME)
+    known = lambda tag: " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(x.encode()).digest()).decode() for x in re.findall(r"<%s>(.*?)</%s>" % (tag, tag), text, re.S)) or "'none'"
+    return text, ("default-src 'none'; script-src %s; style-src %s; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % (known("script"), known("style")))
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    board = None
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body, kind="application/json", allowed="default-src 'none'"):
+        data = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", allowed)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def local(self):
+        """Refuse other websites: only this address, and only pages this server sent."""
+        hosts = ("127.0.0.1:%d" % PORT, "localhost:%d" % PORT)
+        origin = self.headers.get("Origin")
+        return self.headers.get("Host") in hosts and (not origin or origin in tuple("http://" + h for h in hosts))
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if not self.local():
+            return self.send(403, {"error": "Not allowed."})
+        if u.path == "/":
+            text, allowed = page()
+            return self.send(200, text, "text/html", allowed)
+        if u.path == "/api/health":
+            return self.send(200, {"app": ABOUT["id"], "build": VERSION, "pid": os.getpid()})
+        if u.path == "/api/badge":      # what the Dock icon needs, cheap enough to ask every two seconds
+            with self.board.cond:
+                return self.send(200, self.board.badge())
+        if u.path == "/api/state":
+            with self.board.cond:
+                return self.send(200, self.board.snapshot())
+        if u.path == "/api/events":
+            return self.events()
+        self.send(404, {"error": "Not found."})
+
+    def events(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        last = 0
+        try:
+            while True:
+                with self.board.cond:
+                    if self.board.version == last:
+                        self.board.cond.wait(10)
+                    last = self.board.version
+                    data = json.dumps(self.board.snapshot())
+                self.wfile.write(("data: %s\n\n" % data).encode())
+                self.wfile.flush()
+        except OSError:
+            pass
+        self.close_connection = True
+
+    def hung_up(self):
+        """True once the agent's side of a waiting call has gone away."""
+        import select
+        import socket
+        try:
+            ready, _, _ = select.select([self.connection], [], [], 0)
+            return bool(ready) and not self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if not self.local() or not self.headers.get("X-Board"):
+            return self.send(403, {"error": "Not allowed."})
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError:
+            body = {}
+        try:
+            result = self.route(u.path, body, parse_qs(u.query))
+            self.send(200, result if result is not None else {"ok": True})
+        except (BoardError, connections.LinkError, terminals.TerminalError, hidden.HiddenError, accounts.AccountError) as e:
+            self.send(400, {"error": str(e)})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (TypeError, ValueError, KeyError) as e:
+            self.send(400, {"error": "That request was missing something: %s" % e})
+        except Exception as e:
+            self.send(500, {"error": "The dashboard hit a problem: %s" % e})
+
+    def look_again(self, choices):
+        """A model may have been unloaded a moment ago, so check just before using it. Not under the lock: it waits on the network."""
+        for kind in {str(c.get("kind")) for c in choices or [] if isinstance(c, dict)} - set(catalog.NAMES):
+            self.board.models.check(kind)
+
+    def route(self, path, d, query):
+        b = self.board
+        if path == "/api/choose-folder":
+            return {"path": choose_folder()}
+        if path == "/api/quit":
+            threading.Timer(0.3, lambda: os._exit(0)).start()
+            return None
+        if path == "/api/quit-plan":
+            return quit_plan(b)
+        if path == "/api/end-all":
+            return end_all(b)
+        if path == "/api/projects":
+            self.look_again(d.get("agents"))
+            with b.cond:
+                return start_project(b, d.get("path"), d.get("goal"), d.get("agents"), d.get("director"))
+        if path == "/api/restore-all":
+            with b.cond:
+                return restore_all(b)
+        if path.startswith("/api/setup/"):
+            with b.cond:
+                if path == "/api/setup/owner":
+                    b.set_owner(d.get("name"))
+                elif path == "/api/setup/done":
+                    b.set_setting("setup_done", "1")
+                    b.changed()
+                else:
+                    raise BoardError("Unknown action.")
+            return None
+        if path in ("/api/accounts/check", "/api/accounts/sign-in"):
+            (b.accounts.recheck if path.endswith("check") else b.accounts.sign_in)(str(d.get("id")))
+            return None
+        if path in ("/api/connections/test", "/api/connections/save", "/api/connections/remove"):      # not under the lock: they wait on the network
+            out = getattr(b.models, path.rsplit("/", 1)[1])(d)
+            with b.cond:
+                b.changed()
+            return out
+        if path.startswith("/api/hook/"):
+            pid, agent = int(query["project"][0]), query["agent"][0]
+            if path == "/api/hook/ask":
+                return b.approvals.ask(pid, agent, d, self.hung_up)
+            with b.cond:
+                out = self.hook(path.rsplit("/", 1)[1], pid, agent, d)
+                tries = b.facts(pid, agent)["nudges"]
+            if out.get("reason"):
+                time.sleep(min(tries, 5) - 0.8)     # its board tools may still be loading
+            return out
+        pid = int(d["project"])
+        if path.startswith("/api/agent/"):
+            with b.cond:
+                b.project(pid)
+                if d.get("agent") not in b.ids(pid):
+                    raise BoardError("You are no longer on this project's team. End your turn; there is nothing left to do here.")
+            return self.agent(path.rsplit("/", 1)[1], pid, d["agent"], d.get("args") or {})
+        if path == "/api/act/remove":
+            return remove_project(b, pid, d.get("close") is True, str(d.get("token") or ""))
+        if path == "/api/act/removal-plan":
+            procs = terminals.processes()
+            with b.cond:
+                return removal_plan(b, pid, terminals.find(DATA / "launch", pid, procs), terminals.viewers(DATA / "run", pid, procs))
+        if path == "/api/act/show":
+            with b.cond:
+                a, p = b.member(pid, d.get("agent")), b.project(pid)
+            b.hidden.show(pid, a["id"], "%s: %s" % (a["label"], p["name"]))
+            return None
+        if path == "/api/act/add-agent":
+            self.look_again([d])
+        with b.cond:
+            b.project(pid)
+            act = path.rsplit("/", 1)[1]
+            if act == "control":
+                b.give_control(pid, d["to"])
+            elif act == "stop":
+                b.stop_work(pid, bool(d["on"]))
+            elif act == "note":
+                b.note(pid, d["to"], d["body"])
+            elif act == "decide":
+                b.decide(pid, int(d["num"]), d["answer"])
+            elif act == "complete":
+                b.complete(pid, int(d["num"]), bool(d.get("done", True)), d.get("result"))
+            elif act == "todo":
+                b.add_todos(pid, "owner", [{"title": d["title"], "owner": d["owner"]}])
+            elif act == "edit-todo":
+                b.edit_todo(pid, "owner", int(d["num"]), d.get("title"), d.get("owner"), d.get("status"))
+            elif act == "reopen":
+                restore(b, pid, d.get("agent"))
+            elif act == "add-agent":
+                cfg = load_config()
+                check_folder(b.project(pid))
+                aid = b.add_agent(pid, d)
+                launch(b, b.project(pid), [aid], cfg)
+                return {"id": aid}
+            elif act == "remove-agent":
+                b.remove_agent(pid, d["agent"], d.get("director"))
+                if b.hidden:      # nobody could see it any more, so it does not stay behind
+                    threading.Thread(target=b.hidden.finish, args=(pid, d["agent"]), daemon=True).start()
+            elif act == "use-window":
+                a = b.member(pid, d.get("agent"))
+                if b.mood(pid, a)[0] != "failed":
+                    raise BoardError("%s is not waiting for that." % a["label"])
+                b.run("UPDATE agents SET own_window=1 WHERE project=? AND id=?", pid, a["id"])
+                launch(b, b.project(pid), [a["id"]], load_config())
+            elif act == "rename-agent":
+                b.rename_agent(pid, d["agent"], d.get("label"))
+            elif act == "set-director":
+                b.set_director(pid, d["agent"])
+            else:
+                raise BoardError("Unknown action.")
+        return None
+
+    def hook(self, kind, pid, agent, d):
+        b = self.board
+        if agent not in b.ids(pid):
+            return {}
+        f = b.facts(pid, agent)
+        if kind == "needs" and not b.window_of(b.member(pid, agent)):
+            b.approvals.noticed(pid, agent, str(d.get("message") or "It is waiting for an answer.")[:300])
+        elif kind == "needs":
+            f["needs"] = str(d.get("message") or "Needs your approval in its terminal")[:200]
+            b.changed()
+            p = b.one("SELECT name FROM projects WHERE id=?", pid)
+            notify("%s needs your approval" % b.name(pid, agent), "%s: answer it in the terminal window" % (p["name"] if p else ""), pid)
+        elif kind == "clear":
+            b.approvals.went_ahead(pid, agent, d)
+            if f["needs"]:
+                f["needs"] = ""
+                b.changed()
+        elif kind == "stop":
+            b.approvals.went_ahead(pid, agent)
+            if d.get("terminationReason") == "USER_CANCELED":      # the owner pressed Escape in a Gemini window, so leave it to them
+                return {}
+            why = b.left_early(pid, agent)
+            return {"decision": "continue" if "terminationReason" in d else "block", "reason": why} if why else {}
+        elif kind == "turn-ended":
+            why = b.left_early(pid, agent)
+            if why:
+                threading.Thread(target=nudge_codex, args=(pid, str(d.get("thread-id") or ""), why), daemon=True).start()
+        return {}
+
+    def agent(self, tool, pid, agent, a):
+        b = self.board
+        with b.cond:
+            if tool == "bye":
+                return b.bye(pid, agent)
+            b.beat(pid, agent)
+            if tool == "beat":
+                return None
+            if tool == "cancel_wait":
+                return b.cancel_wait(pid, agent, bool(a.get("undo")))
+            f = b.facts(pid, agent)
+            f["last_call"], f["needs"], f["nudges"], f["idle"] = time.time(), "", 0, False
+            b.approvals.went_ahead(pid, agent)
+            if tool == "wait":
+                late = [k for k in b.pending(pid, agent, True) if (k[0], k[2]) not in f["nagged"]]
+                if late:        # it read these but did not acknowledge them; remind it once
+                    f["nagged"].update((k[0], k[2]) for k in late)
+                    return {"text": b.ack_line(pid, agent) + " Then call wait again."}
+                return {"text": b.wait(pid, agent, 20, lambda: not self.hung_up())}
+            if tool == "get_reports":
+                return {"text": b.get_reports(pid, agent, 20, lambda: not self.hung_up())}
+            return b.use(tool, pid, agent, a)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def keychain_name():
+    """What the app's keys are filed under. A test or development run has a name of its own, so it never meets the installed app's keys."""
+    return ABOUT["id"] + (".test-" + hashlib.sha256(str(DATA).encode()).hexdigest()[:12] if os.environ.get("BOARD_DATA") else "")
+
+
+def window_program():
+    """The app's own window, the only program that may answer approvals. Without the built app there is none, so nobody can."""
+    if APP.name == "Resources" and APP.parent.name == "Contents":
+        return APP.parent / "MacOS" / ABOUT["name"]
+    return os.environ.get("BOARD_WINDOW")      # for the tests
+
+
+def main():
+    DATA.mkdir(parents=True, exist_ok=True)
+    if "--background" in sys.argv:      # outlive the app launcher
+        if os.fork():
+            os._exit(0)
+        os.setsid()
+    try:
+        srv = Server(("127.0.0.1", PORT), Handler)
+    except OSError:
+        sys.exit("Port %d is in use." % PORT)
+    b = Handler.board = Board(DATA / "board.db")
+
+    def models_changed():
+        with b.cond:
+            b.changed()
+
+    def account_changed():
+        b.catalog.wake.set()
+        models_changed()
+    b.models = connections.Connections(b, keychain_name())
+    b.accounts = accounts.Accounts(load_config, account_changed, open_script=open_script, folder=DATA / "launch")
+    b.catalog.models, b.catalog.who = b.models, b.accounts
+    threading.Thread(target=b.accounts.watch, daemon=True).start()
+    threading.Thread(target=b.catalog.watch_gemini, args=(models_changed,), daemon=True).start()
+    b.always_windows = load_config().get("windows") is True
+    b.hidden = hidden.Hidden(DATA, PORT, open_script, models_changed, b.approvals.screen, lambda *a: hidden_ended(b, *a))
+
+    def wanted(pid, agent):
+        with b.cond:
+            return bool(b.one("SELECT 1 x FROM projects p JOIN agents a ON a.project=p.id WHERE p.id=? AND p.archived=0 AND a.id=? AND a.removed IS NULL", pid, agent))
+    b.hidden.find_again(wanted)
+    try:
+        threading.Thread(target=approvals.Door(DATA / "run" / "answers.sock", window_program(), PORT, b.approvals.answer).serve, daemon=True).start()
+    except OSError as e:      # such as a data folder with too long a path: requests show, and are answered in the agents' windows
+        print("Approvals cannot be answered in the app: %s" % e, file=sys.stderr)
+    if not os.environ.get("BOARD_NO_LOCAL_AGENTS"):
+        b.models.check()
+        local_agent.LocalAgents(b, b.models)
+    threading.Thread(target=b.models.watch, args=(models_changed,), daemon=True).start()
+
+    def watch():      # notice terminals that closed without saying goodbye
+        seen = {}
+        while True:
+            time.sleep(min(3, RETURN_AFTER / 2))
+            with b.cond:
+                for key in list(b.live):
+                    now_on = b.connected(*key)
+                    if seen.get(key) and not now_on and not b.facts(*key)["down"]:
+                        b.bye(*key)
+                    seen[key] = now_on
+                b.rescue()
+    threading.Thread(target=watch, daemon=True).start()
+
+    def look():
+        while True:
+            time.sleep(0.5)
+            b.approvals.tick()
+    threading.Thread(target=look, daemon=True).start()
+    b.opened = time.time()
+    settled = threading.Timer(SETTLE + 0.1, models_changed)      # the page can offer Reconnect now
+    settled.daemon = True
+    settled.start()
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

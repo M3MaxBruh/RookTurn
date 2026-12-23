@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Shows index.html with made-up states, without the real server, an account or a model. Nothing is saved.
+
+    python3 tools/preview.py                       the board in use
+    python3 tools/preview.py nothing               a setup screen, as the first run
+    python3 tools/preview.py nothing --settings    the same, reached from Settings on a board in use
+    python3 tools/preview.py --list                every sample
+    python3 tools/preview.py my-state.json         a file of your own; the page updates when you save it
+
+While it runs, http://127.0.0.1:47720/samples switches between them. The setup actions really change the sample. What a tested address answers:
+
+    this Mac                        works, except: port 1 is off, port 2 wants a key, port 3 answers in the wrong format
+    192.168.*, 10.*, *.local        needs consent first
+    anything else                   refused, as a public address
+    the key "wrong"                 not accepted
+
+Allow and Deny work as in the app's own window. http://127.0.0.1:47720/?browser shows the page as a plain browser has it, without them.
+"""
+# Stands in for the Mac window, which is the only thing that can answer in the real app.
+WINDOW = """<script>window.webkit = {messageHandlers: {approval: {postMessage: async m => {
+  const r = await fetch("/preview/answer", {method: "POST", headers: {"X-Board": "1"}, body: JSON.stringify(m)}); window.approvalAnswered?.(await r.json()) }}}}</script>"""
+import html
+import json
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import samples  # noqa: E402
+import connections  # noqa: E402
+
+ROOT = samples.ROOT
+PAGE = ROOT / "src/index.html"
+NAME = json.loads((ROOT / "src/app.json").read_text(encoding="utf-8"))["name"]
+PORT = 47720
+
+
+class Refused(Exception):
+    """Status 400, with a sentence for the page."""
+
+
+def tidy(url):
+    """(the address, this Mac or not). The app's own rules, except that no name is looked up here."""
+    try:
+        at = connections.Address(url)
+    except connections.LinkError as e:
+        raise Refused(str(e))
+    near = connections.where_literal(at.host) or ("mac" if at.host == "localhost" else "network" if at.host.endswith(".local") else "public")
+    if near == "public":
+        raise Refused(connections.PUBLIC)
+    return at, near == "mac"
+
+
+class Sample:
+    """The state on show, and what the setup actions do to it."""
+    def __init__(self, name="board", first=None, file=None):
+        self.cond, self.version = threading.Condition(threading.RLock()), 0
+        self.show(name, first, file)
+
+    def show(self, name, first=None, file=None):
+        with self.cond:
+            self.name, self.file = name, file
+            self.state = json.loads(file.read_text(encoding="utf-8")) if file else samples.build(name, first)
+            self.next, self.allowed = 1 + max([int(c["id"][1:]) for c in self.state.get("connections", []) if c["id"][1:].isdigit()] or [0]), set()
+            for p in self.state.get("projects", []):
+                for x in p.get("approvals", []):
+                    if x["expires"]:
+                        self.after(x["expires"] - time.time(), lambda pid=p["id"], num=x["num"]: self.settle(pid, num, "expired"))
+            self.changed()
+
+    def settle(self, pid, num, outcome):
+        """Take a request off the list. False if it is not there any more."""
+        p = next((p for p in self.state["projects"] if p["id"] == pid), None)
+        x = next((x for x in p["approvals"] if x["num"] == num), None) if p else None
+        if not x:
+            return False
+        p["approvals"].remove(x)
+        p["settled"] = ([{"num": num, "agent": x["agent"], "title": x["title"], "outcome": outcome, "at": time.time()}] + p["settled"])[:10]
+        a = p["agents"][x["agent"]]
+        ends = x["kind"] == "trust" and outcome != "allowed"
+        a.update(state="offline" if ends else "listening", detail="Not connected" if ends else "", attention=False)
+        self.changed()
+        return True
+
+    def answer(self, d):
+        """What the Mac window does with an answer."""
+        out = {"project": d.get("project"), "num": d.get("num"), "ok": False, "error": ""}
+        x = next((x for p in self.state["projects"] if p["id"] == d.get("project") for x in p["approvals"] if x["num"] == d.get("num")), None)
+        if d.get("answer") not in ("allow", "deny"):
+            return dict(out, error="Choose Allow or Deny.")
+        if not x:
+            return dict(out, error="That request is no longer waiting. Nothing was allowed.")
+        if not x["can"]["answer"]:
+            return dict(out, error=x["why"]["answer"])
+        if d["answer"] == "allow" and d.get("mark") != x["mark"]:
+            return dict(out, error="That request has just changed, so nothing was allowed. Look at it again.")
+        self.settle(d["project"], d["num"], "allowed" if d["answer"] == "allow" else "denied")
+        return dict(out, ok=True)
+
+    def changed(self):
+        with self.cond:
+            self.version += 1
+            self.cond.notify_all()
+
+    def account(self, id, status):
+        self.state["accounts"] = [samples.account(id, status) if a["id"] == id else a for a in self.state["accounts"]]
+        samples.refresh(self.state)
+        self.changed()
+
+    def later(self, id, status, seconds):
+        self.after(seconds, lambda: self.account(id, status))
+
+    def after(self, seconds, what):
+        shown = self.state
+
+        def go():
+            with self.cond:
+                if self.state is shown:      # not when another sample was picked meanwhile
+                    what()
+        t = threading.Timer(max(seconds, 0), go)
+        t.daemon = True
+        t.start()
+
+    def find(self, id):
+        c = next((c for c in self.state["connections"] if c["id"] == id), None)
+        if not c:
+            raise Refused("That connection is not on the list any more.")
+        return c
+
+    def look(self, d, saving=False):
+        """What test and save both do first: the answer, and the key that would be used."""
+        c = self.find(d["id"]) if d.get("id") else None
+        if not c and d.get("type") not in [t["type"] for t in samples.TYPES]:
+            raise Refused("Choose what kind of server it is.")
+        at, here = tidy(d.get("url") or (c or {}).get("url"))
+        url, host = at.url, at.host
+        key, typed = str(d.get("key") or ""), bool(d.get("key"))
+        same = bool(c and c["url"] and at.origin == tidy(c["url"])[0].origin)
+        no = {"ok": False, "url": url}
+        if not here and not d.get("allow_network") and at.origin not in self.allowed and not (same and c["network"]):
+            return dict(no, needs_network_consent=True, host=host, detail="%s is another computer. Files from your projects would be sent to it%s." % (host, "" if url.startswith("https") else ", and without https others on the network could read them")), None
+        if c and c["has_key"] and not typed and not same and not saving:
+            return dict(no, needs_key=True, detail="The address changed, so the saved key was not sent. Paste the key for the new one."), None
+        app_key = bool(d.get("use_app_key") and c and c["can"]["use_app_key"])
+        has = typed or app_key or bool(c and c["has_key"] and same and not d.get("clear_key"))
+        port = at.port
+        if port == 1:
+            return dict(no, detail="Nothing answers at this address."), None
+        if key == "wrong" or (c and c["status"] == "locked" and c["has_key"] and not typed):
+            return dict(no, needs_key=True, detail="It did not accept %s key." % ("that" if typed else "the saved")), None
+        if not has and (port == 2 or (c and c["status"] == "locked") or (c or d)["type"] == "tensorfold"):
+            return dict(no, needs_key=True, detail="It wants a key."), None
+        if port == 3:
+            return dict(no, detail="Something answered, but not in the format of this kind of server."), None
+        source = ("app" if app_key else "memory" if (c or d)["type"] == "tensorfold" else "keychain") if typed or app_key else c["key_source"] if has else None
+        return {"ok": True, "url": url, "detail": "1 model ready", "models": [samples.model("example-coder-30b", "Example Coder 30b")]}, source
+
+    def save(self, d):
+        c = self.find(d["id"]) if d.get("id") else None
+        name = str(d.get("name") or (c or {}).get("name") or "").strip()
+        if not name or len(name) > 40:
+            raise Refused("Give it a name of 1 to 40 characters.")
+        if c and d.get("clear_key") and not d.get("key") and not d.get("use_app_key") and (not d.get("url") or tidy(d["url"])[0].url == c["url"]):
+            asks = c["has_key"] and c["type"] in ("omlx", "tensorfold")
+            c.update(name=name, has_key=False, key_source=None, **(dict(status="locked", detail="It wants a key.", models=[]) if asks else {}))      # always works, whatever the server says
+            c["can"]["use_app_key"] = c["type"] == "omlx"
+            return {"ok": True, "id": c["id"], "url": c["url"], "detail": c["detail"]}
+        r, source = self.look(d, True)
+        if not r["ok"] and (not d.get("anyway") or r.get("needs_key") or r.get("needs_network_consent")):
+            return r
+        at, here = tidy(r["url"])
+        if not here:
+            self.allowed.add(at.origin)
+        id = c["id"] if c else "c%d" % self.next
+        self.next += 0 if c else 1
+        new = samples.connection(id, (c or d)["type"], name, r["url"], "ready" if r["ok"] else "off", r["detail"], r.get("models", []), found=bool(c and c["found"]), network=not here, key=source)
+        self.state["connections"] = [new if x["id"] == id else x for x in self.state["connections"]] + ([] if c else [new])
+        return {"ok": True, "id": id, "url": new["url"], "detail": r["detail"]}
+
+    def post(self, path, d):
+        s = self.state
+        if path == "/api/setup/owner":
+            name = " ".join(str(d.get("name") or "").split())
+            if len(name) > 40:
+                raise Refused("A name can have 40 characters at most.")
+            s["setup"]["owner_name"] = name
+        elif path == "/preview/answer":
+            return self.answer(d)
+        elif path == "/api/act/show" or path == "/api/act/use-window":
+            p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
+            a, can = (p["agents"].get(d.get("agent")) if p else None), "show" if path.endswith("show") else "use_window"
+            if not a or not a["can"].get(can):
+                raise Refused(a["why"][can] if a else "There is no such agent.")
+            a.update(shown=True) if can == "show" else a.update(hidden=False, state="starting", detail="", attention=False)
+        elif path == "/api/setup/done":
+            s["setup"]["done"] = True
+        elif path in ("/api/accounts/check", "/api/accounts/sign-in"):
+            a = next((a for a in s["accounts"] if a["id"] == d.get("id")), None)
+            can = "check" if path.endswith("check") else "sign_in"
+            if not a or not a["can"][can]:
+                raise Refused(a["why"][can] if a else "There is no such account.")
+            self.account(a["id"], "checking" if can == "check" else "signing_in")
+            self.later(a["id"], a["status"] if can == "check" else "ready", 1.5 if can == "check" else 4)
+        elif path == "/api/connections/test":
+            return self.look(d)[0]
+        elif path == "/api/connections/save":
+            r = self.save(d)
+            samples.refresh(s)
+            self.changed()
+            return r
+        elif path == "/api/connections/remove":
+            c = self.find(d.get("id"))
+            used = next((p["name"] for p in s["projects"] for a in p["agents"].values() if a["provider"] == c["id"]), None)
+            if used or not c["can"]["remove"]:
+                raise Refused("An agent in %s uses it. Remove that agent first." % used if used else c["why"]["remove"])
+            s["connections"].remove(c)
+            samples.refresh(s)
+        elif path == "/api/projects" and not s["projects"]:
+            s["projects"] = [p for p in samples.build("board")["projects"] if p["mode"] == "pair"]      # any project will do, to see where it leads
+            self.changed()
+            return {"id": s["projects"][0]["id"]}
+        else:
+            return {"ok": True, "id": 1, "path": "/Users/you/Example"}
+        self.changed()
+        return {"ok": True}
+
+
+def index():
+    rows = "".join("<li><b>%s</b> %s: <a href='/sample/%s/first'>first run</a>, <a href='/sample/%s/settings'>board in use</a>%s</li>" % (
+        n, html.escape(what), n, n, "<br><small>%s</small>" % html.escape(tip) if tip else "") for n, (what, _, _, tip) in samples.SAMPLES.items())
+    return "<!DOCTYPE html><meta charset=utf-8><title>Samples</title><style>body{font:16px/1.6 -apple-system,sans-serif;max-width:46em;margin:2em auto;padding:0 1em}li{margin:.5em 0}pre{white-space:pre-wrap}</style><h1>Samples</h1><ul>%s</ul><pre>%s</pre>" % (
+        rows, html.escape(__doc__.split("answers:\n")[1]))
+
+
+class Handler(BaseHTTPRequestHandler):
+    sample = None
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, data, kind="application/json", **headers):
+        data = data if isinstance(data, bytes) else data.encode() if isinstance(data, str) else json.dumps(data).encode()
+        self.send_response(code)
+        for k, v in dict({"Content-Type": kind + "; charset=utf-8", "Content-Length": str(len(data)), "Cache-Control": "no-store"}, **headers).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        s, parts = self.sample, self.path.strip("/").split("/")
+        if self.path in ("/", "/?browser"):
+            page = PAGE.read_text(encoding="utf-8").replace("{{name}}", NAME)
+            return self.send(200, page.replace("<head>", "<head>" + WINDOW, 1) if self.path == "/" else page, "text/html")
+        if self.path == "/samples":
+            return self.send(200, index(), "text/html")
+        if parts[0] == "sample" and len(parts) == 3 and parts[1] in samples.SAMPLES:
+            s.show(parts[1], parts[2] == "first")
+            return self.send(302, b"", Location="/")
+        if self.path == "/api/state":
+            with s.cond:
+                return self.send(200, s.state)
+        if self.path != "/api/events":
+            return self.send(404, {})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        seen = None
+        try:
+            while True:
+                with s.cond:
+                    s.cond.wait_for(lambda: s.version != seen, 15)
+                    seen, text = s.version, json.dumps(s.state)
+                self.wfile.write(("data: %s\n\n" % text).encode())
+                self.wfile.flush()
+        except OSError:
+            pass
+
+    def do_POST(self):
+        text = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        d = json.loads(text or "{}")
+        odd = "" if self.headers.get("X-Board") else "MISSING X-Board"
+        try:
+            with self.sample.cond:
+                answer = self.sample.post(self.path, d)
+        except Refused as e:      # what was refused can hold anything, a password in an address too, so it is not repeated here
+            print("POST", self.path.split("?")[0], "refused", odd, flush=True)
+            return self.send(400, {"error": str(e)})
+        print("POST", self.path.split("?")[0], "accepted", odd, flush=True)      # not what was sent: it can be a note, a path or a key
+        self.send(200, answer)
+
+
+def watch(sample):
+    seen = sample.file.stat().st_mtime
+    while sample.file:
+        time.sleep(0.5)
+        try:
+            if sample.file.stat().st_mtime != seen:
+                seen = sample.file.stat().st_mtime
+                sample.show("file", file=sample.file)
+        except (OSError, ValueError, AttributeError) as e:
+            print("Not shown yet:", e, flush=True)
+
+
+def main(args):
+    if "-h" in args or "--help" in args:
+        return print(__doc__)
+    if "--list" in args:
+        return print("\n".join("%-16s %s%s" % (n, what, ". " + tip if tip else "") for n, (what, _, _, tip) in samples.SAMPLES.items()))
+    name = next((a for a in args if not a.startswith("-")), "board")
+    if name in samples.SAMPLES:
+        Handler.sample = Sample(name, False if "--settings" in args else None)
+    elif Path(name).is_file():
+        Handler.sample = Sample("file", file=Path(name))
+        threading.Thread(target=watch, args=(Handler.sample,), daemon=True).start()
+    else:
+        sys.exit("There is no sample or file called %s. See: python3 tools/preview.py --list" % name)
+    print("http://127.0.0.1:%d\nOther samples: http://127.0.0.1:%d/samples" % (PORT, PORT), flush=True)
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

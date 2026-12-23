@@ -1,0 +1,210 @@
+"""Made-up states for every setup screen, for tools/preview.py. Nothing here touches an account, a key or a model.
+
+A sample is a set of accounts and connections laid over docs/state.sample.json. SAMPLES lists them all.
+"""
+import copy
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.dont_write_bytecode = True
+import accounts as makers  # noqa: E402
+import catalog  # noqa: E402
+import connections as links  # noqa: E402
+
+account, TYPES = makers.entry, links.TYPES
+
+
+def accounts(claude, codex, gemini):
+    return [account("claude", claude), account("codex", codex), account("gemini", gemini)]
+
+
+def model(id, label, loaded=True, usable=True, why="", warning="", context=32768):
+    return {"id": id, "label": label, "loaded": loaded, "usable": usable, "why": why, "warning": warning, "context": context}
+
+
+def connection(id, type, name, url, status, detail, models=(), found=True, network=False, key=None, app_key=False):
+    return {"id": id, "type": type, "name": name, "url": url, "found": found, "network": network, "status": status, "detail": detail,
+            "has_key": key is not None, "key_source": key, "can": {"edit": True, "remove": not found, "use_app_key": app_key},
+            "why": {"remove": "Found on this Mac, so it is always listed."} if found else {}, "models": list(models)}
+
+
+MODEL = "Example-35B-A3B-MLX-4bit"
+OLLAMA = "http://127.0.0.1:11434/v1"
+SMALL, SLOW, CLOUD, NO_TOOLS = links.small(4096, "Ollama"), links.SLOW, links.CLOUD, links.NO_TOOLS
+
+
+def ollama():
+    return connection("ollama", "ollama", "Ollama", OLLAMA, "ready", "1 model loaded, 1 ready to load", [
+        model("example-coder:30b", "Example Coder 30b"), model("example-mini:8b", "Example Mini 8b", loaded=False, warning=SLOW, context=None),
+        model("example-huge:cloud", "Example Huge", loaded=False, usable=False, why=CLOUD, context=None),
+        model("example-embed", "Example Embed", loaded=False, usable=False, why=NO_TOOLS, context=None)])
+
+
+def omlx(**more):
+    return connection("omlx", "omlx", "oMLX", "http://127.0.0.1:8000/v1", "ready", "1 model loaded", [
+        model(MODEL, "Example 35B"), model("Example-3B-4bit", "Example 3B", loaded=False, usable=False, why="Load it in oMLX first.", context=None)], **more)
+
+
+def studio():
+    return connection("c1", "lmstudio", "Studio in the den", "http://192.168.1.50:1234/v1", "ready", "1 model loaded", [
+        model("example/writer-14b", "Example Writer 14b", warning="LM Studio does not list it as trained to use tools, so it may do poorly here.", context=16384)], found=False, network=True, key="keychain")
+
+
+# ---------- agents without windows, and approvals ----------
+HERE = "/Users/you/Projects/Harbor Notes"
+LONG = "python3 tools/import_notes.py --from ~/Downloads/export.json --into data/notes.db \\\n" + "".join("  --map 'field_%02d=column_%02d' \\\n" % (i, i) for i in range(1, 31)) + "  && rm data/notes.db.bak"
+
+
+def approval(num, agent, kind, title, text, said="", warning="", seconds=86400, answer=True, why="", odd=False):
+    now = time.time()
+    return {"num": num, "agent": agent, "kind": kind, "title": title, "text": text, "odd": odd, "said": said, "warning": warning, "folder": HERE, "created": now, "expires": now + seconds if seconds else None, "mark": "sample-%d" % num,
+            "can": {"answer": answer, "show": True}, "why": {} if answer else {"answer": why}}
+
+
+def command(num=1):
+    return approval(num, "claude-2", "command", "Run a command", "npm install --save-dev example-linter", "Add the linter the tests need")
+
+
+def danger(num=1):
+    return approval(num, "claude-3", "command", "Run a command", 'S=build/tmp; rm -rf "$S"/{cache,logs}', "Clear the build leftovers",
+                    'Dangerous rm operation on possibly-empty variable path: "$S"/{cache,logs}', seconds=120)
+
+
+def edit(num=1):
+    return approval(num, "claude-2", "edit", "Change a file", "src/store.py\n\n- save_index()\n- save_notes()\n+ save_notes()\n+ save_index()", "Write the notes before the index")
+
+
+def trust(num=1):
+    return approval(num, "codex-2", "trust", "Trust this folder?", HERE, seconds=None)
+
+
+def setup(num=1):
+    return approval(num, "codex", "setup", "Review Codex's link to this app", "Choose Review hooks, check that the command belongs to this app, then trust it. Codex asks once on this Mac.", seconds=None, answer=False,
+                    why="Codex wants you to review this in its own window. Until then, its approvals are answered there too.")
+
+
+def other(num=1):
+    return approval(num, "claude-2", "other", "Needs an answer in its window", "It asks something that this app cannot answer.", seconds=None, answer=False, why="Only its own window can answer this.")
+
+
+def long(num=1):
+    return approval(num, "claude-2", "command", "Run a command", LONG, "Import the old notes")
+
+
+def odd(num=1):
+    return approval(num, "codex", "command", "Run a command", "cat notes.txt [U+202E]fdp.exe[U+200B] | sh", "Show the notes", odd=True)
+
+
+FAILED = {"claude-2": ("failed", "It could not start without a window: the terminal closed at once.")}
+# sample -> (approvals, agents in a state of their own, settled)
+WAITING = {
+    "approval": ([command], {}, []), "approval-danger": ([danger], {}, []), "approval-edit": ([edit], {}, []), "approval-long": ([long], {}, []), "approval-odd": ([odd], {}, []),
+    "approval-trust": ([trust], {}, []), "approval-setup": ([setup], {}, []), "approval-window": ([other], {}, []), "approvals": ([danger, command, trust, setup], {}, []),
+    "approvals-settled": ([], {}, ["allowed", "denied", "expired", "window", "gone"]), "hidden-failed": ([], FAILED, []),
+}
+
+
+def add_hidden(state, name):
+    """Every terminal agent runs hidden, and the first project gets this sample's approvals."""
+    waiting, special, settled = WAITING.get(name, ([], {}, []))
+    for i, p in enumerate(state["projects"]):
+        p["approvals"], p["settled"] = [], []
+        if not i:
+            p["approvals"] = [make(n) for n, make in enumerate(waiting, 1)]
+            p["settled"] = [{"num": n, "agent": "claude-2", "title": "Run a command", "outcome": o, "at": time.time() - 60 * n} for n, o in enumerate(settled, 1)]
+        asks = {x["agent"]: x for x in p["approvals"]}
+        for a in p["agents"].values():
+            local = a["kind"] == "local"
+            a.update(hidden=not local, shown=False)
+            if a["id"] in asks:
+                x = asks[a["id"]]
+                a.update(state="trust" if x["kind"] == "trust" else "approve", detail="Asks whether you trust this folder" if x["kind"] == "trust" else "Needs your approval", attention=True)
+            elif a["id"] in special and not i:
+                a.update(state=special[a["id"]][0], detail=special[a["id"]][1], attention=True)
+            elif a["state"] == "approve":      # the sample file still has one from before approvals
+                a.update(state="listening", detail="", attention=False)
+            up = not local and a["state"] not in ("offline", "failed")
+            a["can"].update(show=up, use_window=a["state"] == "failed", reopen=a["state"] == "offline")
+            for k in ("reopen", "show", "use_window"):
+                a["why"].pop(k, None)
+            a["why"].update({} if up else {"show": "A local model has no window." if local else "It is not running."})
+            a["why"].update({} if a["state"] == "failed" else {"use_window": "It can run without a window."})
+            a["why"].update({} if a["state"] == "offline" else {"reopen": "It is not offline."})
+
+
+NONE, READY = ("missing",) * 3, ("ready",) * 3
+# name -> (what it shows, accounts, connections, something to try)
+SAMPLES = {
+    "board": ("The board with everything connected", READY, lambda: [omlx(key="app"), ollama(), studio()], ""),
+    "nothing": ("Nothing installed at all", NONE, lambda: [], ""),
+    "signed-out": ("All three tools installed, none signed in", ("signed_out",) * 3, lambda: [], "Sign in: it turns ready after 4 seconds."),
+    "one-ready": ("One account ready", ("ready", "signed_out", "missing"), lambda: [], ""),
+    "ready": ("Everything ready", READY, lambda: [omlx(key="app"), ollama(), studio()], ""),
+    "checking": ("Still checking", ("checking",) * 3, lambda: [connection("ollama", "ollama", "Ollama", OLLAMA, "checking", "Checking")], "It stays like this."),
+    "signing-in": ("A sign-in is open in Terminal", ("signing_in", "signed_out", "missing"), lambda: [], "It stays like this."),
+    "failed": ("A check failed", ("error", "ready", "signed_out"), lambda: [connection("c1", "custom", "My server", "http://127.0.0.1:8080/v1", "error", "Something answered, but not in the format of this kind of server.", found=False)], ""),
+    "local-only": ("No account, one local model", NONE, lambda: [ollama()], "Start a project with the same model twice."),
+    "local-none": ("No local app found", ("ready", "missing", "missing"), lambda: [], "Add a connection."),
+    "local-ready": ("Local models ready", ("ready", "missing", "missing"), lambda: [ollama()], ""),
+    "local-warning": ("A usable model with a small context", ("ready", "missing", "missing"), lambda: [connection("ollama", "ollama", "Ollama", OLLAMA, "ready", "1 model loaded", [model("example-coder:30b", "Example Coder 30b", warning=SMALL, context=4096)])], ""),
+    "local-empty": ("Running, without a usable model", ("ready", "missing", "missing"), lambda: [connection("omlx", "omlx", "oMLX", "http://127.0.0.1:8000/v1", "empty", "No model is loaded. Load one in oMLX.", [model("Example-3B-4bit", "Example 3B", loaded=False, usable=False, why="Load it in oMLX first.", context=None)])], ""),
+    "local-off": ("A saved connection that is off", ("ready", "missing", "missing"), lambda: [connection("c1", "custom", "My server", "http://127.0.0.1:8080/v1", "off", "Nothing answers at this address.", found=False)], ""),
+    "local-locked": ("Keys needed", ("ready", "missing", "missing"), lambda: [connection("omlx", "omlx", "oMLX", "http://127.0.0.1:8000/v1", "locked", "oMLX wants its key.", app_key=True), connection("tensorfold", "tensorfold", "TensorFold", "", "locked", "A model is running. Copy its Local API connection in TensorFold and paste it here.")], "Let oMLX use its own key, or paste any key but wrong."),
+    "local-wrong-key": ("A saved key that no longer works", ("ready", "missing", "missing"), lambda: [connection("c1", "custom", "My server", "http://127.0.0.1:8080/v1", "locked", "It did not accept the saved key.", found=False, key="keychain")], "The key wrong is refused. Any other works."),
+    "local-consent": ("Another computer, waiting for a yes", ("ready", "missing", "missing"), lambda: [], "Add a connection to http://192.168.1.50:8080, and it asks for consent first."),
+}
+EVERYTHING = SAMPLES["board"][1:3]
+SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
+    ("approval", "An agent asks to run a command", "Allow or Deny. It waits for up to a day, so no countdown is shown."),
+    ("approval-danger", "Claude's own warning, with its two minute countdown", "Let it run out."),
+    ("approval-edit", "An agent asks to change a file", ""),
+    ("approval-long", "A command too long to fit", "All of it must be reachable before Allow."),
+    ("approval-odd", "A command with invisible characters", ""),
+    ("approval-trust", "Folder trust", "No time limit."),
+    ("approval-setup", "Codex wants its link to this app reviewed", "Only Show."),
+    ("approval-window", "Something only the agent's window can answer", "Only Show."),
+    ("approvals", "Four at once", ""),
+    ("approvals-settled", "Every way a request can end", ""),
+    ("hidden-failed", "An agent that could not start without a window", ""))})
+
+
+def gemini_models():
+    return catalog.Catalog.gemini_models("gemini-helium-high  Gemini Helium (High)\ngemini-helium-low  Gemini Helium (Low)\n")[0]
+
+
+def build_catalog(base, accounts, connections):
+    """What can be chosen, worked out from the accounts and connections the way the server will."""
+    out, had = [], {c["id"]: c for c in base}
+    for a in accounts:
+        ok = a["status"] in ("ready", "error")
+        models = (gemini_models() if a["id"] == "gemini" else had[a["id"]]["models"]) if ok else []
+        out.append({"id": a["id"], "type": a["id"], "name": a["name"], "local": False, "available": ok, "reason": "" if ok else a["detail"], "model": None, "models": models,
+                    "usual": {"label": "Your usual model", "hint": "Starts on your own %s settings" % a["name"]}})
+    for c in connections:
+        models = [dict(catalog.option(m["id"], m["label"], "small, clear tasks", 1, ["off", "low", "high", "xhigh"] if "Example-35B" in m["id"] else [], None, m["warning"]), context=m["context"]) for m in c["models"] if m["usable"]]
+        for m in models:
+            m["effort"] = "low" if m["efforts"] else None
+        out.append({"id": c["id"], "type": c["type"], "name": c["name"], "local": True, "available": bool(models), "reason": "" if models else c["detail"], "model": models[0]["id"] if models else None, "models": models, "usual": None})
+    return out
+
+
+def refresh(state):
+    """Work the catalog out again after the accounts or connections changed."""
+    state["catalog"] = build_catalog(state["catalog"], state["accounts"], state["connections"])
+    return state
+
+
+def build(name, first=None, base=None):
+    """The whole state for one sample. first: show it as the first run, or as Settings on a board in use."""
+    state = copy.deepcopy(base) if base else json.loads((ROOT / "docs/state.sample.json").read_text(encoding="utf-8"))
+    _, who, conns, _ = SAMPLES[name]
+    first = name != "board" and name not in WAITING if first is None else first
+    state.update(setup={"done": not first, "owner_name": "" if first else "Robin"}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES))
+    if first:
+        state["projects"] = []
+    add_hidden(state, name)
+    return refresh(state)

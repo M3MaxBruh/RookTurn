@@ -1,0 +1,85 @@
+"""The page in the app's own window code, with real clicks: Allow and Deny reach the board, and text from agents never runs."""
+import json, os, subprocess, sys, time, unittest
+from pathlib import Path
+sys.dont_write_bytecode = True
+sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
+import test_board as B
+from test_board import post
+from test_terminals import every, until
+from test_hidden import Hidden
+from test_approvals import Approvals, dialog
+
+BUILDS = sys.platform == "darwin" and not subprocess.run(["/usr/bin/xcrun", "--find", "swiftc"], capture_output=True).returncode
+
+@unittest.skipUnless(BUILDS, "needs Apple's command line tools")
+class Window(B.Flow):
+    new, up, open, tearDown = (Hidden.__dict__[n] for n in ("new", "up", "open", "tearDown"))
+    file, ask, screen, waits, one, said, settled = (Approvals.__dict__[n] for n in ("file", "ask", "screen", "waits", "one", "said", "settled"))
+    def setUp(self):
+        os.environ["BOARD_WINDOW"] = "/nowhere"; self.addCleanup(os.environ.pop, "BOARD_WINDOW", None); Hidden.setUp(self); self.srv.kill(); self.srv.wait()
+        self.program = Path(self.tmp) / "window"; root = B.APP.parent; (Path(self.tmp) / "app.json").write_text((B.APP / "app.json").read_text()); subprocess.run(["/usr/bin/xcrun", "swiftc", "-Onone", "-swift-version", "5", "-parse-as-library", "-D", "TESTING", "-o", str(self.program), str(root / "src/Dashboard.swift"), str(root / "tests/window.swift")], check=True, capture_output=True, env=dict(os.environ, TMPDIR=self.tmp)); self.env["BOARD_WINDOW"] = str(self.program); self.boot()
+    def stop(self):
+        if hasattr(self, "w"): self.w.kill(); self.w.wait(); self.w.stdin.close(); self.w.stdout.close()
+        Hidden.stop(self)
+    def window(self): self.w = subprocess.Popen([str(self.program)], env=dict(self.env), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); self.assertTrue(until(lambda: self.js("typeof state") == "object" and self.js("!!state?.projects?.length")), "the page did not load")
+    def tell(self, line): self.w.stdin.write(line + "\n"); self.w.stdin.flush(); return json.loads(self.w.stdout.readline())[0]
+    def js(self, code): return self.tell("js " + code)
+    def ready(self, num, what): return self.js("(() => { const b = document.querySelector('[data-request$=\"-%d\"] [data-permit=%s]'); return !!b && !b.disabled })()" % (num, what))
+    def click(self, num, what): self.assertTrue(until(lambda: self.ready(num, what), 5), self.js("JSON.stringify({hidden: document.hidden, lost: $('#lost').hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id), at: document.querySelector('.request .response')?.getBoundingClientRect(), clip: $('#inboxBody').getBoundingClientRect()})")); self.assertEqual(self.tell("click " + json.dumps("[data-request$='-%d'] [data-permit=%s]" % (num, what))), "clicked")
+
+    def test_planted_scripts_do_not_run(self):
+        bad = "<img src=x onerror=\"window.ran='%s'\"><script>window.ran='%s'</script>"; pid = self.new("claude", "codex"); post("/api/setup/done"); self.window(); self.js("$('#inboxScope').value='all'")
+        # text from agents, everywhere it can come from
+        post("/api/act/rename-agent", project=pid, agent="codex", label="<img src=x onerror=ran=1>"); post("/api/act/note", project=pid, to="codex", body=bad % ("note", "note")); post("/api/agent/ask_owner", project=pid, agent=every()[pid]["turn"], args={"question": bad % ("q", "q"), "context": bad % ("c", "c")})
+        self.ask("claude", 1, "echo 1; " + bad % ("command", "command"), description=bad % ("said", "said")); self.one(pid, num=1); self.assertTrue(until(lambda: self.js("document.querySelectorAll('.request').length") == 1)); self.assertIn("<img src=x", self.js("document.querySelector('.request pre').textContent")); self.assertIn("&lt;img", self.js("document.querySelector('.request pre').innerHTML")); self.assertIn("<img", self.js("document.body.textContent"))
+        self.assertIsNone(self.js("window.ran ?? null")); self.assertEqual(self.js("document.querySelectorAll('img[onerror], img[src=x]').length"), 0)
+        # and if one ever got past that, the browser itself still refuses to run it
+        self.js("(() => { const d = document.createElement('div'); d.innerHTML = %s; document.body.append(d); const s = document.createElement('script'); s.textContent = 'window.ran=2'; document.body.append(s); const a = document.createElement('a'); a.href = 'javascript:window.ran=3'; document.body.append(a); a.click() })()" % json.dumps(bad % ("raw", "raw"))); time.sleep(0.5); self.assertIsNone(self.js("window.ran ?? null"))
+        self.assertEqual(self.js("(() => { document.querySelector('[data-permit=allow]').click(); return document.querySelectorAll('.request').length })()"), 1); time.sleep(0.5); self.assertEqual(len(self.waits(pid)), 1)      # a script's click is not the owner's
+        self.click(1, "allow"); self.assertEqual(self.said("claude", 1), {"behavior": "allow"}); self.assertEqual(self.settled(pid), [(1, "allowed")])
+
+    def test_clicks_in_the_window(self):
+        pid = self.new("claude", "codex"); post("/api/setup/done"); self.window(); self.js("$('#inboxScope').value='all'")
+        self.ask("claude", 1, "make two"); self.one(pid, num=1); self.click(1, "deny"); self.assertEqual(self.said("claude", 1)["behavior"], "deny")
+        # what is new since the owner looked is never allowed by an old click
+        self.ask("claude", 2, "make three"); self.one(pid, num=2); self.assertTrue(until(lambda: self.ready(2, "allow"))); self.js("(document.querySelector('.request').dataset.mark = 'old', 1)"); self.click(2, "allow"); self.assertTrue(until(lambda: "just changed" in self.js("document.body.innerText"))); self.assertEqual(len(self.waits(pid)), 1)
+        # the title bar follows the page, dark until someone chooses otherwise
+        self.assertTrue(until(lambda: self.tell("look") == "NSAppearanceNameDarkAqua", 5)); look = lambda theme: (self.js("(window.webkit.messageHandlers.dashboard.postMessage({theme: '%s'}), 1)" % theme), time.sleep(0.2), self.tell("look"))[2]
+        self.assertEqual([look(x) for x in ("light", "dark", "auto", "odd", "dark")], ["NSAppearanceNameAqua", "NSAppearanceNameDarkAqua", None, None, "NSAppearanceNameDarkAqua"])
+
+    def test_a_page_from_elsewhere(self):
+        pid = self.new("claude", "codex"); self.ask("claude", 1, "make one"); self.one(pid, num=1)
+        # a page that did not come from the board gets nothing sent, even by the right program
+        port = B.PORT + 5000; fake = "import http.server\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self): open('%s', 'a').write(self.command + self.path + ' '); self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(b'<script>var state={projects:[1]};var told=null;function approvalAnswered(x){told=x}</script>')\n    do_POST = do_GET\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', %d), H).serve_forever()" % (self.tmp + '/heard', port)
+        f = subprocess.Popen([sys.executable, "-c", fake]); self.addCleanup(lambda: (f.kill(), f.wait()))
+        def there():
+            try: return b"told=null" in B.urllib.request.build_opener(B.urllib.request.ProxyHandler({})).open("http://127.0.0.1:%d/" % port).read()
+            except OSError: return False
+        self.assertTrue(until(there)); self.assertIsNone(f.poll()); mark = self.waits(pid)[0]["mark"]; self.env["BOARD_PORT"] = str(port); self.window(); self.js("(window.webkit.messageHandlers.approval.postMessage({project: %d, num: 1, answer: 'allow', mark: '%s'}), 1)" % (pid, mark)); self.assertTrue(until(lambda: self.js("told"))); self.assertEqual(self.js("told.ok"), False); self.assertEqual(len(self.waits(pid)), 1)
+        # nor is it loaded, asked to quit, or believed
+        heard = Path(self.tmp) / "heard"; heard.write_text(""); [self.tell(x) for x in ("load", "poll")]; time.sleep(1.5); self.assertEqual(self.tell("quit YES"), [True, []]); self.tell("goodbye"); said = heard.read_text().split(); self.assertGreater(len(said), 3); self.assertEqual(set(said), {"GET/api/health", "GET/api/badge"})
+
+    def test_quitting_from_the_window(self):
+        (self.term / "stubborn-codex").touch(); pid = self.new("claude", "codex"); self.window(); go, said = self.tell("quit NO"); self.assertFalse(go); self.assertEqual(len(said), 1); self.assertIn("Quit RookTurn TEST and end 2 agents?|These end: Claude and Codex in P ", said[0]); self.assertIn("|Quit and end agents", said[0]); self.assertTrue(self.up(pid))
+        go, said = self.tell("quit YES"); self.assertTrue(go); self.assertEqual(said[1:3], ["Ending 2 agents\u2026", "done"]); self.assertIn("Not every agent ended|Codex in P ", said[3]); self.assertIn("|Quit anyway", said[3]); self.assertEqual(len(said), 4); self.assertEqual(every()[pid]["agents"]["claude"]["state"], "offline")
+        self.tell("goodbye"); self.assertEqual(self.srv.wait(5), 0)
+
+    def test_quitting_when_the_board_cannot_say(self):
+        """No answer is not the same as nothing running. And with nothing running, what is just opening still ends."""
+        port, plan, about = B.PORT + 5000, Path(self.tmp) / "plan", json.loads((B.APP / "app.json").read_text()); us = {"app": about["id"], "build": about["build"]}
+        fake = "import http.server, json, time\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        open(%r, 'a').write(self.path + ' '); text, wait = json.load(open(%r)).get(self.path, ['', 0]); time.sleep(wait); self.send_response(200); self.end_headers(); self.wfile.write(text.encode())\n    do_POST = do_GET\n    def log_message(self, *a): pass\nhttp.server.ThreadingHTTPServer(('127.0.0.1', %d), H).serve_forever()" % (self.tmp + "/heard", str(plan), port)
+        def says(health=json.dumps(us), wait=0, **more): plan.write_text(json.dumps(dict({"/api/health": [health, wait]}, **{"/api/" + k.replace("_", "-"): [v if isinstance(v, str) else json.dumps(v), 0] for k, v in more.items()}))); (Path(self.tmp) / "heard").write_text("")
+        def quit(answer): go, said = self.tell("quit " + answer); return go, said, set((Path(self.tmp) / "heard").read_text().split()) - {"/api/health", "/", "/favicon.ico"}      # the last two are the page itself
+        says(); f = subprocess.Popen([sys.executable, "-c", fake]); self.addCleanup(lambda: (f.kill(), f.wait())); self.assertTrue(until(lambda: not subprocess.run(["/usr/bin/curl", "-q", "--noproxy", "*", "-s", "http://127.0.0.1:%d/" % port]).returncode)); self.assertIsNone(f.poll())
+        self.w = subprocess.Popen([str(self.program)], env=dict(self.env, BOARD_PORT=str(port)), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        says(quit_plan={"count": 0}, end_all={"stuck": []}); self.assertEqual(quit("NO"), (True, ["Quitting\u2026", "done"], {"/api/quit-plan", "/api/end-all"}))
+        says(quit_plan={"count": 0}, end_all={"stuck": ["Codex in P: still running."]}); go, said, _ = quit("NO"); self.assertFalse(go); self.assertIn("Not every agent ended|Codex in P: still running.", said[2])
+        for bad in ({"error": "No list."}, "", {}, {"count": "2"}):
+            for answer in ("NO", "YES"): says(quit_plan=bad, end_all={"stuck": []}); go, said, heard = quit(answer); self.assertEqual((go, len(said), heard), (answer == "YES", 1, {"/api/quit-plan"}), bad); self.assertIn("could not be checked|" + ("No list." if "error" in bad else "The board did not answer."), said[0])
+        says(wait=7); go, said, heard = quit("NO"); self.assertEqual((go, len(said), heard), (False, 1, set()))      # ours or not, it hangs
+        for other in ("<html>", json.dumps(dict(us, build=us['build'] + 1))): says(other); self.assertEqual(quit("NO"), (True, [], set()))
+        f.kill(); f.wait(); self.assertEqual(quit("NO")[:2], (True, []))
+
+for n in dir(B.Flow):       # these belong to test_board.py
+    if n.startswith("test_") and n not in Window.__dict__: setattr(Window, n, None)
+if __name__ == "__main__": unittest.main()

@@ -1,0 +1,1196 @@
+{
+ "version": 1,
+ "app": {
+  "name": "RookTurn",
+  "version": "0.1.0"
+ },
+ "projects": [
+  {
+   "id": 1,
+   "name": "Harbor Notes",
+   "path": "/Users/you/Projects/Harbor Notes",
+   "goal": "A small notes app that works offline.",
+   "phase": "working",
+   "mode": "director",
+   "director": "claude",
+   "planners": [
+    "claude",
+    "codex"
+   ],
+   "turn": "claude",
+   "stop": false,
+   "stopped": false,
+   "can": {
+    "open_board": false,
+    "add_agent": true,
+    "restore": true
+   },
+   "why": {
+    "open_board": "Claude is in the middle of #3."
+   },
+   "looks": [
+    {
+     "num": 2,
+     "asker": "claude",
+     "agent": "claude-3",
+     "task": "Review store.py for lost notes when two windows save at once.",
+     "created": 1798050774.1527228,
+     "started": 1798050776.1527228
+    },
+    {
+     "num": 3,
+     "asker": "claude",
+     "agent": "local-1",
+     "task": "Review the help text against what the app really does.",
+     "created": 1798050774.1527228,
+     "started": 1798050775.1527228
+    }
+   ],
+   "roster": [
+    "claude",
+    "codex",
+    "claude-2",
+    "claude-3",
+    "codex-2",
+    "local-1",
+    "local-3"
+   ],
+   "agents": {
+    "claude": {
+     "id": "claude",
+     "label": "Claude",
+     "kind": "claude",
+     "provider": null,
+     "provider_type": null,
+     "model": "fable",
+     "role": "director",
+     "state": "working",
+     "detail": "Waiting for reports",
+     "activity": "",
+     "attention": false,
+     "doing": 3,
+     "clock": 1864,
+     "running": true,
+     "quiet": 0,
+     "plans": 3,
+     "pick": "claude",
+     "hidden": true,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": true,
+      "reopen": false,
+      "direct": false,
+      "show": true,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "It can run without a window.",
+      "direct": "Claude already directs this team.",
+      "reopen": "It is not offline.",
+      "give_control": "Claude already has control."
+     },
+     "effort": "max",
+     "model_label": "Claude Fable",
+     "effort_label": "Max"
+    },
+    "codex": {
+     "id": "codex",
+     "label": "Codex",
+     "kind": "codex",
+     "provider": null,
+     "provider_type": null,
+     "model": "gpt-6.3-astra",
+     "role": "member",
+     "state": "listening",
+     "detail": "",
+     "activity": "",
+     "attention": false,
+     "doing": null,
+     "clock": 2310,
+     "running": false,
+     "quiet": 0,
+     "plans": 3,
+     "pick": "claude",
+     "hidden": true,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": true,
+      "reopen": false,
+      "direct": true,
+      "show": true,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "It can run without a window.",
+      "reopen": "It is not offline.",
+      "give_control": "Claude is in the middle of #3."
+     },
+     "effort": "ultra",
+     "model_label": "GPT-6.3 Astra",
+     "effort_label": "Ultra"
+    },
+    "claude-2": {
+     "id": "claude-2",
+     "label": "Claude 2",
+     "kind": "claude",
+     "provider": null,
+     "provider_type": null,
+     "model": "opus",
+     "role": "member",
+     "state": "approve",
+     "detail": "Needs your approval",
+     "activity": "",
+     "attention": true,
+     "doing": null,
+     "clock": 412,
+     "running": false,
+     "quiet": 0,
+     "plans": 0,
+     "pick": null,
+     "hidden": true,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": true,
+      "reopen": false,
+      "direct": true,
+      "show": true,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "It can run without a window.",
+      "reopen": "It is not offline.",
+      "give_control": "Claude is in the middle of #3."
+     },
+     "effort": "medium",
+     "model_label": "Claude Opus",
+     "effort_label": "Medium"
+    },
+    "claude-3": {
+     "id": "claude-3",
+     "label": "Claude 3",
+     "kind": "claude",
+     "provider": null,
+     "provider_type": null,
+     "model": "haiku",
+     "role": "member",
+     "state": "looking",
+     "detail": "Looking into R2 for Claude: Review store.py for lost notes when two windows save at once.",
+     "activity": "",
+     "attention": false,
+     "doing": null,
+     "clock": 0,
+     "running": false,
+     "quiet": 12,
+     "plans": 0,
+     "pick": null,
+     "hidden": true,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": true,
+      "reopen": false,
+      "direct": true,
+      "show": true,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "It can run without a window.",
+      "reopen": "It is not offline.",
+      "give_control": "Claude is in the middle of #3."
+     },
+     "effort": "low",
+     "model_label": "Claude Haiku",
+     "effort_label": "Low"
+    },
+    "codex-2": {
+     "id": "codex-2",
+     "label": "Codex 2",
+     "kind": "codex",
+     "provider": null,
+     "provider_type": null,
+     "model": null,
+     "role": "member",
+     "state": "offline",
+     "detail": "Not connected",
+     "activity": "",
+     "attention": false,
+     "doing": null,
+     "clock": 77,
+     "running": false,
+     "quiet": 0,
+     "plans": 0,
+     "pick": null,
+     "hidden": true,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": true,
+      "reopen": true,
+      "direct": true,
+      "show": false,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "It can run without a window.",
+      "show": "It is not running.",
+      "give_control": "Claude is in the middle of #3."
+     },
+     "effort": null,
+     "model_label": "Codex, usual model",
+     "effort_label": ""
+    },
+    "local-1": {
+     "id": "local-1",
+     "label": "Example 35B",
+     "kind": "local",
+     "provider": "omlx",
+     "provider_type": "omlx",
+     "model": "Example-35B-A3B-MLX-4bit",
+     "role": "member",
+     "state": "looking",
+     "detail": "Looking into R3 for Claude: Review the help text against what the app really does.",
+     "activity": "Reading docs/help.md",
+     "attention": false,
+     "doing": null,
+     "clock": 240,
+     "running": false,
+     "quiet": 0,
+     "plans": 0,
+     "pick": null,
+     "hidden": false,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": true,
+      "reopen": false,
+      "direct": true,
+      "show": false,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "A local model has no window.",
+      "show": "A local model has no window.",
+      "reopen": "It is not offline.",
+      "give_control": "Claude is in the middle of #3."
+     },
+     "effort": "xhigh",
+     "model_label": "Example 35B",
+     "effort_label": "Extra high"
+    },
+    "local-3": {
+     "id": "local-3",
+     "label": "Sample 12B",
+     "kind": "local",
+     "provider": "tensorfold",
+     "provider_type": "tensorfold",
+     "model": "sample-12b-it",
+     "role": "member",
+     "state": "unavailable",
+     "detail": "Sample 12B is not loaded in TensorFold",
+     "activity": "",
+     "attention": false,
+     "doing": null,
+     "clock": 31,
+     "running": false,
+     "quiet": 0,
+     "plans": 0,
+     "pick": null,
+     "hidden": false,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": true,
+      "reopen": false,
+      "direct": true,
+      "show": false,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "A local model has no window.",
+      "show": "A local model has no window.",
+      "reopen": "It is not offline.",
+      "give_control": "Claude is in the middle of #3."
+     },
+     "effort": null,
+     "model_label": "Sample 12B",
+     "effort_label": ""
+    }
+   },
+   "names": {
+    "claude": {
+     "label": "Claude",
+     "kind": "claude",
+     "provider": null,
+     "provider_type": null,
+     "removed": false
+    },
+    "codex": {
+     "label": "Codex",
+     "kind": "codex",
+     "provider": null,
+     "provider_type": null,
+     "removed": false
+    },
+    "claude-2": {
+     "label": "Claude 2",
+     "kind": "claude",
+     "provider": null,
+     "provider_type": null,
+     "removed": false
+    },
+    "claude-3": {
+     "label": "Claude 3",
+     "kind": "claude",
+     "provider": null,
+     "provider_type": null,
+     "removed": false
+    },
+    "codex-2": {
+     "label": "Codex 2",
+     "kind": "codex",
+     "provider": null,
+     "provider_type": null,
+     "removed": false
+    },
+    "local-1": {
+     "label": "Example 35B",
+     "kind": "local",
+     "provider": "omlx",
+     "provider_type": "omlx",
+     "removed": false
+    },
+    "local-2": {
+     "label": "Old helper",
+     "kind": "local",
+     "provider": "omlx",
+     "provider_type": "omlx",
+     "removed": true
+    },
+    "local-3": {
+     "label": "Sample 12B",
+     "kind": "local",
+     "provider": "tensorfold",
+     "provider_type": "tensorfold",
+     "removed": false
+    }
+   },
+   "todos": [
+    {
+     "num": 1,
+     "owner": "claude",
+     "title": "Store notes on disk",
+     "status": "done",
+     "note": "Notes survive a restart. 12 tests pass."
+    },
+    {
+     "num": 2,
+     "owner": "local-2",
+     "title": "List every place the date format is used",
+     "status": "done",
+     "note": "Found 6 places, listed in docs/dates.md."
+    },
+    {
+     "num": 3,
+     "owner": "claude",
+     "title": "Sync when the network returns",
+     "status": "doing",
+     "note": ""
+    },
+    {
+     "num": 4,
+     "owner": "codex",
+     "title": "Design the empty state and the note list",
+     "status": "open",
+     "note": ""
+    },
+    {
+     "num": 5,
+     "owner": "claude-2",
+     "title": "Search across titles and text",
+     "status": "blocked",
+     "note": ""
+    },
+    {
+     "num": 6,
+     "owner": "local-1",
+     "title": "Write a README section about keyboard shortcuts",
+     "status": "open",
+     "note": ""
+    },
+    {
+     "num": 7,
+     "owner": "codex-2",
+     "title": "Draw the app icon in three sizes",
+     "status": "open",
+     "note": ""
+    },
+    {
+     "num": 8,
+     "owner": "local-3",
+     "title": "Check the help text for spelling",
+     "status": "open",
+     "note": ""
+    }
+   ],
+   "decisions": [
+    {
+     "num": 1,
+     "asker": "claude-2",
+     "question": "Should search look inside archived notes?",
+     "context": "It is slower on large libraries, by about half a second.",
+     "options": [
+      "No, leave archived notes out",
+      "Yes, search everything"
+     ],
+     "todo": 5,
+     "answer": null,
+     "answered": null
+    },
+    {
+     "num": 2,
+     "asker": "codex",
+     "question": "Light or dark first?",
+     "context": "",
+     "options": [],
+     "todo": null,
+     "answer": "Dark",
+     "answered": 1798050804.1527228
+    }
+   ],
+   "approvals": [],
+   "settled": [],
+   "errands": [
+    {
+     "num": 1,
+     "asker": "claude",
+     "title": "Open the app on your phone",
+     "details": "1. Join the same Wi-Fi.\n2. Open the link on the About page.\nYou should see your notes within a few seconds.",
+     "todo": null,
+     "result": "",
+     "finished": null
+    }
+   ],
+   "messages": [
+    {
+     "id": 1,
+     "sender": "system",
+     "recipient": "",
+     "body": "Planning is done. Claude takes control first, as both agreed.",
+     "kind": "system",
+     "round": null,
+     "pick": null,
+     "created": 1798045464.1527228
+    },
+    {
+     "id": 2,
+     "sender": "claude",
+     "recipient": "codex",
+     "body": "Codex, please take the empty state. The data model is in store.py and every note has a title, text and updated time.",
+     "kind": "work",
+     "round": null,
+     "pick": null,
+     "created": 1798049964.1527228
+    },
+    {
+     "id": 3,
+     "sender": "owner",
+     "recipient": "all",
+     "body": "Please keep the text large enough to read at arm's length.",
+     "kind": "note",
+     "round": null,
+     "pick": null,
+     "created": 1798050264.1527228
+    },
+    {
+     "id": 4,
+     "sender": "owner",
+     "recipient": "local-1",
+     "body": "Use the shorter shortcut list.",
+     "kind": "note",
+     "round": null,
+     "pick": null,
+     "created": 1798050364.1527228
+    },
+    {
+     "id": 5,
+     "sender": "local-2",
+     "recipient": "claude",
+     "body": "The list is in docs/dates.md. I found 6 places and changed none of them.",
+     "kind": "work",
+     "round": null,
+     "pick": null,
+     "created": 1798050464.1527228
+    },
+    {
+     "id": 6,
+     "sender": "system",
+     "recipient": "",
+     "body": "The owner removed Old helper. Its unfinished To Dos went to Claude.",
+     "kind": "system",
+     "round": null,
+     "pick": null,
+     "created": 1798050564.1527228
+    },
+    {
+     "id": 9,
+     "sender": "claude",
+     "recipient": "codex",
+     "body": "Where is the save order decided?",
+     "kind": "ask",
+     "round": 1,
+     "pick": null,
+     "created": 1798050664.1527228
+    },
+    {
+     "id": 10,
+     "sender": "codex",
+     "recipient": "claude",
+     "body": "In store.py:88, save_all. It writes the index before the notes, so a crash between the two leaves an entry with no note. I did not run it.",
+     "kind": "report",
+     "round": 1,
+     "pick": null,
+     "created": 1798050714.1527228
+    },
+    {
+     "id": 11,
+     "sender": "claude",
+     "recipient": "claude-3",
+     "body": "Review store.py for lost notes when two windows save at once.",
+     "kind": "ask",
+     "round": 2,
+     "pick": null,
+     "created": 1798050774.1527228
+    },
+    {
+     "id": 12,
+     "sender": "claude",
+     "recipient": "local-1",
+     "body": "Review the help text against what the app really does.",
+     "kind": "ask",
+     "round": 3,
+     "pick": null,
+     "created": 1798050774.1527228
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Tide <Tables> & Charts",
+   "path": "/Users/you/Projects/Tide",
+   "goal": "",
+   "phase": "planning",
+   "mode": "pair",
+   "director": null,
+   "planners": [
+    "claude",
+    "codex"
+   ],
+   "turn": "codex",
+   "stop": false,
+   "stopped": false,
+   "looks": [],
+   "can": {
+    "open_board": false,
+    "add_agent": true,
+    "restore": false
+   },
+   "why": {
+    "open_board": "Control follows the planning order until planning is finished.",
+    "restore": "Nothing to restore. Every agent is connected or starting."
+   },
+   "roster": [
+    "claude",
+    "codex"
+   ],
+   "agents": {
+    "claude": {
+     "id": "claude",
+     "label": "Claude",
+     "kind": "claude",
+     "provider": null,
+     "provider_type": null,
+     "model": null,
+     "role": "peer",
+     "state": "listening",
+     "detail": "",
+     "activity": "",
+     "attention": false,
+     "doing": null,
+     "clock": 140,
+     "running": false,
+     "quiet": 0,
+     "plans": 2,
+     "pick": "codex",
+     "hidden": true,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": false,
+      "reopen": false,
+      "direct": false,
+      "show": true,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "It can run without a window.",
+      "direct": "Two agents work as a pair, without a director.",
+      "reopen": "It is not offline.",
+      "give_control": "Control follows the planning order until planning is finished.",
+      "remove": "A project needs at least two agents. Add another first."
+     },
+     "model_label": "Claude, usual model",
+     "effort": null,
+     "effort_label": ""
+    },
+    "codex": {
+     "id": "codex",
+     "label": "Codex",
+     "kind": "codex",
+     "provider": null,
+     "provider_type": null,
+     "model": null,
+     "role": "peer",
+     "state": "working",
+     "detail": "",
+     "activity": "",
+     "attention": false,
+     "doing": null,
+     "clock": 95,
+     "running": true,
+     "quiet": 0,
+     "plans": 1,
+     "pick": "codex",
+     "hidden": true,
+     "shown": false,
+     "can": {
+      "give_control": false,
+      "remove": false,
+      "reopen": false,
+      "direct": false,
+      "show": true,
+      "use_window": false
+     },
+     "why": {
+      "use_window": "It can run without a window.",
+      "direct": "Two agents work as a pair, without a director.",
+      "reopen": "It is not offline.",
+      "give_control": "Control follows the planning order until planning is finished.",
+      "remove": "A project needs at least two agents. Add another first."
+     },
+     "model_label": "Codex, usual model",
+     "effort": null,
+     "effort_label": ""
+    }
+   },
+   "names": {
+    "claude": {
+     "label": "Claude",
+     "kind": "claude",
+     "provider": null,
+     "provider_type": null,
+     "removed": false
+    },
+    "codex": {
+     "label": "Codex",
+     "kind": "codex",
+     "provider": null,
+     "provider_type": null,
+     "removed": false
+    }
+   },
+   "todos": [
+    {
+     "num": 1,
+     "owner": "claude",
+     "title": "Read tide data from the public feed",
+     "status": "open",
+     "note": ""
+    }
+   ],
+   "decisions": [],
+   "approvals": [],
+   "settled": [],
+   "errands": [],
+   "messages": [
+    {
+     "id": 7,
+     "sender": "system",
+     "recipient": "",
+     "body": "Project started. Claude sends the first plan.",
+     "kind": "system",
+     "round": null,
+     "pick": null,
+     "created": 1798050564.1527228
+    },
+    {
+     "id": 8,
+     "sender": "claude",
+     "recipient": "codex",
+     "body": "I take the data feed, you take the chart. OK?",
+     "kind": "plan",
+     "round": 1,
+     "pick": "codex",
+     "created": 1798050664.1527228
+    }
+   ]
+  }
+ ],
+ "setup": {
+  "done": true,
+  "owner_name": "Robin"
+ },
+ "accounts": [
+  {
+   "id": "claude",
+   "name": "Claude",
+   "maker": "Anthropic",
+   "status": "ready",
+   "detail": "Signed in",
+   "install_url": "https://code.claude.com/docs/en/setup",
+   "install_command": "curl -fsSL https://claude.ai/install.sh | bash",
+   "can": {
+    "sign_in": false,
+    "check": true
+   },
+   "why": {
+    "sign_in": "It is already signed in."
+   }
+  },
+  {
+   "id": "codex",
+   "name": "Codex",
+   "maker": "OpenAI",
+   "status": "ready",
+   "detail": "Signed in",
+   "install_url": "https://github.com/openai/codex",
+   "install_command": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+   "can": {
+    "sign_in": false,
+    "check": true
+   },
+   "why": {
+    "sign_in": "It is already signed in."
+   }
+  },
+  {
+   "id": "gemini",
+   "name": "Gemini",
+   "maker": "Google",
+   "status": "ready",
+   "detail": "Signed in",
+   "install_url": "https://antigravity.google/docs/getting-started/?tab=cli",
+   "install_command": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+   "can": {
+    "sign_in": false,
+    "check": true
+   },
+   "why": {
+    "sign_in": "It is already signed in."
+   }
+  }
+ ],
+ "connections": [
+  {
+   "id": "omlx",
+   "type": "omlx",
+   "name": "oMLX",
+   "url": "http://127.0.0.1:8000/v1",
+   "found": true,
+   "network": false,
+   "status": "ready",
+   "detail": "1 model loaded",
+   "has_key": true,
+   "key_source": "app",
+   "can": {
+    "edit": true,
+    "remove": false,
+    "use_app_key": false
+   },
+   "why": {
+    "remove": "Found on this Mac, so it is always listed."
+   },
+   "models": [
+    {
+     "id": "Example-35B-A3B-MLX-4bit",
+     "label": "Example 35B",
+     "loaded": true,
+     "usable": true,
+     "why": "",
+     "warning": "",
+     "context": 32768
+    },
+    {
+     "id": "Example-3B-4bit",
+     "label": "Example 3B",
+     "loaded": false,
+     "usable": false,
+     "why": "Load it in oMLX first.",
+     "warning": "",
+     "context": null
+    }
+   ]
+  },
+  {
+   "id": "tensorfold",
+   "type": "tensorfold",
+   "name": "TensorFold",
+   "url": "http://127.0.0.1:8080/v1",
+   "found": true,
+   "network": false,
+   "status": "locked",
+   "detail": "A model is running. Copy its Local API connection in TensorFold and paste it here.",
+   "has_key": false,
+   "key_source": null,
+   "can": {
+    "edit": true,
+    "remove": false,
+    "use_app_key": false
+   },
+   "why": {
+    "remove": "Found on this Mac, so it is always listed."
+   },
+   "models": []
+  }
+ ],
+ "connection_types": [
+  {
+   "type": "ollama",
+   "name": "Ollama",
+   "example_url": "http://127.0.0.1:11434",
+   "key": "none",
+   "hint": "Found by itself when it is on this Mac.",
+   "help_url": "https://docs.ollama.com"
+  },
+  {
+   "type": "lmstudio",
+   "name": "LM Studio",
+   "example_url": "http://127.0.0.1:1234",
+   "key": "optional",
+   "hint": "Start its local server first.",
+   "help_url": "https://lmstudio.ai/docs/developer"
+  },
+  {
+   "type": "omlx",
+   "name": "oMLX",
+   "example_url": "http://127.0.0.1:8000",
+   "key": "optional",
+   "hint": "Load a model in oMLX first.",
+   "help_url": ""
+  },
+  {
+   "type": "tensorfold",
+   "name": "TensorFold",
+   "example_url": "http://127.0.0.1:8080/v1",
+   "key": "required",
+   "hint": "Copy its Local API connection. Each model it loads gets a new address and key.",
+   "help_url": ""
+  },
+  {
+   "type": "custom",
+   "name": "Custom",
+   "example_url": "http://127.0.0.1:8080/v1",
+   "key": "optional",
+   "hint": "Any server that speaks the OpenAI chat format.",
+   "help_url": ""
+  }
+ ],
+ "catalog": [
+  {
+   "id": "claude",
+   "type": "claude",
+   "name": "Claude",
+   "local": false,
+   "available": true,
+   "reason": "",
+   "model": null,
+   "models": [
+    {
+     "id": "fable",
+     "label": "Claude Fable",
+     "hint": "Long and difficult work",
+     "size": 5,
+     "warning": "Fable can use paid usage credits on some plans. Claude asks in its Terminal window before it does.",
+     "efforts": [
+      {
+       "id": "low",
+       "label": "Low"
+      },
+      {
+       "id": "medium",
+       "label": "Medium"
+      },
+      {
+       "id": "high",
+       "label": "High"
+      },
+      {
+       "id": "xhigh",
+       "label": "Extra high"
+      },
+      {
+       "id": "max",
+       "label": "Max"
+      }
+     ],
+     "effort": "medium"
+    },
+    {
+     "id": "opus",
+     "label": "Claude Opus",
+     "hint": "Complex work",
+     "size": 4,
+     "warning": "",
+     "efforts": [
+      {
+       "id": "low",
+       "label": "Low"
+      },
+      {
+       "id": "medium",
+       "label": "Medium"
+      },
+      {
+       "id": "high",
+       "label": "High"
+      },
+      {
+       "id": "xhigh",
+       "label": "Extra high"
+      },
+      {
+       "id": "max",
+       "label": "Max"
+      }
+     ],
+     "effort": "medium"
+    },
+    {
+     "id": "sonnet",
+     "label": "Claude Sonnet",
+     "hint": "Everyday work",
+     "size": 3,
+     "warning": "",
+     "efforts": [
+      {
+       "id": "low",
+       "label": "Low"
+      },
+      {
+       "id": "medium",
+       "label": "Medium"
+      },
+      {
+       "id": "high",
+       "label": "High"
+      },
+      {
+       "id": "xhigh",
+       "label": "Extra high"
+      },
+      {
+       "id": "max",
+       "label": "Max"
+      }
+     ],
+     "effort": "medium"
+    },
+    {
+     "id": "haiku",
+     "label": "Claude Haiku",
+     "hint": "Quick, simple tasks",
+     "size": 2,
+     "warning": "",
+     "efforts": [
+      {
+       "id": "low",
+       "label": "Low"
+      },
+      {
+       "id": "medium",
+       "label": "Medium"
+      },
+      {
+       "id": "high",
+       "label": "High"
+      },
+      {
+       "id": "xhigh",
+       "label": "Extra high"
+      },
+      {
+       "id": "max",
+       "label": "Max"
+      }
+     ],
+     "effort": "medium"
+    }
+   ],
+   "usual": {
+    "label": "Your usual model",
+    "hint": "Starts on your own Claude settings"
+   }
+  },
+  {
+   "id": "codex",
+   "type": "codex",
+   "name": "Codex",
+   "local": false,
+   "available": true,
+   "reason": "",
+   "model": "gpt-6.3-astra",
+   "models": [
+    {
+     "id": "gpt-6.3-astra",
+     "label": "GPT-6.3 Astra",
+     "hint": "Complex work",
+     "size": 4,
+     "warning": "",
+     "efforts": [
+      {
+       "id": "low",
+       "label": "Low"
+      },
+      {
+       "id": "medium",
+       "label": "Medium"
+      },
+      {
+       "id": "high",
+       "label": "High"
+      },
+      {
+       "id": "xhigh",
+       "label": "Extra high"
+      },
+      {
+       "id": "max",
+       "label": "Max"
+      },
+      {
+       "id": "ultra",
+       "label": "Ultra"
+      }
+     ],
+     "effort": "medium"
+    },
+    {
+     "id": "gpt-6-luna",
+     "label": "GPT-6 Luna",
+     "hint": "Quick, simple tasks",
+     "size": 2,
+     "warning": "",
+     "efforts": [
+      {
+       "id": "low",
+       "label": "Low"
+      },
+      {
+       "id": "medium",
+       "label": "Medium"
+      },
+      {
+       "id": "high",
+       "label": "High"
+      }
+     ],
+     "effort": "low"
+    }
+   ],
+   "usual": {
+    "label": "Your usual model",
+    "hint": "Starts on your own Codex settings"
+   }
+  },
+  {
+   "id": "gemini",
+   "type": "gemini",
+   "name": "Gemini",
+   "local": false,
+   "available": true,
+   "reason": "",
+   "model": null,
+   "models": [
+    {
+     "id": "gemini-helium",
+     "label": "Gemini Helium",
+     "hint": "Everyday work",
+     "size": 3,
+     "warning": "",
+     "efforts": [
+      {
+       "id": "low",
+       "label": "Low"
+      },
+      {
+       "id": "high",
+       "label": "High"
+      }
+     ],
+     "effort": "high"
+    }
+   ],
+   "usual": {
+    "label": "Your usual model",
+    "hint": "Starts on your own Gemini settings"
+   }
+  },
+  {
+   "id": "omlx",
+   "type": "omlx",
+   "name": "oMLX",
+   "local": true,
+   "available": true,
+   "reason": "",
+   "model": "Example-35B-A3B-MLX-4bit",
+   "models": [
+    {
+     "id": "Example-35B-A3B-MLX-4bit",
+     "label": "Example 35B",
+     "hint": "Small, clear tasks and file edits. Runs on hardware you choose, but cannot run commands or go online",
+     "size": 1,
+     "warning": "",
+     "efforts": [
+      {
+       "id": "off",
+       "label": "Off"
+      },
+      {
+       "id": "low",
+       "label": "Low"
+      },
+      {
+       "id": "high",
+       "label": "High"
+      },
+      {
+       "id": "xhigh",
+       "label": "Extra high"
+      }
+     ],
+     "effort": "low",
+     "context": 32768
+    }
+   ],
+   "usual": null
+  },
+  {
+   "id": "tensorfold",
+   "type": "tensorfold",
+   "name": "TensorFold",
+   "local": true,
+   "available": false,
+   "reason": "A model is running. Copy its Local API connection in TensorFold and paste it here.",
+   "model": null,
+   "models": [],
+   "usual": null
+  }
+ ],
+ "lean": "Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. Keep the most powerful members, yourself included, for what the others cannot do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.",
+ "local_agents": {
+  "can": "Read, search and write files in the project folder, and use the board.",
+  "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."
+ }
+}

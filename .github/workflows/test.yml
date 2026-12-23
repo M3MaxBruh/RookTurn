@@ -1,0 +1,20 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+
+# It only reads the code. No secrets, no accounts and no models are needed.
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the app
+        run: ./build.sh
+      - name: Run the tests
+        run: TEST_TIMES=1 tools/test.sh

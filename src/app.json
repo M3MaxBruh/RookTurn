@@ -1,0 +1,8 @@
+{
+  "name": "RookTurn",
+  "id": "local.rookturn.app",
+  "version": "0.1.0",
+  "build": 1,
+  "port": 47715,
+  "data_folder": "RookTurn"
+}

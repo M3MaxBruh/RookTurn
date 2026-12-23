@@ -1,0 +1,80 @@
+"""The sample setup states and the preview's answers keep to docs/CONTRACT.md."""
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import preview  # noqa: E402
+import samples  # noqa: E402
+
+CONTRACT = (ROOT / "docs/CONTRACT.md").read_text(encoding="utf-8")
+
+
+def statuses(heading):
+    """The status words in the first table under a heading of the contract."""
+    part = CONTRACT.split("### " + heading)[1].split("\n### ")[0]
+    return set(re.findall(r"^\| `(\w+)` \|", part[part.index("| `status` |"):].split("\n\n")[0], re.M)) - {"status"}
+
+
+class Samples(unittest.TestCase):
+    def test_every_status_has_a_sample_and_fields_match(self):
+        accounts, connections = {}, {}
+        for name in samples.SAMPLES:
+            for first in (True, False):
+                s = samples.build(name, first)
+                self.assertEqual((s["setup"]["done"], bool(s["projects"])), (not first, not first))
+                self.assertEqual([a["id"] for a in s["accounts"]], ["claude", "codex", "gemini"])
+                accounts.update({a["status"]: a for a in s["accounts"]})
+                connections.update({c["status"]: c for c in s["connections"]})
+                self.assertEqual([c["id"] for c in s["catalog"]], ["claude", "codex", "gemini"] + [c["id"] for c in s["connections"]])
+                for x in s["accounts"] + s["connections"]:
+                    self.assertEqual(set(x["why"]), {k for k, v in x["can"].items() if not v} - {"use_app_key"}, x["id"])
+                for c in s["connections"]:
+                    usable = [m["id"] for m in c["models"] if m["usable"]]
+                    self.assertEqual(c["status"] == "ready", bool(usable)); self.assertEqual(c["has_key"], c["key_source"] is not None)
+                    self.assertTrue(all(m["usable"] != bool(m["why"]) for m in c["models"])); self.assertEqual([m["id"] for e in s["catalog"] if e["id"] == c["id"] for m in e["models"]], usable)
+        self.assertEqual(set(accounts), statuses("Accounts")); self.assertEqual(set(connections), statuses("Local model connections"))
+        for part, shown in (("Accounts", accounts["ready"]), ("Local model connections", connections["ready"]), ("Local model connections", connections["ready"]["models"][0]), ("Local model connections", samples.TYPES[0])):
+            fields = [set(re.findall(r'"(\w+)":', block)) for block in re.findall(r"(?:^    .*\n)+", CONTRACT.split("### " + part)[1].split("\n### ")[0], re.M)]
+            self.assertTrue(any(set(shown) <= f for f in fields), (part, sorted(shown)))
+
+    def test_the_built_app_gets_every_part(self):
+        listed = (ROOT / "build.sh").read_text(encoding="utf-8")
+        for f in (ROOT / "src").glob("*.py"): self.assertIn(f.name, listed)
+        self.assertIn("--options runtime", listed); self.assertIn("codesign --verify --strict", listed)      # the build stops if the app is not signed that way
+
+    def test_approvals(self):
+        part = CONTRACT.split("### Approvals")[1].split("\n### ")[0]; kinds, seen, states = set(re.findall(r"^\| `(\w+)` \|", part, re.M)) - {"kind"}, {}, set()
+        fields = set(re.findall(r'"(\w+)":', "".join(re.findall(r"^    .*\n", part, re.M))))
+        for name in samples.SAMPLES:
+            for p in samples.build(name, False)["projects"]:
+                for x in p["approvals"]:
+                    seen[x["kind"]] = x; self.assertEqual(set(x) - fields, set()); self.assertEqual("answer" in x["why"], not x["can"]["answer"]); self.assertTrue(p["agents"][x["agent"]]["attention"])
+                for a in p["agents"].values():
+                    states.add(a["state"]); self.assertEqual({k for k in ("show", "use_window", "reopen") if k in a["why"]}, {k for k in ("show", "use_window", "reopen") if not a["can"][k]}, a["id"])
+        self.assertEqual(set(seen) | {"tool"}, kinds); self.assertTrue({"trust", "failed", "approve"} <= states)
+        s = preview.Sample("approvals"); p = s.state["projects"][0]; ask = lambda num, answer, mark=None: s.answer({"project": p["id"], "num": num, "answer": answer, "mark": mark or "sample-%d" % num}); self.assertIn("just changed", ask(2, "allow", "old")["error"])
+        self.assertTrue(ask(2, "allow")["ok"]); self.assertIn("no longer waiting", ask(2, "allow")["error"]); self.assertFalse(ask(4, "allow")["ok"]); self.assertFalse(ask(1, "yes")["ok"]); self.assertEqual([x["num"] for x in p["approvals"]], [1, 3, 4])
+        self.assertTrue(ask(3, "deny")["ok"]); self.assertEqual(p["agents"]["codex-2"]["state"], "offline"); s.settle(p["id"], 1, "expired"); self.assertEqual([x["outcome"] for x in p["settled"]], ["expired", "denied", "allowed"])
+        self.assertNotIn("messageHandlers.approval", CONTRACT.split("## What the page can send")[1])      # answers never get a web address
+
+    def test_what_the_preview_answers(self):
+        s = preview.Sample("nothing"); post = lambda path, **d: s.post("/api/connections/" + path, d)
+        for bad in ("ftp://127.0.0.1", "http://a:b@127.0.0.1", "http://127.0.0.1/v1?key=x", "http://127.0.0.1/#k", "https://example.com", "http://127.0.0.1:x"):
+            with self.assertRaises(preview.Refused, msg=bad): post("test", type="custom", url=bad)
+        self.assertEqual(post("test", type="custom", url="127.0.0.1:9000/")["url"], "http://127.0.0.1:9000/v1"); self.assertEqual(s.state["connections"], [])
+        far = dict(type="custom", name="Den", url="http://192.168.1.50:9000"); r = post("save", **far); self.assertTrue(r["needs_network_consent"]); self.assertEqual((r["ok"], r["host"], s.state["connections"]), (False, "192.168.1.50", []))
+        self.assertEqual(post("save", allow_network=True, key="k", **far)["id"], "c1"); c = s.state["connections"][0]; self.assertEqual((c["network"], c["key_source"]), (True, "keychain")); self.assertNotIn('"k"', json.dumps(s.state))
+        self.assertTrue(post("test", id="c1")["ok"]); self.assertTrue(post("test", id="c1", url="http://127.0.0.1:9001")["needs_key"]); self.assertTrue(post("test", id="c1", key="wrong")["needs_key"])
+        self.assertFalse(post("save", type="custom", name="Off", url="http://127.0.0.1:1")["ok"]); self.assertEqual(post("save", type="custom", name="Off", url="http://127.0.0.1:1", anyway=True)["id"], "c2")
+        post("remove", id="c2"); self.assertEqual(post("save", type="custom", name="Next", url="http://127.0.0.1:9000")["id"], "c3")      # never reused
+        s.show("local-locked"); self.assertTrue(post("test", id="omlx")["needs_key"]); self.assertTrue(post("save", id="omlx", use_app_key=True)["ok"]); self.assertEqual(s.state["connections"][0]["key_source"], "app")
+        s.show("board")
+        with self.assertRaisesRegex(preview.Refused, "Harbor Notes"): post("remove", id="omlx")
+
+
+if __name__ == "__main__":
+    unittest.main()

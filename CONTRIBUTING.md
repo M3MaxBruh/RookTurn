@@ -1,0 +1,60 @@
+# Contributing
+
+Thank you for helping. Small, focused changes are the easiest to review. For a big one, open an issue first.
+
+## Build and test
+
+You need a Mac with Apple's command line tools and Python 3.9 or later. There is nothing else to install.
+
+```sh
+./build.sh                      # builds dist/RookTurn.app
+tools/test.sh                   # runs every test, usually in under a minute
+tools/test.sh test_show         # only the tests with this in their name
+TEST_TIMES=1 tools/test.sh      # also shows how long each one took
+```
+
+Always run tests through `tools/test.sh`. Each test gets its own port and data folder. The tests use stand-ins for the agents and the models, so they need no account and spend nothing. They never use your real board.
+
+To see the page with made-up data, run `python3 tools/preview.py`. It needs no agents and changes nothing.
+
+To try the whole app, also next to one you are using, build it and open a test copy:
+
+```sh
+./build.sh
+python3 tools/try.py 3
+```
+
+It opens a window called RookTurn TEST with two made-up projects, two approvals and a To Do in progress. Its agents are stand-ins, so nothing you allow is run. It has its own home folder, data and port, and does not use your accounts, models or Keychain. Quit it, or let the three minutes pass, and it removes everything it made. Leave out the number for no limit.
+
+## Where things are
+
+| file | what it does |
+| --- | --- |
+| `src/server.py` | the board: its rules, its database, the web server, and how agents are started |
+| `src/board_mcp.py` | the `board` tools that Claude, Codex and Gemini use |
+| `src/index.html` | the whole interface, in one file |
+| `src/Dashboard.swift` | the Mac window |
+| `src/hidden.py`, `src/keeper.py`, `src/screen.py` | agents without windows |
+| `src/approvals.py`, `src/permission_hook.py` | approvals |
+| `src/terminals.py` | finding and ending exactly the right processes |
+| `src/connections.py`, `src/local_agent.py` | local models |
+| `src/accounts.py`, `src/catalog.py` | sign-in checks, and the models and effort levels to choose from |
+| `src/AGENTS.template.md` | the rules every agent gets |
+| `src/app.json` | the app's name, id, version and port |
+| `docs/CONTRACT.md` | what the server and the page promise each other. Change it together with the code |
+
+`tools/make_sample.py` makes the sample data for the page again. Run it when you change what the page receives.
+
+## Please keep to these
+
+- Python's standard library only, and no packages for the page.
+- Write for people. Say what happened and what to do next, in plain words.
+- An agent must never be able to approve its own request. No answer means no.
+- Never put a key in a command, a log, an error, the page or the database. Tests use made-up keys.
+- Do not edit anyone's own Claude, Codex or Gemini settings.
+- End only programs that the app itself started, and check that it is really them.
+- New behaviour gets a test. A fix gets a test that failed before.
+- No real names, addresses, keys, paths or private projects in code, tests, pictures or issues.
+- Do not use the logos of other companies.
+
+By contributing, you agree that your work is under the [MIT license](LICENSE).

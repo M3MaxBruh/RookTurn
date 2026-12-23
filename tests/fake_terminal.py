@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""A stand-in for Terminal and for the agents, so tests never open or close a real window.
+
+fake_terminal.py setup DIR DATA       writes the commands and the board's config.json that put the stand-ins in place
+fake_terminal.py open DIR SCRIPT      runs SCRIPT in a shell on a terminal device of its own, as Terminal does
+fake_terminal.py osascript DIR ...    answers the two requests in terminals.py
+fake_terminal.py agent DIR ...        connects to the board as Claude Code, Codex or agy would, and waits
+fake_terminal.py stop DIR             ends the stand-ins that belong to DIR, and nothing else
+
+Files in DIR change what happens: deny (macOS refuses), stubborn-AGENT (ignores requests to end), quit-AGENT (leaves by itself).
+trust-AGENT holds the question it starts with, and it goes on only after Yes. screen-AGENT is what its terminal shows from then on.
+ask-AGENT-N is a tool request (JSON): the agent runs its permission hook with it, and answer-AGENT-N gets what the hook said.
+With FAKE_HIDDEN=1 at setup the agents run without windows, as they normally do.
+"""
+import json, os, pty, shlex, signal, subprocess, sys, threading, time
+from pathlib import Path
+
+what, home, rest = sys.argv[1], Path(sys.argv[2]), sys.argv[3:]
+home.mkdir(parents=True, exist_ok=True)
+
+
+def running(w):      # not by device: macOS soon gives a finished window's device to a new one
+    return int(not (home / ("ended-%d" % w["id"])).exists())
+
+
+if what == "setup":      # then start the server with BOARD_OPEN=DIR/open and BOARD_OSASCRIPT=DIR/osascript, without BOARD_NO_TERMINAL
+    data = Path(rest[0]); data.mkdir(parents=True, exist_ok=True)
+    tools = home / "home/.local/bin"; tools.mkdir(parents=True, exist_ok=True)      # a home with all three tools in it, so nobody's own are used
+    for name in ("open", "osascript", "agent"):
+        f = home / name
+        f.write_text("#!/bin/zsh -f\nexec %s %s %s %s \"$@\"\n" % tuple(shlex.quote(str(x)) for x in (sys.executable, Path(__file__).resolve(), name, home))); f.chmod(0o755)
+    for name in ("claude", "codex", "agy"): (tools / name).unlink(missing_ok=True); (tools / name).symlink_to(home / "agent")
+    (data / "config.json").write_text(json.dumps(dict({k: str(home / "agent") for k in ("claude_command", "codex_command", "gemini_command")}, windows=os.environ.get("FAKE_HIDDEN") != "1")))
+elif what == "open":
+    if os.fork(): time.sleep(0.3); sys.exit()
+    os.setsid(); (home / ("pid-%d" % os.getpid())).touch(); null = os.open(os.devnull, os.O_RDWR)
+    for n in (0, 1, 2): os.dup2(null, n)
+    child, fd = pty.fork()
+    if not child:
+        os.execv("/bin/zsh", ["-zsh", "-f", "-c", "'%s' ; exit" % rest[0]])
+    n = child; tty = ""
+    while not tty.startswith("ttys"):      # it is ?? until the new shell has its device
+        tty = subprocess.run(["/bin/ps", "-o", "tty=", "-p", str(child)], capture_output=True, text=True).stdout.strip()
+    (home / ("window-%d.json" % n)).write_text(json.dumps({"id": n, "tty": tty, "script": rest[0]}))
+    try:
+        while os.read(fd, 4096): pass
+    except OSError: pass
+    os.waitpid(child, 0)
+    (home / ("ended-%d" % n)).touch()
+elif what == "osascript":
+    if (home / "deny").exists(): sys.exit("execution error: Not authorized to send Apple events to Terminal. (-1743)")
+    text, args = rest[1], rest[2:]
+    if args:
+        f = home / ("window-%s.json" % args[0])
+        if not f.exists(): print("closed")
+        elif "/dev/" + json.loads(f.read_text())["tty"] != args[1]: print("changed")
+        elif running(json.loads(f.read_text())): print("busy")
+        else: f.unlink(); print("closed")
+    else:
+        for f in home.glob("window-*.json"):
+            w = json.loads(f.read_text()); print("%d|/dev/%s|%d|1" % (w["id"], w["tty"], running(w)))
+elif what == "stop":      # by the ids they left here, and only if that id is still a stand-in of this folder
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src")); import terminals
+    ids = [int(f.name[4:]) for f in home.glob("pid-*")]; now = terminals.processes(); mine = [i for i in ids if i in now and str(Path(__file__).resolve()) in now[i]["command"] and str(home) in now[i]["command"]]
+    mine += [k for i in mine for k in terminals.below(now, i) if k not in mine]      # the shell in between too: zsh can hang for good if its window goes while it prints
+    for i in mine:
+        try: os.kill(i, signal.SIGKILL)
+        except ProcessLookupError: pass
+elif what == "agent" and rest[-1:] in (["status"], ["--status"]): pass      # signed in
+elif what == "agent" and rest == ["models"]: print("gemini-helium-high  Gemini Helium (High)")
+elif what == "agent":
+    (home / ("pid-%d" % os.getpid())).touch()
+    where = next((json.loads(Path(rest[i + 1] + ("/.agents/mcp_config.json" if a == "--add-dir" else "")).read_text())["mcpServers"]["board"] for i, a in enumerate(rest) if a in ("--mcp-config", "--add-dir")), None)
+    args = where["args"] if where else json.loads(next(a for a in rest if a.startswith("mcp_servers.board.args=")).split("=", 1)[1])
+    me = args[args.index("--agent") + 1]
+    (home / ("hangs-up-" + me)).write_text("yes" if signal.getsignal(signal.SIGHUP) == signal.SIG_DFL else "no")
+    if (home / ("stubborn-" + me)).exists():
+        for s in (signal.SIGHUP, signal.SIGTERM): signal.signal(s, signal.SIG_IGN)
+    if (home / ("trust-" + me)).exists():      # as the real ones do: arrow keys move, Enter chooses
+        import tty, termios
+        before, text = termios.tcgetattr(0), (home / ("trust-" + me)).read_text(); tty.setraw(0); lines = text.split("\n"); at = [i for i, x in enumerate(lines) if x[:3].strip() in ("❯", "›", ">")][0]; mark = lines[at].strip()[0]; other = next(i for i in (at + 1, at - 1) if lines[i].startswith("   "))
+        while True:
+            os.write(1, ("\x1b[H\x1b[2J" + "\r\n".join(lines)).encode()); key = os.read(0, 16)
+            with open(home / ("keys-" + me), "ab") as f: f.write(key + b"|")
+            if key == (b"\x1b[B" if other > at else b"\x1b[A"): lines[at], lines[other] = "   " + lines[at][3:], " " + mark + " " + lines[other][3:]; at, other = other, at
+            elif key == b"\r": break
+        termios.tcsetattr(0, termios.TCSANOW, before); os.write(1, b"\x1b[H\x1b[2J")
+        if "Yes" not in lines[at]: sys.exit(1)
+    p = subprocess.Popen([sys.executable] + args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n")
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "wait", "arguments": {}}}) + "\n"); p.stdin.flush()
+    print("I am", me, flush=True)
+    def typed():      # what the owner types in its window, and how large that is
+        for line in sys.stdin:
+            with open(home / ("typed-" + me), "a") as f: f.write("%s %dx%d\n" % (line.strip(), *os.get_terminal_size(1)))
+            print("You said", line.strip(), flush=True)
+    threading.Thread(target=typed, daemon=True).start()
+    # Gemini gets its settings as text, not as a file
+    settings = next((json.loads(Path(rest[i + 1]).read_text())["hooks"] for i, a in enumerate(rest) if a == "--settings" and rest[i + 1].startswith("/")), {}); hook = settings["PermissionRequest"][0]["hooks"][0]["command"] if "PermissionRequest" in settings else next((json.loads(a.split("command=", 1)[1].rsplit("}]}]", 1)[0]) for a in rest if a.startswith("hooks.PermissionRequest=")), None)
+    def asks(f):
+        r = subprocess.run(hook, shell=True, input=f.with_name("doing-" + f.name).read_text(), capture_output=True, text=True); done = home / ("part-" + f.name); done.write_text(r.stdout + r.stderr); done.rename(home / f.name.replace("ask-", "answer-"))
+    shown = None
+    while not (home / ("quit-" + me)).exists():
+        time.sleep(0.1)
+        for f in home.glob("ask-%s-*" % me): f.rename(f.with_name("doing-" + f.name)); threading.Thread(target=asks, args=(f,), daemon=True).start()
+        look = (home / ("screen-" + me)).read_text() if (home / ("screen-" + me)).exists() else None
+        if look != shown: shown = look; print("\x1b[H\x1b[2J" + (look or ""), end="", flush=True)
+        if (home / ("run-" + me)).exists():      # something the agent runs in a terminal of its own
+            what = (home / ("run-" + me)).read_text(); (home / ("run-" + me)).unlink(); child, fd = pty.fork(); got = b""
+            if not child: os.execv("/bin/zsh", ["-zsh", "-f", "-c", "'%s' ; exit" % what])
+            try:
+                while True:
+                    more = os.read(fd, 4096)
+                    if not more: break      # macOS says the end this way, or with an error
+                    got += more
+            except OSError: pass
+            os.waitpid(child, 0); (home / "ran").write_bytes(got); (home / "ran").rename(home / ("ran-" + me))
+    p.stdin.close(); p.wait()      # it says goodbye to the board

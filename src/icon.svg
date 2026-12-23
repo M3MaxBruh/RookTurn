@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="sea" x2=".45" y2="1">
+      <stop stop-color="#20675f"/><stop offset=".58" stop-color="#0c3a3e"/><stop offset="1" stop-color="#09242f"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".3" y2="1">
+      <stop stop-color="#88e0c8"/><stop offset="1" stop-color="#144551"/>
+    </linearGradient>
+    <linearGradient id="ivory" x2=".6" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#f7ebcb"/>
+    </linearGradient>
+    <linearGradient id="jade" x2="1" y2=".4">
+      <stop stop-color="#b8ffdc"/><stop offset="1" stop-color="#33ceb0"/>
+    </linearGradient>
+    <linearGradient id="gold" x2="1" y2=".4">
+      <stop stop-color="#ffae55"/><stop offset="1" stop-color="#ffe69d"/>
+    </linearGradient>
+    <path id="tile" d="M512 104H396Q232 104 168 168T104 396V628Q104 792 168 856T396 920H628Q792 920 856 856T920 628V396Q920 232 856 168T628 104Z"/>
+    <path id="piece" d="M355 311q0-12 12-12h46q12 0 12 12v59h52v-59q0-12 12-12h46q12 0 12 12v59h52v-59q0-12 12-12h46q12 0 12 12v113l-57 54H412l-57-54Zm68 196h178q0 86 43 147H380q43-61 43-147ZM378 681h268q26 0 35 26l8 24q4 14-11 14H346q-15 0-11-14l8-24q9-26 35-26Z"/>
+    <path id="turn" d="M255 678A303 303 0 0 1 406 230m-92-12 98 9-43 90"/>
+  </defs>
+  <use href="#tile" y="11" fill="#08141c" opacity=".22"/>
+  <use href="#tile" fill="url(#sea)" stroke="url(#rim)" stroke-width="6"/>
+  <g fill="none" stroke-width="47" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#turn" stroke="url(#jade)"/>
+    <use href="#turn" transform="rotate(180 512 512)" stroke="url(#gold)"/>
+  </g>
+  <g transform="translate(102.4 102.4) scale(.8)"><use href="#piece" y="11" fill="#061e27" opacity=".6"/>
+  <use href="#piece" fill="url(#ivory)"/></g>
+</svg>

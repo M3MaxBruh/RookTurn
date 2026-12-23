@@ -1,0 +1,153 @@
+"""Agents without windows: they start, survive the app, can be shown, and only the right ones end. Stand-ins for the agents, real terminals."""
+import json, os, pty, re, select, shutil, signal, socket, sqlite3, struct, subprocess, sys, tempfile, time, unittest, fcntl, termios
+from pathlib import Path
+sys.dont_write_bytecode = True
+sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
+import test_board as B
+from test_board import post
+from test_terminals import every, until, sweep, FAKE
+import shell, terminals
+
+class Hidden(B.Flow):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="h", dir="/tmp")); self.term = Path(self.tmp) / "term"; self.data = Path(self.tmp) / "data"; self.addCleanup(self.stop); h = B.home(self.tmp)
+        subprocess.run([sys.executable, FAKE, "setup", str(self.term), str(self.data)], check=True, env=dict(os.environ, FAKE_HIDDEN="1")); (self.term / "note").write_text("#!/bin/sh\necho \"$1\" >> '%s/opened'\n" % self.tmp); (self.term / "note").chmod(0o755)
+        self.env = {k: v for k, v in os.environ.items() if k != "BOARD_NO_TERMINAL"}
+        self.env.update(BOARD_PORT=str(B.PORT), BOARD_DATA=str(self.data), BOARD_NO_LOCAL_AGENTS="1", BOARD_HOME=h, HOME=h, ZDOTDIR=h, BOARD_SETTLE="1", BOARD_OPEN=str(self.term / "note"), BOARD_OSASCRIPT="/usr/bin/false", BOARD_CLOSE_WAIT="3,1"); self.boot()
+    def tearDown(self): pass
+    def stop(self):
+        self.srv.kill(); self.srv.wait()
+        sweep(self.tmp)      # their keepers end by themselves
+        shutil.rmtree(self.tmp, ignore_errors=True)
+    def new(self, *kinds, wait=True):
+        d = Path(self.tmp) / ("P %d" % time.time_ns()); d.mkdir(); pid = post("/api/projects", path=str(d), agents=[{"kind": k} for k in kinds], director=0)["id"]
+        if wait: self.assertTrue(until(lambda: self.up(pid)), every()[pid]["agents"])
+        return pid
+    def up(self, pid): return all(a["state"] in ("listening", "working") and a["can"]["show"] for a in every()[pid]["agents"].values())
+    def open(self, pid): return terminals.find(self.data / "launch", pid)
+    def remove(self, pid): p = post("/api/act/removal-plan", project=pid); return p, post("/api/act/remove", project=pid, close=True, token=p["token"])
+    def show(self, pid, agent, rows=33, cols=101):
+        """Do what Terminal does with the script that Show opens. Returns the window's end of its terminal."""
+        n = len(self.opened()); self.assertEqual(post("/api/act/show", project=pid, agent=agent), {"ok": True}); self.assertEqual(len(self.opened()), n + 1); child, fd = pty.fork()
+        if not child: time.sleep(0.2); os.execv("/bin/zsh", ["-zsh", "-f", "-c", "'%s' ; exit" % self.opened()[-1]])
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)); self.addCleanup(self.shut, child, fd); return child, fd
+    def shut(self, child, fd):
+        for do in (lambda: os.close(fd), lambda: os.kill(child, signal.SIGKILL), lambda: os.waitpid(child, 0)):
+            try: do()
+            except OSError: pass
+    def opened(self): f = Path(self.tmp) / "opened"; return f.read_text().splitlines() if f.exists() else []
+    def read(self, fd, want, seconds=8):
+        got, end = b"", time.time() + seconds
+        while want not in got and time.time() < end:
+            if select.select([fd], [], [], 0.1)[0]:
+                try: got += os.read(fd, 65536)
+                except OSError: break
+        return got
+
+    def test_no_windows_and_only_its_own_end(self):
+        one, two = self.new("claude", "codex"), self.new("codex", "claude"); a = every()[one]["agents"]["claude"]; self.assertEqual((a["hidden"], a["shown"], a["can"]["show"], a["can"]["use_window"]), (True, False, True, False)); self.assertEqual(self.opened(), [])
+        self.assertEqual([s["hidden"] for s in self.open(one)], [True, True]); self.assertEqual(oct((self.data / "run").stat().st_mode & 0o777), "0o700"); other = self.open(two)
+        p, r = self.remove(one); self.assertEqual((p["windows"], p["can"], [(x["action"], x["hidden"]) for x in p["agents"]]), (0, {"close": True, "remove": False}, [("close", True)] * 2)); self.assertTrue(r["removed"], r); self.assertEqual([x["result"] for x in r["results"]], ["closed", "closed"])
+        self.assertEqual((self.open(one), self.open(two)), ([], other)); self.assertTrue(until(lambda: not list((self.data / "run").glob("%d-*" % one)))); self.assertTrue(self.up(two))
+
+
+    def test_agents_outlive_the_app(self):      # and the app finds them again
+        pid = self.new("claude", "codex"); before = self.open(pid); self.srv.kill(); self.srv.wait(); time.sleep(0.5); self.assertEqual(self.open(pid), before); (self.data / "run/77-old.sock").touch(); self.boot()
+        self.assertTrue(until(lambda: self.up(pid)), every()[pid]["agents"]); self.assertEqual(self.open(pid), before); self.assertIn("Nothing to reconnect", post("/api/act/reopen", project=pid)["error"]); self.assertTrue(until(lambda: not (self.data / "run/77-old.sock").exists()))
+
+    def test_one_look_that_finds_nothing_proves_nothing(self):
+        """While its keeper answers, an agent is not gone. And one that nobody can see any more is asked again."""
+        import hidden, unittest.mock as mock; h = hidden.Hidden(self.data, B.PORT, None, lambda *a: None, lambda *a: None, lambda *a: None); k = mock.Mock(over=False, expected=False); h.links[(5, "claude")] = k; session = {"pid": 1, "hidden": True, "agent": "claude"}; looks = [[], [session]]
+        with mock.patch.object(hidden.terminals, "find", lambda *a: looks.pop(0)), mock.patch.object(hidden.terminals, "close", return_value=[{"result": "closed"}]) as close: self.assertTrue(h.finish(5, "claude")); close.assert_called_once()
+        k.over = True
+        with mock.patch.object(hidden.terminals, "find", lambda *a: []), mock.patch.object(hidden.terminals, "close") as close: self.assertTrue(h.finish(5, "claude")); close.assert_not_called()
+        (self.data / "run").mkdir(exist_ok=True); (self.data / "run/6-codex.sock").touch(); said = [False, True]
+        with mock.patch.object(h, "connect", return_value=True), mock.patch.object(h, "finish", lambda *a: said.pop(0)): [t.join(10) for t in h.find_again(lambda *a: False)]
+        self.assertEqual(said, [])
+
+    def test_a_slow_keeper_is_not_lost(self):
+        import hidden, threading; run = self.data / "run"; run.mkdir(exist_ok=True); (run / "78-old.sock").touch(); s = socket.socket(socket.AF_UNIX); s.bind(str(run / "77-claude.sock")); s.listen(8); self.addCleanup(s.close); found = threading.Event(); hello = threading.Event()
+        def keeper():      # answers nobody at first
+            while True:
+                try: c, _ = s.accept()
+                except OSError: return
+                if hello.is_set(): c.sendall(b'{"child": 1, "shown": false}\n'); self.kept = c
+                else: c.close()
+        threading.Thread(target=keeper, daemon=True).start(); h = hidden.Hidden(self.data, B.PORT, None, found.set, lambda *a: None, lambda *a: None); h.find_again(lambda *a: True)
+        self.assertTrue(until(lambda: not (run / "78-old.sock").exists())); time.sleep(3); self.assertTrue((run / "77-claude.sock").exists()); hello.set(); self.assertTrue(found.wait(8)); self.assertTrue(h.link(77, "claude"))
+
+    def test_a_window_outlives_the_app(self):
+        pid = self.new("claude", "codex"); child, fd = self.show(pid, "claude"); self.assertIn(b"I am claude", self.read(fd, b"I am claude")); self.srv.kill(); self.srv.wait(); os.write(fd, b"still here\r"); self.assertIn(b"You said still here", self.read(fd, b"You said still here")); self.boot(); self.assertTrue(until(lambda: every()[pid]["agents"]["claude"]["shown"]))      # a window stays, too
+        said = []; t = B.threading.Thread(target=lambda: said.append(self.read(fd, b"It has ended", 20))); t.start(); p, r = self.remove(pid); t.join(); self.assertEqual(p["windows"], 1); self.assertEqual([(x["id"], x["result"]) for x in r["results"]], [("claude", "window_left"), ("codex", "closed")]); self.assertTrue(r["removed"]); self.assertIn(b"It has ended", said[0])
+
+    def test_quitting_ends_them_all(self):
+        one, two = self.new("claude", "codex"), self.new("codex", "claude"); (self.term / "screen-codex").write_text("x"); c = B.Agent(one, "claude"); self.addCleanup(lambda: (c.p.kill(), c.p.wait(), c.p.stdout.close(), c.p.stdin.close()))
+        c.do("status"); r = post("/api/act/todo", project=one, title="Sync notes", owner="claude"); db = sqlite3.connect(self.data / "board.db"); db.execute("UPDATE todos SET status='doing'"); db.commit(); db.close()
+        other = subprocess.Popen(["/bin/sleep", "60"]); self.addCleanup(lambda: (other.kill(), other.wait())); child, fd = self.show(two, "claude"); self.assertIn(b"I am claude", self.read(fd, b"I am claude", 20)); self.assertTrue(until(lambda: every()[two]["agents"]["claude"]["shown"]))
+        p = post("/api/quit-plan"); self.assertEqual(p["count"], 4); self.assertIn("end 4 agents?", p["title"]); self.assertIn("Claude and Codex in P ", p["text"]); self.assertRegex(p["text"], r"Claude in P \d+ is working on #1, Sync notes\."); self.assertIn("may be half done", p["text"]); self.assertIn("Reconnect all agents", p["text"])
+        c.p.kill(); said = []; t = B.threading.Thread(target=lambda: said.append(self.read(fd, b"It has ended", 20))); t.start(); r = post("/api/end-all"); t.join(); self.assertEqual((self.open(one), self.open(two)), ([], []), r); self.assertEqual(r, {"stuck": []}); self.assertIsNone(other.poll()); self.assertIn(b"It has ended", said[0]); self.assertEqual(post("/api/quit-plan")["count"], 0)
+        s = every()[one]; self.assertEqual({a["state"] for a in s["agents"].values()}, {"offline"}); self.assertEqual(s["todos"][0]["status"], "open"); self.assertIn("may be half done", s["messages"][-1]["body"])
+        # after opening again nothing starts, and there is nothing to wait for
+        self.srv.kill(); self.srv.wait(); self.env["BOARD_SETTLE"] = "30"; self.boot(); time.sleep(1); self.assertEqual((self.open(one), self.open(two)), ([], [])); self.assertTrue(all(p["can"]["restore"] for p in every().values())); self.assertEqual(post("/api/act/reopen", project=one, agent="claude"), {"ok": True})
+        self.assertTrue(until(lambda: len(self.open(one)) == 1)); self.assertTrue(until(lambda: every()[one]["agents"]["claude"]["can"]["show"])); self.assertEqual(post("/api/restore-all")["restored"], 3); self.assertTrue(until(lambda: self.up(one) and self.up(two)))
+
+    def test_quitting_names_who_stays(self):
+        (self.term / "stubborn-codex").touch(); pid = self.new("claude", "codex"); r = post("/api/end-all"); self.assertEqual(len(r["stuck"]), 1); self.assertIn("Codex in P ", r["stuck"][0]); self.assertIn("still running", r["stuck"][0])
+        s = every()[pid]["agents"]; self.assertEqual((s["claude"]["state"], s["codex"]["state"] in ("listening", "working")), ("offline", True)); self.assertEqual(post("/api/act/reopen", project=pid), {"ok": True})      # Cancel: the board goes on
+
+    def test_quitting_catches_one_that_is_opening(self):
+        pid = self.new("claude", "codex", wait=False); r = post("/api/end-all"); self.assertEqual(r["stuck"], []); time.sleep(2); self.assertEqual(self.open(pid), [])
+
+    def test_off_the_board_keeps_no_agents(self):
+        pid = self.new("claude", "codex"); self.srv.kill(); self.srv.wait(); import sqlite3; db = sqlite3.connect(self.data / "board.db"); db.execute("UPDATE projects SET archived=1"); db.commit(); db.close(); self.boot(); self.assertTrue(until(lambda: not self.open(pid)))
+
+    def test_a_test_home_never_meets_the_real_tools(self):
+        import hidden; old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old))); os.environ["BOARD_HOME"] = self.env["BOARD_HOME"]; env = hidden.environment(); self.assertEqual((env["HOME"], env["ZDOTDIR"], env["PATH"]), (self.env["BOARD_HOME"],) * 2 + ("/usr/bin:/bin:/usr/sbin:/sbin",))
+        pid = self.new("claude", "codex")
+        for f in (self.data / "launch").glob("*.command"): self.assertNotIn("homebrew", f.read_text())
+        for tool in ("claude", "codex", "agy"): self.assertNotIn("/", subprocess.run(["/bin/zsh", "-ilc", shell.prepare() + "; command -v " + tool], env=env, capture_output=True, text=True).stdout.replace(self.env["BOARD_HOME"], ""). replace("/.local/bin/" + tool, ""), tool)      # macOS's login setup would find them
+        # and what the keeper ignores, the agent does not
+        self.assertEqual((self.term / "hangs-up-claude").read_text(), "yes")
+
+    def test_show(self):
+        pid = self.new("claude", "codex"); mine = self.open(pid); child, fd = self.show(pid, "claude"); self.assertIn(b"I am claude", self.read(fd, b"I am claude")); self.assertTrue(until(lambda: every()[pid]["agents"]["claude"]["shown"])); self.assertFalse(every()[pid]["agents"]["codex"]["shown"])
+        os.write(fd, b"hello\r"); self.assertIn(b"You said hello", self.read(fd, b"You said hello")); self.assertTrue(until(lambda: (self.term / "typed-claude").exists())); self.assertEqual((self.term / "typed-claude").read_text(), "hello 101x33\n")
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 70, 0, 0)); time.sleep(0.4); os.write(fd, b"smaller\r"); self.read(fd, b"You said smaller"); self.assertIn("smaller 70x20", (self.term / "typed-claude").read_text())
+        n = len(self.opened()); self.assertEqual(post("/api/act/show", project=pid, agent="claude"), {"ok": True}); self.assertEqual(len(self.opened()), n)      # it is open already, so no second one
+        os.close(fd); self.assertTrue(until(lambda: not every()[pid]["agents"]["claude"]["shown"])); self.assertEqual(self.open(pid), mine); self.assertTrue(self.up(pid))      # closing it leaves the agent alone
+        child, fd = self.show(pid, "claude"); self.assertIn(b"You said smaller", self.read(fd, b"You said smaller")); self.assertIn("is not", post("/api/act/show", project=pid, agent="ghost")["error"].lower() + " is not")
+
+    def test_nobody_else_gets_in(self):
+        pid = self.new("claude", "codex"); path = str(self.data / "run" / ("%d-claude.sock" % pid)); key = {"do": "type", "id": "1", "keys": "stolen\r", "while": []}
+        def attempt(*lines):
+            s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(path)
+            try:
+                for l in lines: s.sendall(json.dumps(l).encode() + b"\n")
+                s.sendall(b"k" + struct.pack(">I", 7) + b"stolen\r"); return s.recv(100)
+            except OSError: return b""
+            finally: s.close()
+        self.assertEqual(attempt({"as": "app"}, key), b""); self.assertEqual(attempt(key), b""); self.assertEqual(attempt({"as": "view", "ticket": "x", "rows": 20, "cols": 80}), b"")
+        # with the ticket from the script, but not from the window the app opened
+        post("/api/act/show", project=pid, agent="claude"); ticket = re.search(r"\b[0-9a-f]{48}\b", Path(self.opened()[-1]).read_text())[0]; self.assertEqual(attempt({"as": "view", "ticket": ticket, "rows": 20, "cols": 80}), b"")
+        child, fd = pty.fork()      # the real script again: its ticket is used up now
+        if not child: os.execv("/bin/zsh", ["-zsh", "-f", "-c", "'%s' ; exit" % self.opened()[-1]])
+        self.addCleanup(self.shut, child, fd); self.assertIn(b"not let in", self.read(fd, b"not let in")); time.sleep(0.3); self.assertFalse((self.term / "typed-claude").exists()); self.assertTrue(self.up(pid))
+        # from inside an agent's own terminal, with a fresh ticket and the right script
+        post("/api/act/show", project=pid, agent="claude"); (self.term / "run-codex").write_text(self.opened()[-1]); self.assertTrue(until(lambda: (self.term / "ran-codex").exists())); self.assertIn("not let in", (self.term / "ran-codex").read_text()); self.assertFalse(every()[pid]["agents"]["claude"]["shown"])
+
+    def test_one_that_cannot_start(self):
+        cfg = json.loads((self.data / "config.json").read_text()); (self.data / "config.json").write_text(json.dumps(dict(cfg, claude_command="no-such-tool", codex_command=str(self.term / "gone")))); (self.term / "gone").write_text("#!/bin/sh\nexit 1\n"); (self.term / "gone").chmod(0o755)
+        pid = self.new("claude", "codex", wait=False); self.assertTrue(until(lambda: all(a["state"] == "failed" for a in every()[pid]["agents"].values()))); a = every()[pid]["agents"]; self.assertIn("the Claude command was not found", a["claude"]["detail"]); self.assertIn("Codex closed before it reached the board", a["codex"]["detail"])
+        self.assertEqual((a["codex"]["attention"], a["codex"]["can"]["use_window"], a["codex"]["can"]["show"], a["codex"]["can"]["reopen"]), (True, True, False, False)); (self.data / "config.json").write_text(json.dumps(cfg)); self.assertEqual(post("/api/act/use-window", project=pid, agent="codex"), {"ok": True})
+        self.assertEqual(len(self.opened()), 1); a = every()[pid]["agents"]["codex"]; self.assertEqual((a["state"], a["hidden"]), ("starting", False)); self.assertIn("/bin/zsh -il\n", Path(self.opened()[0]).read_text()); self.assertIn("not waiting for that", post("/api/act/use-window", project=pid, agent="codex")["error"])
+        self.assertEqual(post("/api/act/reopen", project=pid), {"ok": True}); self.assertTrue(until(lambda: every()[pid]["agents"]["claude"]["state"] == "listening" or every()[pid]["agents"]["claude"]["state"] == "working"))      # Restore tries hidden again
+
+    def test_leaving_removing_and_not_ending(self):
+        pid = self.new("claude", "codex", "codex"); (self.term / "quit-codex").touch(); self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "offline")); self.assertEqual([s["agent"] for s in self.open(pid)], ["claude", "codex-2"]); (self.term / "quit-codex").unlink()
+        self.assertEqual(post("/api/act/reopen", project=pid, agent="codex"), {"ok": True}); self.assertTrue(until(lambda: self.up(pid))); self.assertEqual(len(self.open(pid)), 3)
+        self.assertEqual(post("/api/act/remove-agent", project=pid, agent="codex-2"), {"ok": True}); self.assertTrue(until(lambda: [s["agent"] for s in self.open(pid)] == ["claude", "codex"])); self.assertNotIn("codex-2", every()[pid]["agents"])
+        (self.term / "stubborn-claude").touch(); post("/api/act/remove-agent", project=pid, agent="ghost"); two = self.new("claude", "codex"); p, r = self.remove(two); self.assertFalse(r["removed"]); self.assertIn("Claude could not be closed", r["error"]); self.assertIn(two, every())
+
+for n in dir(B.Flow):       # these belong to test_board.py
+    if n.startswith("test_") and n not in Hidden.__dict__: setattr(Hidden, n, None)
+if __name__ == "__main__": unittest.main()

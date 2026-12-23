@@ -1,0 +1,512 @@
+# What the page gets and what it can send
+
+This is the agreement between `server.py` and `index.html`. A test compares the server's fields with
+`docs/state.sample.json`, which `tools/make_sample.py` writes. To change something, change it here first.
+
+"The owner" is the person whose project it is: the one looking at the page.
+
+Try the page without a running board or any account:
+
+    python3 tools/preview.py          # http://127.0.0.1:47720, made-up states; setup actions work, everything else is accepted and does nothing
+    python3 tools/preview.py --list   # every setup screen it can show; http://127.0.0.1:47720/samples switches while it runs
+    tools/dev.sh                      # http://127.0.0.1:47730, the real server with throwaway data and no Terminal windows
+
+The app's name is in `src/app.json` and nowhere else. The page writes `{{name}}`, which the server fills in, or uses `state.app.name`.
+
+## Transport
+
+- `GET /api/events` is server-sent events. Each message is the whole state as JSON.
+- `GET /api/state` is the same thing once.
+- Every change is a `POST` with JSON and the header `X-Board: 1`. Success is 200. A refusal is
+  400 with `{"error": "..."}`, written for the owner, so show it as it is.
+- Inside the Mac app, `window.webkit.messageHandlers.dashboard.postMessage("choose-folder")`
+  opens the folder picker, which calls the global `folderChosen(path)`. `path` is `""` on cancel.
+- Text for the board has a limit: 4,000 characters for a message or task, 8,000 for a report, 300 for a title, 600 for a question, 2,000 for its context or for a
+  result, 3,000 for details. Longer text is refused with the limit in `error`, never cut, so keep the draft.
+- Keep the page in one self-contained file. Nothing is loaded from the network.
+
+## Agents
+
+| id | what it is | default label |
+| --- | --- | --- |
+| `claude` | the first Claude chosen, if any | Claude |
+| `codex` | the first Codex chosen, if any | Codex |
+| `gemini` | the first Gemini chosen, if any | Gemini |
+| `claude-2`, `codex-2`, `gemini-2` ... | another of the same kind | Claude 2 |
+| `local-1`, `local-2` ... | a model served by oMLX or TensorFold | short model name, such as Example 35B |
+
+Treat ids as opaque: use `kind` for looks and `label` for text. An id is never reused in a
+project, and no id is guaranteed to be there: a project can be two Codexes or two local models.
+Repeats on the team get a number, such as Example 35B 2, and lose it when no one else shares the name. A name the owner chose stays as written. Labels are at most 40 characters and can contain anything, so escape them.
+
+`project.roster` is the ordered list of ids now on the project. `project.agents[id]` is:
+
+| field | meaning |
+| --- | --- |
+| `id`, `label` | as above |
+| `kind` | `claude`, `codex`, `gemini` or `local` |
+| `provider` | `omlx` or `tensorfold` for local agents, else `null` |
+| `model` | full model id, or `null` for the usual one of a Claude, Codex or Gemini |
+| `role` | `peer` in pair mode; `director` or `member` in director mode |
+| `state` | see below |
+| `detail` | one plain sentence about the state, or `""`. Always safe to show |
+| `activity` | what a local agent is doing right now, such as `Reading server.py`, or `""`. Set while `working` or `looking` |
+| `attention` | `true` when the owner has to do something. This is what the Dock badge counts |
+| `doing` | number of the To Do in progress, or `null` |
+| `clock`, `running` | seconds in control so far, and whether it is counting now |
+| `quiet` | seconds since its last board call, 0 while listening |
+| `plans`, `pick` | planning messages sent, and who it wants to go first |
+| `can`, `why` | what the owner may do to it now; see Permissions |
+
+`state` is one of:
+
+| state | meaning | attention |
+| --- | --- | --- |
+| `starting` | just added or reopened, not connected yet | no |
+| `listening` | connected and waiting for its turn | no |
+| `working` | connected and busy | no |
+| `looking` | looking into something for whoever has control, without changing anything. `detail` says what | no |
+| `approve` | needs approval, or an answer in its own window. See Approvals | yes |
+| `idle` | stopped without handing over; type continue in its Terminal window | yes |
+| `offline` | terminal closed, or never connected | no |
+| `unavailable` | local agents only: its model or its app has gone away | no |
+
+A local agent is never `approve`. It goes `unavailable` when its app stops or its model is
+unloaded, and `detail` says which. It comes back by itself when the model does. If it had
+control, then after a minute control goes to the director, or to the other agent of a pair, and
+its To Do is open again. A director also gets control back from a member whose terminal closed.
+A pair waits for a closed terminal.
+
+## Modes, the director and planning
+
+- `project.mode` is `pair` with two agents of any kind, and `director` with three or more.
+- `project.director` is an agent id, or `null` in a pair. The owner always chooses it, and any agent can
+  direct. Nothing is picked for them, so the page must ask in three places:
+  1. New project with three or more agents.
+  2. Adding the third agent to a pair.
+  3. Removing the director while three or more others stay.
+  They can also change it at any time with `set-director`. Back at two agents it is a pair again.
+  Each change is announced in the conversation by a system message.
+- In a team, the director hands control to any member and a member always hands back. Only the
+  director or the owner opens the board. One agent has control at a time in both modes.
+- `project.planners` is the two ids who plan, in speaking order. In a pair it is both, in the
+  order they were picked. In a team it is the director and the first of the others. They are chosen again if the director
+  changes during planning. Everyone else
+  waits, and the director takes control when planning ends. In a pair the second planner's last
+  pick settles who goes first. Use `planners`, never fixed names, for planning displays.
+- `project.turn` is an agent id or `open`.
+
+### What an agent is sent
+
+In a pair both see the last 12 messages. In a team a member gets the last 6 that are to it, from it or to everyone, and only its own To Dos when its turn begins. The director gets the last 12 of all that is
+sent to it, by it or to everyone, and what the owner writes to a member. If others wrote in between, one line says how many. `status` shows an agent every To Do. The page itself always shows everything.
+
+## Removed agents
+
+A removed agent leaves `roster` and `agents`. Its messages and finished To Dos stay, with its id
+as `sender` or `owner`. Its unfinished To Dos go to the director, or to the agent left in a pair. `project.names` has
+every agent the project ever had, so always look names up there:
+
+    "names": {"local-1": {"label": "Example 35B", "kind": "local", "provider": "omlx", "removed": true}, ...}
+
+`names` does not hold `owner` or `system`.
+
+## Permissions
+
+`can` holds booleans. For each `false` there is a sentence in `why` under the same key.
+
+- `agent.can`: `give_control`, `remove`, `reopen` (only when it is `offline`), `direct` (can be made
+  director: it is a team, and this agent is not the director already)
+- `project.can`: `open_board`, `add_agent`, `restore` (at least one agent is offline and can be brought back)
+- `project.closing` is true while its Terminal windows are being closed. Adding, restoring and removing are refused meanwhile.
+
+For the first 10 seconds after the board opens, an agent it has not heard from is `offline` but cannot be reopened yet: its
+Terminal window may still be open, and then it reconnects by itself. Show that as checking, not as a missing button.
+
+Any agent can be removed, as long as two remain and it is not in the middle of a To Do.
+
+## What a local model can do
+
+`local_agents`, top level next to `projects`, explains what a local model can do. Show it where one is chosen:
+
+    "local_agents": {"can": "Read, search and write files in the project folder, and use the board.",
+                     "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}
+
+## Setup: accounts and local models
+
+Four top-level fields, next to `projects`:
+
+    "setup": {"done": false, "owner_name": ""},
+    "accounts": [...], "connections": [...], "connection_types": [...]
+
+### First run
+
+Show setup while `setup.done` is false, and let it be opened again later. Every step can be skipped:
+
+1. **Name**, optional. Agents and AGENTS.md use it. Empty means the page says "You" and agents read "the owner".
+2. **Accounts.** One is enough, and none is fine with a local model.
+3. **Local models.** What was found on this Mac, and Add connection.
+4. **First project.** It needs two agents, and they can be the same kind or the same local model twice.
+
+`POST /api/setup/owner` with `name` (40 characters at most, `""` clears it). `POST /api/setup/done` with `{}`.
+
+Links to other sites are ordinary `https` links with `target="_blank"`. The Mac window opens them in the default browser.
+
+### Accounts
+
+Each person signs in with the maker's own command-line tool. This app starts that tool and asks it whether it is signed in, in the
+same login shell that agents start in, so what a person's own shell setup adds counts here too. It never sees
+a password, a key or an email address, so there is none to show.
+
+    {"id": "claude", "name": "Claude", "maker": "Anthropic", "status": "ready", "detail": "Signed in",
+     "install_url": "https://...", "install_command": "...", "can": {"sign_in": true, "check": true}, "why": {}}
+
+Always three, in this order: `claude`, `codex`, `gemini`. An account's `id` is also the agent `kind`.
+
+| `status` | meaning | what helps |
+| --- | --- | --- |
+| `checking` | the first look is still running, a few seconds | wait |
+| `missing` | the tool is not installed | the link, and `install_command` to copy. The app never runs an installer |
+| `signed_out` | installed, not signed in | Sign in |
+| `signing_in` | its sign-in is open in Terminal; checked every few seconds, for ten minutes at most | finish there |
+| `ready` | signed in | |
+| `error` | the tool did not answer; `detail` says so | Check again |
+
+- `POST /api/accounts/sign-in` with `id` opens Terminal at that tool's own sign-in. The account becomes `signing_in`, then `ready` by itself.
+- `POST /api/accounts/check` with `id` looks again now. The answer is `{"ok": true}`; the result arrives in the state.
+- `install_command` can be `""` when the maker offers only a download. Then show just the link.
+- An account that is `missing` or `signed_out` is unavailable in `catalog`, with the reason. One in `error` stays available, because the
+  tool may still work.
+
+### Local model connections
+
+    {"id": "ollama", "type": "ollama", "name": "Ollama", "url": "http://127.0.0.1:11434/v1", "found": true, "network": false,
+     "status": "ready", "detail": "1 model loaded", "has_key": false, "key_source": null,
+     "can": {"edit": true, "remove": false, "use_app_key": false}, "why": {"remove": "Found on this Mac, so it is always listed."},
+     "models": [...]}
+
+- `type` is `ollama`, `lmstudio`, `omlx`, `tensorfold` or `custom`. Use it for looks. Use `id` for everything you send.
+- An app found on this Mac has its type as `id` and `found: true`. It is listed when it is installed or running. Added ones are `c1`, `c2` and
+  so on, never reused. The list can be empty.
+- `url` is the tidy address, ending in `/v1` unless another path was given. It is `""` when an app is not running and its address is unknown.
+- `network` is true when it is another computer. Say so wherever its models are chosen, since project files are sent there.
+- `key_source` is `null`, `keychain` (saved in the Mac's Keychain), `memory` (TensorFold: gone when the app or the model restarts), or `app`
+  (oMLX's own key file, read each time it is needed). The key itself is never sent to the page.
+
+| `status` | meaning |
+| --- | --- |
+| `checking` | not looked at yet |
+| `ready` | at least one model can be used now |
+| `empty` | it answers, but has no usable model. `detail` says why |
+| `locked` | it wants a key, or did not accept the saved one. `has_key` tells which |
+| `off` | nothing answers there |
+| `error` | something answers, but not in a way this app understands |
+
+Each model:
+
+    {"id": "example-30b", "label": "Example 30b", "loaded": true, "usable": true, "why": "", "warning": "", "context": 32768}
+
+- `usable` decides whether it can be chosen. When false, `why` is the reason: list it, but do not let it be picked.
+- `loaded` is `true`, `false`, or `null` when the server does not say. Ollama loads a model on first use, and so does LM Studio unless that is
+  turned off, so there a model can be usable and not loaded. oMLX and TensorFold models are usable only when loaded.
+- `warning` can be set on a usable model: show it before it is chosen. Examples: a small context, tool use not confirmed, a slow first answer.
+- `context` is how many tokens fit in one conversation, or `null` when unknown.
+
+`connection_types` is what Add connection offers, in order:
+
+    {"type": "ollama", "name": "Ollama", "example_url": "http://127.0.0.1:11434", "key": "none", "hint": "...", "help_url": "https://..."}
+
+`key` is `none`, `optional` or `required`. It says whether to show the field at first, not whether one is accepted: a server behind a proxy may want one.
+`help_url` can be `""`; then show no link.
+
+### Testing and saving a connection
+
+- `POST /api/connections/test` with `id`, or `type` and `url`, and `key` if one was typed. Nothing is saved.
+- `POST /api/connections/save` with the same, plus `name`. Without `id` it adds one and returns its `id`. An unknown `id` is refused.
+- `POST /api/connections/remove` with `id`. Refused, naming the project, while an agent uses it.
+
+Both `test` and `save` answer 200 with `ok`, `detail` and the tidy `url`. `test` adds `models`. **Look at `ok`, not at the status code.**
+When `ok` is false nothing was saved, and one of these can be true:
+
+| field | meaning | next |
+| --- | --- | --- |
+| `needs_key` | the server wants a key, or the address changed so the saved one was not sent | ask for the key |
+| `needs_network_consent` | it is another computer, named in `host`. It has not been contacted | explain, and only after a clear yes send the same again with `allow_network: true` |
+
+A name that cannot be found right now may belong to another computer, so it asks for consent as well. A yes is remembered only when it is saved.
+
+Neither is set when nothing answered, or the answer was not understood. `save` with `anyway: true` then keeps the address all the same, for a server that
+is off right now.
+
+A malformed address, a public internet address, a missing name or a name longer than 40 characters is a refusal: status 400 and `error`.
+
+Rules the page can rely on:
+
+- **Address.** `http` or `https`, with or without `/v1`. One with a user name, password, query or `#` part is refused.
+- **Public addresses.** A name is refused if any of its addresses is public, also when that happens later: the connection then becomes `error`.
+- **Key.** Leaving `key` out or empty keeps the saved one. `clear_key: true` without a new key always removes it and answers `ok: true`,
+  whatever the server says and even when it is off. A server that wants a key then shows as `locked`. Use a password field and clear it after sending.
+  Up to about 1,800 characters fit in the Keychain. A longer one is refused, and nothing is saved.
+- **Saved key.** `{id}` alone tests the saved address with the saved key. `{id, url}` uses that key only if scheme, host and port are the same.
+  Otherwise nothing is sent, and the answer has `needs_key`. Saving another scheme, host or port without a key drops the old key.
+- **oMLX.** When it is `locked` and `can.use_app_key` is true, offer to read the key from oMLX's own file. Send `id` and `use_app_key: true`. The file is not
+  opened before that. `clear_key: true` stops it.
+- **TensorFold.** Each model it loads gets a new address and key. When it is `locked`, ask for both, which TensorFold offers to copy as its Local API connection.
+- **Consent.** This Mac needs none. For another computer it is remembered for exactly that scheme, host and port. Warn that project files are sent there, and
+  that with `http` others on the network could read them. Redirects are never followed and proxies are never used.
+
+### Choosing models
+
+`catalog` has `claude`, `codex` and `gemini`, then one entry per connection, with the connection's id as `id` and its `type`. To add a local agent, send that
+id as `kind`. The agent then has `kind: "local"`, `provider` (the connection id) and `provider_type`. So has its entry in `names`.
+
+- Models in a local entry are only the usable ones. Those that are not usable are in `connections`.
+- `usual` is set for Claude, Codex and Gemini: `{"label": "Your usual model", "hint": "..."}`. Offer it as the first choice. It means sending no `model`
+  and no `effort`, so the tool starts on the person's own settings.
+- `model` is what to select first. `null` means `usual`. It is a model's id only when the person's own settings name that model.
+
+### Later additions
+
+New states, fields and actions can appear. Show an agent, account or connection whose state you do not know with its `detail`, and offer only what `can` allows.
+
+## Agents without windows, and approvals
+
+### Hidden agents
+
+Claude, Codex and Gemini run in a terminal that nobody sees. Each agent has these fields too:
+
+| field | meaning |
+| --- | --- |
+| `hidden` | it runs without a window. False for a local model, which has no terminal, and for an agent opened in an ordinary window |
+| `shown` | a window onto it is open right now |
+| `can.show` | Show is possible |
+| `can.use_window` | it can be started in an ordinary Terminal window instead |
+
+- `POST /api/act/show` with `agent` opens a Terminal window onto the running agent, or brings the open one forward. Closing that window leaves the agent running.
+- `POST /api/act/use-window` with `agent` starts it again in an ordinary Terminal window. Offer it when the state is `failed`.
+- With `"windows": true` in `config.json`, every agent gets an ordinary Terminal window, as with `use-window`. Its approvals are then answered there.
+- `reopen`, `restore` and `restore-all` also try agents that are `failed` again.
+- Agents keep running after a crash, a forced quit or an update of the app, and reconnect. A proper quit ends them (see Quitting). Removing a project ends its own agents, shown or not. In the removal plan, `windows` counts only
+  windows that are open, and an entry has `hidden: true` when it has none.
+
+Two more values of `state`:
+
+| state | meaning | attention |
+| --- | --- | --- |
+| `trust` | waiting for an answer about the folder. There is an approval for it | yes |
+| `failed` | it could not start without a window. `detail` says why | yes |
+
+### Approvals
+
+`project.approvals` is what waits for the owner, oldest first. Show them as A1, A2 and so on, first in For you.
+
+    {"num": 1, "agent": "claude-2", "kind": "command", "title": "Run a command", "text": "rm -rf build", "odd": false,
+     "said": "Remove the build folder", "warning": "", "folder": "/Users/you/Projects/Harbor Notes",
+     "created": 1700000000.0, "expires": 1700086400.0, "mark": "9f2c0a17be", "can": {"answer": true, "show": true}, "why": {}}
+
+| `kind` | what is asked | `text` |
+| --- | --- | --- |
+| `command` | run a shell command | the whole command |
+| `edit` | change a file | the file and the change |
+| `tool` | use another tool | its name and everything it was given |
+| `trust` | trust this folder | the folder |
+| `setup` | Codex wants its approval link to this app reviewed. Once on this Mac, in its own window | what to choose there |
+| `other` | something only the agent's own window can answer, or an agent that takes long to start | what is known about it |
+
+- **`text` is always whole.** Show all of it in a fixed-width font, with scrolling if it is long. Never shorten it, and do not hide its end behind a "more" button.
+- `odd` is true when it held invisible or misleading characters. They are spelled out in `text`, such as `[U+202E]`. Point that out.
+- `said` is the agent's own explanation. Label it as the agent's words, because it can be wrong.
+- `warning` is the tool's own warning. Show it prominently. It can arrive a moment after the request.
+- `expires` is when the request is denied by itself, in seconds since 1970. It is the real limit: the tool's own countdown when it has one, or else a day, so
+  that an agent waits for someone who is away, as it would in its own window. Show a countdown only in the last 10 minutes. It can change. `null`
+  means no limit: the agent just waits, as with `trust`.
+- `mark` stands for what the request says right now, its warning included. Send back the one that was on show when the owner clicked. An Allow with another one
+  is refused, because the owner had not seen the change.
+- `can.answer: false` means that only the agent's own window can answer. Show `why.answer` and the Show button.
+
+A request leaves the list when it is answered here or in the agent's window, when time runs out, or when the agent ends. `project.settled` has the last 10:
+`{num, agent, title, outcome, at}`, where `outcome` is `allowed`, `denied`, `expired` (no answer, so denied), `window` (answered in the agent's window) or `gone` (the agent ended). This list is kept in memory, so it starts empty when the app opens. The numbers go on.
+
+No answer means deny, wherever the tool allows it. That includes the app closing, and requests made while it is closed. Allow counts for that one request. There is no "always allow".
+
+### Answering
+
+**There is no web address for answers.** Agents can run commands, so they could call one. Only the app's own window can answer:
+
+    if (window.webkit?.messageHandlers?.approval)
+      window.webkit.messageHandlers.approval.postMessage({project: 1, num: 1, answer: "allow", mark: "9f2c0a17be"})      // or "deny"
+
+The window calls the global `approvalAnswered({project, num, ok, error})` back. When `ok` is false nothing was allowed: show `error`. A late answer is one such case. If the tool still asks after an Allow, a new request says so.
+
+- In a plain browser that handler does not exist. Show the request without Allow and Deny, say that the app's window can answer it, and offer Show.
+- For `trust`, `allow` means trust this folder, and `deny` means the agent ends.
+- Keep Allow and Deny off for the first second after a request appears or moves, so a click meant for something else cannot land on it. No keyboard shortcut for Allow, and never
+  give it the focus by itself.
+
+How it works: the window passes the answer over a private connection on this Mac, not over the web server. The server asks macOS which program is at the other end, before and after the
+answer, and accepts only the app's own. That program is signed so that others cannot load code into it. It sends an answer only if the page came from the server at the other end.
+
+The page is sent with a strict Content-Security-Policy: only its own script and style run, known by their hashes, and nothing loads from or goes anywhere else. So keep one
+`<script>` and one `<style>` block, without attributes, and no `on...` or `style` attributes. Setting `element.style` from the script is fine.
+
+What that does not protect against: agents run as the same macOS user as the app. A program that sets out to do harm could change the app's files, the tools' settings or its own
+terminal, or control the screen if macOS lets it. This stops an agent from approving its own request by calling this app. It is not a sandbox.
+
+### What each tool allows
+
+| | answered in the app | only in its own window |
+| --- | --- | --- |
+| Claude | permission requests, its warning about dangerous removals, folder trust | network requests from a sandboxed command, questions, signing in again |
+| Codex | permission requests, once its link to this app has been reviewed; folder trust if it asks | that review; everything, if it was declined |
+| Gemini | folder trust | permission requests |
+
+## Models and effort
+
+The state has a top-level `catalog`: what the owner can choose, one entry per kind, always in the same order.
+
+    {"id": "claude", "type": "claude", "name": "Claude", "local": false, "available": true, "reason": "", "model": null,
+     "usual": {"label": "Your usual model", "hint": "..."},
+     "models": [{"id": "opus", "label": "Claude Opus", "hint": "Complex work", "size": 4, "warning": "",
+                 "efforts": [{"id": "low", "label": "Low"}, ...], "effort": "medium"}]}
+
+- `id` is the `kind` to send: `claude`, `codex`, `gemini`, or a connection's id. See Choosing models.
+- `models` can be empty while `available` is true: Codex keeps its list of models on this Mac, and before its first use there is none. The agent then
+  joins with no `model`, on its own usual settings.
+- `available: false` comes with a `reason` to show, and usually no models. For a local entry,
+  `connections` has the rest, such as `locked`.
+- `model` is the one to select first, `null` for the usual one. Each model's own `effort` is the level to select first for it.
+- `efforts` differs by model. Reset the effort when the model changes.
+  An empty list means the model has no effort setting, so hide the control.
+- `warning` is not empty when a choice may cost extra. Show it before the owner confirms.
+- `size` runs from 1, the leanest, to 5, the most powerful. It is not a price.
+- The list can change at any time, for instance when a local model is unloaded. Keep the owner's choice while it is still offered.
+
+Gemini's models come from Google's `agy` command, asked once its account is `ready` and every half hour after that. Until the answer, `models` is empty.
+Google asks once per folder whether you trust it, so a `starting` Gemini has that as its `detail`. Google AI credits are off for every session, so a Gemini stops when the plan's own quota is used up.
+
+Every agent has `model_label` and `effort_label` to show, next to `model` and `effort`. An agent
+added without a choice has `effort: null` and a label such as `Codex, usual model`.
+
+`lean` at the top level is the rule every director is given, for the page to show or link beside the director choice. Each
+director also gets the model, effort and size of every member, and the team's order from leanest to most powerful.
+
+## Other project fields
+
+- `id`, `name`, `path`, `goal`, `phase` (`planning` or `working`), `stop` (the owner stopped work), `stopped` (and every agent now stands by).
+- `todos[]`: `num`, `owner`, `title`, `status` (`open`, `doing`, `blocked`, `done`), `note`.
+- `looks[]`: questions that are out now: `num`, `asker`, `agent`, `task`, `created`, `started`. Show them as
+  R1, R2 and so on. Each leaves the list when its report is in. Several agents can be `looking` at once,
+  but still only `turn` has control. Only agents can ask; the owner has no action for it.
+- `decisions[]`, shown as D1, D2 and so on: `num`, `asker`, `question`, `context`, `options[]`, `todo`, `answer`, `answered`.
+- `errands[]`, shown as Y1, Y2 and so on: `num`, `asker`, `title`, `details`, `todo`, `result`, `finished`.
+- `messages[]`: `id`, `sender`, `recipient`, `body`, `kind` (`plan`, `work`, `note`, `system`, `ask`,
+  `report`), `round` (the plan number, or the R number for `ask` and `report`), `pick`, `created`. `sender` is an agent id, `owner` or `system`. `recipient` is an
+  agent id, `all`, or `""`.
+
+## What the page can send
+
+All of these take `project` (the project id) as well.
+
+| POST | body | notes |
+| --- | --- | --- |
+| `/api/act/add-agent` | `kind`: an `id` from `catalog`; `model` and `effort` from the same entry; `label` optional; `director`: an agent id, or `new` for the one being added | `director` is required when this makes three, optional later. Returns `{"id": "local-1"}`. A Claude, Codex or Gemini opens a Terminal window |
+| `/api/act/set-director` | `agent` | teams only |
+| `/api/act/rename-agent` | `agent`, `label` | 1 to 40 characters, not used by another agent on the team. The id never changes |
+| `/api/act/remove-agent` | `agent`; `director`: an agent id | `director` is required when removing the director leaves three or more. The page should ask for a second click first |
+| `/api/act/reopen` | `agent` optional | without it, every offline agent. This is Reconnect agents |
+| `/api/act/control` | `to`: agent id or `open` | |
+| `/api/act/note` | `to`: agent id or `all`; `body` | in a team the director also sees notes to members |
+| `/api/act/todo` | `owner`, `title` | |
+| `/api/act/edit-todo` | `num`, and any of `owner`, `title`, `status` (`open` or `dropped`) | refused once the To Do is in progress or finished |
+| `/api/act/stop` | `on` | |
+| `/api/act/decide` | `num`, `answer` | |
+| `/api/act/complete` | `num`, `done`, `result` | |
+| `/api/act/removal-plan` | | changes nothing. See Removing a project |
+| `/api/act/remove` | `close`, `token` optional | takes the project off the board. See Removing a project |
+
+Without `project`: `/api/projects` with `path`, `goal`, `agents` and `director` returns `{"id": 3}`;
+`/api/restore-all` brings back every offline or failed agent in every project and returns `{"restored": 4, "problems": []}`;
+`/api/setup/...`, `/api/accounts/...` and `/api/connections/...`: see Setup;
+`/api/choose-folder` returns `{"path": "..."}`.
+
+### Quitting
+
+The Mac app does this itself. A plain browser uses the same three:
+
+- `/api/quit-plan` returns `{"count": 3, "title": "Quit RookTurn and end 3 agents?", "text": "..."}`. Ask with those words. With `count` 0 there is nothing to ask.
+- `/api/end-all` ends every agent this app started and closes their windows. It takes some seconds, so show that. It returns `{"stuck": [...]}`: a sentence for each one that did
+  not end. If there are any, offer to quit anyway or to stay. To Dos in progress are open again.
+- `/api/quit` stops the board and nothing else. An update of the app uses only this one, so agents keep running through it.
+
+After a proper quit every agent is `offline`, local ones too, and can be reconnected at once. Nothing starts by itself.
+
+`agents` is the team in the order the owner chose it, 2 to 8 entries, each the same shape as the body of
+`add-agent`. Repeats are fine:
+
+    "agents": [{"kind": "claude", "model": "opus", "effort": "medium"}, {"kind": "omlx", "model": "Example-35B-A3B-MLX-4bit", "effort": "xhigh"}]
+
+`model` is required for a local model. Always send it for the others too: without it they start on their own usual settings.
+`effort` without `model` is refused, and so is a level the model does not offer.
+
+`director` is required with three or more: the position of the director in `agents`, counting from 0. A
+position is used because the agents have no ids yet.
+
+A local agent can read and write text files in the project folder. Hidden files, likely keys and passwords, and the agents' rule files are off limits.
+
+The server checks that each model is still loaded. If anything is refused, no project is made and the
+folder is not touched.
+
+## Removing a project
+
+Ask for the plan when the dialog opens, and show what it says rather than working it out from the state.
+
+`/api/act/removal-plan` returns `{project: {id, name}, agents, windows, can: {close, remove}, why: {close, remove}, token}`. It takes
+about a tenth of a second. `windows` is how many would close. Each entry in `agents` has `id`, `label`, `kind`, `on_team` (false for one
+removed earlier whose window is still open), `state`, `detail`, `running`, `windows`, `doing` (`{num, title}` or null), `why`
+(one sentence to show as it is, can be empty) and `action`:
+
+| `action` | Meaning |
+| --- | --- |
+| `close` | its window was found and will be closed. `why` says if this interrupts a To Do, leaves an approval unanswered, or it has already left |
+| `stop` | a local model, without a window. It stops with the project |
+| `leave` | the agent has left and the owner runs something else in that window, so it stays open |
+| `none` | no window was found |
+| `blocked` | it is still opening, has just left, or is connected from a window the app cannot recognise. Nothing can be removed until that changes |
+
+- `can.remove`: nothing is running, so plain removal works: `/api/act/remove` with only `project`. Windows of agents that left stay open.
+- `can.close`: offer to close the windows: `/api/act/remove` with `close: true` and the plan's `token`. Send it only after the owner
+  confirms the list they see. Both can be true, when only windows of agents that already left are open.
+- Neither: show `why.close` and a way to look again.
+
+The token stands for exactly that list. If an agent, a window or a To Do in progress changed since, nothing is closed and the answer has
+`changed: true` and a new `plan`: show it and let them confirm again. Never send the new token by yourself.
+
+Every answer that is not a refusal has `removed`, `changed`, `results` and `error`, with status 200, so check `removed`. When it is false
+there is also a new `plan`. Each result has `id`, `label`, `detail` (a sentence, can be empty) and `result`:
+
+| `result` | Meaning |
+| --- | --- |
+| `closed` | the agent ended and its window is gone |
+| `window_left` | the agent ended, but the window is still there. This does not stop the removal |
+| `in_use` | something else began in the window, so it was left open. This does not stop the removal |
+| `still_open` | it could not be matched with certainty, or did not end. The project stays on the board; the ones that closed can be restored |
+
+A refusal has status 400 and `error`, as everywhere, and nothing was closed. The first time, macOS asks whether the app may
+control Terminal, and the request waits up to 90 seconds for an answer. If it was no, the error says where to allow it. Closing
+usually takes 2 to 4 seconds, and up to about 15 when an agent does not end. Keep showing that it is busy, and keep the request's
+project id: the owner may look at another project meanwhile.
+
+The app finds a window by the launch script its shell runs, never by title. It never forces a program to end.
+
+`tools/try.py` opens the built app with made-up projects and stand-in agents. `tools/dev.sh --agents` runs all of this with invisible stand-in windows and agents.
+
+## The window's theme
+
+The page posts `{theme: "dark" | "light" | "auto"}` to `window.webkit.messageHandlers.dashboard` when it loads and when the choice changes. The title bar and
+the app's own panels follow it. The window starts dark, before the page has said anything.
+
+## Alerts
+
+The Mac window posts every alert itself, so macOS shows it under the app's name and a click brings the app forward on that project.
+`GET /api/badge` starts with `app` and `build`, as `/api/health` does, so that the window believes only its own board. It carries the last 50 as `notices`: `[{id, title, body, project}]`. Ids are times in milliseconds and only rise. The window
+skips anything from before it opened, and reading does not use them up. A click calls the page's `selectProject(id)`, so keep that function.

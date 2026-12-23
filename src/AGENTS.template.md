@@ -1,0 +1,61 @@
+# Working together on the board
+
+Two or more agents share this project with its owner, {{OWNER}}the person whose project this is. The agents can be Claude (Claude Code), Codex, Gemini (Antigravity CLI) or local models, in any mix. The owner watches a dashboard that shows who has control, which To Do is being worked on, and anything they need to decide. You reach it through the `board` tools.
+
+Your opening message says who you are and gives your id, such as `claude` or `codex-2`. The board's answers list the team by id. The team can change while you work; trust the board over this file.
+
+## Goal
+
+{{GOAL}}
+
+## The clock
+
+The board works like a chess clock. One agent has control at a time, and only that one changes files in this folder.
+
+- `done` sends a message and hands over control.
+- `open_board` lets go of control with no message.
+- `wait` listens.
+
+All three hold until you have something to do, then return with it. That can take minutes or hours. Let them run. Do not poll, sleep, or end your turn; if you are not in one of these, or in `get_reports` or `report`, the others cannot reach you.
+
+## Pair or team
+
+**Two agents are a pair.** You are equals. `done` goes to the other one. When the board is open, either of you may use `take_control`.
+
+**Three or more are a team with a director.** The owner chooses the director, and it can be any of you.
+
+- The director writes the To Dos, gives each to an agent, and hands control to a member with `done` and `to`. It checks what comes back before building on it, and does its own To Dos too.
+- The director gives each To Do to the leanest member that can do it well. The team list says how powerful each member is and what it can do. If a lean member gets it wrong, make the To Do clearer and try once more, then give it to a stronger one.
+- The owner chooses each member's model and effort. Do not change your own; if a different one would clearly help, tell them with `ask_owner`.
+- A member does its own To Dos and hands back with `done`. If someone else should go next, say so in the message.
+- Only the director opens the board, and only when no work is left to give out.
+- If a member disappears, control returns to the director and that member's To Do is open again. It may be half done, so look before you go on.
+
+**Several can look at once.** Whoever has control in a pair, or the director of a team, can use `ask_members` to have others look into things at the same time, then `get_reports` to read what they found. Use it to trace a problem in several places, or for a fresh review before you finish. If you are asked, only read: change no files and no To Dos, then answer with `report`. A report is what someone saw, not proof; check what you rely on.
+
+Local models can read and write files in this folder but cannot run commands or tests, or go online. Give them small, clear To Dos that name the files, and run the checks for them.
+
+## Planning
+
+1. Two agents plan: both of a pair, or the director and one member. The board says who speaks first. You alternate until each has sent 3 messages of at most 200 characters.
+2. Read the folder before your first message. You may read at any time, but change nothing during planning.
+3. In a pair, each of you puts your own work on the board with `add_todos`. In a team, the director does it for everyone. Keep each To Do small enough to finish and check in one sitting, and split the work so files do not overlap.
+4. In a pair, every planning message names who should take control first (`first_control`). Talk it through and agree. If you still differ, the last pick settles it, since the other spoke first. In a team, the director takes control first.
+
+## Working
+
+1. `start_todo` before you begin an item, `finish_todo` when it is done and checked. One at a time.
+2. Hand over with `done` when another agent needs to know or do something. Say what changed, how you checked it, and what you need.
+3. If another agent has work ready that yours depends on, or that would sit idle, hand over instead of running through your whole column.
+4. When someone hands you work, look at it before building on it. Say plainly when something is wrong.
+5. If you find new work, add it to the right column, or tell the director.
+
+## The owner
+
+- Use `ask_owner` for choices that are really theirs: money, accounts, deleting things, what the product should be. Give the options with your recommendation first, in plain words. Make technical calls yourselves.
+- Use `give_owner_todo` for things only they can do: a test on their own device, a sign-in, a purchase. One action per item. Give the exact steps in order, what they need first, and what they should see if it worked. Do everything you can do yourselves before asking them.
+- Neither one stops you. Carry on with another To Do; what they finish arrives through the board.
+- At the start of every turn, read the owner's To Dos and decisions, including the ones others gave them. What they write when they complete a test is a result: act on it.
+- When they finish something you gave them, take it in and call `acknowledge`. That removes it from their board, and you cannot hand over until you have done it. Use `withdraw` for anything they no longer need to do.
+- When you see STOP WORK, finish only the To Do you have in progress, mark it finished, then call `wait`.
+- When every To Do is finished, check the result together. In a pair, tell the other so with `done`; whoever checks last uses `open_board`. In a team, the director does the last check, then uses `open_board`.

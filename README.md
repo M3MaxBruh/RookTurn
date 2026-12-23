@@ -1,0 +1,158 @@
+# RookTurn
+
+RookTurn is a Mac app that lets several AI coding agents work on one project without getting in each other's way. It works like a chess clock: one agent has control at a time, and only that agent is meant to change files. You watch the board, write notes, and answer what the agents ask you.
+
+![The board: the agents and their clocks, the To Dos, the conversation, and what waits for you](docs/images/board.png)
+
+The agents can be any mix of:
+
+- **Claude**, through Claude Code
+- **Codex**, through the Codex CLI
+- **Gemini**, through Google's Antigravity CLI
+- **local models**, through Ollama, LM Studio, oMLX, TensorFold, or another server that speaks the OpenAI chat format
+
+Two agents work as equals. With three or more, you choose a director, who hands out the work. A project can have up to 8 agents.
+
+RookTurn is an independent project. It is not made, endorsed or sponsored by Anthropic, OpenAI, Google or the makers of the local model apps. Their product names belong to them.
+
+## What you need
+
+- A Mac with macOS 13 or later.
+- Apple's command line tools, to build the app. Type `xcode-select --install` in Terminal if you do not have them.
+- Python 3.9 or later. Apple's command line tools include it.
+- At least one of the accounts below, or a local model. You can use one account for several agents.
+
+## Build and open it
+
+Download or clone this repository. In Terminal, go to its folder and type:
+
+```sh
+./build.sh
+open dist/RookTurn.app
+```
+
+You can drag `dist/RookTurn.app` to your Applications folder.
+
+The first time, the app asks for your name (optional), checks your accounts, looks for local models and helps you start a project.
+
+![The welcome screen](docs/images/first-run.png)
+
+It starts dark. Choose Light or Match my Mac under Appearance in Settings.
+
+## Add your accounts
+
+RookTurn has no accounts or sign-in of its own. It starts each maker's own command-line tool, and you sign in with that tool. Your password and sign-in never pass through RookTurn.
+
+| | Install | Sign in | More |
+| --- | --- | --- | --- |
+| Claude | `curl -fsSL https://claude.ai/install.sh \| bash` | `claude auth login` | [Claude Code setup](https://code.claude.com/docs/en/setup) |
+| Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `codex login` | [Codex on GitHub](https://github.com/openai/codex) |
+| Gemini | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `agy login` | [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) |
+
+Settings shows which ones are ready. Its Sign in button opens the right command for you.
+
+**Check your plan's terms.** Each maker decides how its plans may be used, and can change that. When we looked in December 2026:
+
+- **Anthropic** says its plan sign-in is for "ordinary use of Claude Code and other native Anthropic applications". Other developers may not offer Claude.ai login or route requests through plan credentials for their users. It also says these rules do not prevent you from signing in to the unmodified Claude Code program with your own subscription. It does not describe an app like this one, which starts Claude Code on your own Mac. [Read it](https://code.claude.com/docs/en/legal-and-compliance).
+- **OpenAI** describes signing in to Codex with a ChatGPT plan, and recommends an API key for programmatic use such as CI jobs. We found nothing about another app starting Codex on your own Mac. [Read it](https://learn.chatgpt.com/docs/auth).
+- **Google** does not allow Antigravity sign-ins to be used directly inside other software. It does allow running the unmodified Antigravity tool through its supported interfaces, and gives calling it from another tool as an example. [Read it](https://antigravity.google/terms).
+
+This is a summary, not legal advice, and it does not promise that your use is allowed. If you are unsure, ask the maker, or sign in to its tool with an API key.
+
+Long sessions can use a lot of your plan or credit. In a project with a director, the message box starts on the director. Choose Everyone to send a note to the whole team. After you send it, the box switches back to the director. With a director, each member is sent only the messages meant for it. This saves tokens. Treat notes as shared project information because agents on your Mac can still read the board.
+
+## Add local models
+
+Start the server in Ollama, LM Studio or oMLX. RookTurn finds it if it runs on this Mac at its usual address. For anything else, open Settings, then Local models, then Add connection:
+
+| | Usual address | Key |
+| --- | --- | --- |
+| [Ollama](https://docs.ollama.com) | `http://127.0.0.1:11434` | none |
+| [LM Studio](https://lmstudio.ai/docs/developer) | `http://127.0.0.1:1234` | only if you turned that on |
+| [oMLX](https://github.com/jundot/omlx) | `http://127.0.0.1:8000` | only if you set one |
+| TensorFold | copy it from the app | copy it from the app |
+| Custom | any server with OpenAI-style chat completions and tool calls | if it needs one |
+
+- The model must support tool calls.
+- Give it plenty of context. Ollama starts with 4k tokens on Macs with less memory, which is too short for this work. See [how to change it](https://docs.ollama.com/context-length).
+- A model on another computer in your own network works too. RookTurn asks first, because your project's files are sent there. Public internet addresses are refused.
+- Local agents can read, search and write files in the project folder. They cannot run commands or go online.
+
+Saved keys go in your Mac's Keychain. TensorFold's keys change with every model, so they are only kept in memory.
+
+## Start a project
+
+1. Click New project and choose a folder. Use one with a backup or under version control: agents change real files.
+2. Choose at least two agents, and a director if there are more than two.
+3. Say what they should work on.
+
+RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leaves the rest of the file alone. The agents first plan in a few short messages, then take turns.
+
+Claude, Codex and Gemini start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
+
+Closing the board window hides it. Click RookTurn in the Dock to bring it back. Stop work asks the agents to finish their current To Do and wait. Removing a project ends its agents and keeps your files.
+
+### Quit and reconnect
+
+Choose **Quit RookTurn** to end the agents in all projects and close their Terminal windows. If agents are running, RookTurn lists them and any work in progress. Choose **Cancel** to keep working, or **Quit and end agents** to continue. Pending approvals are denied. Interrupted To Dos reopen and may be partly finished.
+
+If an agent won’t stop, RookTurn names it. **Quit anyway** can leave that agent running. **Cancel** keeps the board open so you can check it. Agents that already stopped stay offline.
+
+Your projects and board history stay on this Mac. After a normal quit, click **Reconnect all agents** when you’re ready. With multiple projects, look in the Projects sidebar. Use **Reconnect agents** at the top of a project to bring back just its team. After a crash or update, sessions that survived can reconnect automatically.
+
+## Approvals
+
+When Claude or Codex wants to do something that needs your permission, the request appears in For you.
+
+![An approval, with the whole command, Deny and Allow once](docs/images/approval.png)
+
+- You see the whole command, with invisible characters spelled out.
+- Allow once counts for that one request.
+- A command or edit sent to the app for approval is denied when you quit RookTurn, after a day, or sooner if the tool has a shorter countdown. Folder trust and prompts handled in Terminal follow the tool’s own rules.
+- Only the app's own window can answer, so an agent cannot approve its own request through RookTurn.
+- What needs permission at all is decided by each tool and its own settings. If yours lets the agent decide by itself, few requests will appear.
+- The first time, Codex asks you to review its link to this app. Click Show and follow the card.
+- For Gemini, unusually long requests or prompts the app can’t answer, click Show and review the request in the agent’s own window.
+
+Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give agents work that matters.
+
+## Known limits
+
+- **Not notarized.** macOS may refuse to open a copy that someone else built and you downloaded. Building it yourself avoids that. Apple explains [how to open such an app](https://support.apple.com/en-us/102445); only do it if you trust where it came from.
+- **Tried with the real thing:** Claude, from start to finish. Codex's own tool too, but its approvals only with a stand-in for its model. oMLX was found and asked for its key, but no oMLX model has done work in this version yet.
+- **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, and Gemini's folder question and approvals. They follow the makers' documents, but expect surprises, and please report them.
+- An approval that waits a whole day has not been tried. Eleven minutes has.
+- Some of Claude's warnings and countdowns are read from its screen. A new version of Claude Code could word them differently. The request itself would still appear.
+- It is for one person on one Mac, and in English only.
+
+## Settings file
+
+Most things are in Settings. A few are in `~/Library/Application Support/RookTurn/config.json`, which you can create:
+
+```json
+{
+  "claude_command": "claude",
+  "claude_args": [],
+  "codex_command": "codex",
+  "codex_args": [],
+  "gemini_command": "agy",
+  "gemini_args": [],
+  "windows": false
+}
+```
+
+The `_args` lists are added to the command that starts each agent. With `"windows": true`, new Claude, Codex and Gemini sessions open in ordinary Terminal windows. Answer their approvals there. Restart RookTurn after changing this setting.
+
+## Remove it
+
+Quit the app and check that all agents have ended. Delete the app and `~/Library/Application Support/RookTurn`. If you saved keys, search for `rookturn` in Keychain Access and delete them. The marked part of `AGENTS.md` in each project is yours to keep or delete.
+
+## Help improve it
+
+```sh
+tools/test.sh
+```
+
+runs every test with stand-ins for the agents. It needs no account and no model. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the parts fit together.
+
+RookTurn is under the [MIT license](LICENSE).
