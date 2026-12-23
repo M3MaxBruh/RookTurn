@@ -141,7 +141,7 @@ appearanceControl.onchange=()=>{
   catch{prefError(prefs,"This appearance will last only until you reopen the app.")}
 };
 const prefs=$("#prefs"), editor=$("#linkEditor");
-const sections=["Your name","Accounts","Local models","First project"];
+const sections=["Your name","Accounts","Local models","First project","My rules"];
 let step=0, firstRun=false, presented=false, changing=false;
 const connection=id=>state.connections?.find(c=>c.id===id);
 const readySources=()=>state.catalog.filter(v=>v.available&&(v.usual||v.models.length));
@@ -177,8 +177,60 @@ function connectionRow(c){
     ${c.models.length?`<details><summary>Models (${c.models.length})</summary>${modelRows(c.models)}</details>`:""}
   </article>`;
 }
+// Keep even an empty draft (clearing the rules) across sheet closes and reloads in this window.
+let rulesDraft=null;
+try{rulesDraft=sessionStorage.getItem("rulesDraft")}catch{}
+function keepRules(text){
+  rulesDraft=text;
+  try{
+    if(text===null)sessionStorage.removeItem("rulesDraft");
+    else sessionStorage.setItem("rulesDraft",text);
+  }catch{} // In memory until reload if browser storage is unavailable.
+}
+function showRules(message=""){
+  const field=$("#ownerRules");
+  if(!field||field.readOnly)return;
+  const saved=state.setup.rules;
+  if(rulesDraft===saved)keepRules(null);
+  const value=rulesDraft??saved, dirty=rulesDraft!==null;
+  if(field.value!==value)field.value=value;
+  const count=[...value].length, over=count>1000;
+  field.setAttribute("aria-invalid",String(over));
+  $("#ruleCount").textContent=count.toLocaleString("en-US")+" / 1,000";
+  $("#ruleStatus").textContent=over?"Remove "+(count-1000).toLocaleString("en-US")+" to save.":dirty?"Unsaved changes":message;
+  $("#discardRules").hidden=!dirty;
+  $("#prefNext").textContent=dirty?(value.trim()?"Save rules":"Clear rules"):"Done";
+  $("#prefNext").disabled=over;
+}
+async function saveRules(){
+  const field=$("#ownerRules");
+  if(changing||!field||$("#prefNext").disabled)return;
+  changing=field.readOnly=true;
+  $("#prefNext").disabled=$("#discardRules").disabled=true;
+  $("#prefs .error").hidden=true;
+  $("#ruleStatus").textContent="Saving…";
+  let message="";
+  try{
+    if(!await send("/api/setup/rules",{rules:field.value},m=>prefError(prefs,m)))return;
+    // A save can tidy back to the old value, in which case there is no board event.
+    const latest=await (await fetch("/api/state",{cache:"no-store"})).json();
+    if(typeof latest.setup?.rules!=="string")throw Error();
+    if(!(latest.version<state.version))state.setup.rules=latest.setup.rules;
+    keepRules(null);
+    message=state.setup.rules?"Rules saved":"Rules cleared";
+  }catch{
+    prefError(prefs,"The board accepted your rules, but the saved text couldn’t be checked. Your draft is still here.");
+  }finally{
+    changing=field.readOnly=$("#discardRules").disabled=false;
+    showRules(message);
+  }
+}
 function refreshPrefs(){
   if(!prefs.open)return;
+  if($("#ownerRules")){
+    if(rulesDraft===null&&$("#ownerRules").value!==state.setup.rules)showRules();
+    return;
+  }
   const list=$("#sourceList");
   if(list){
     const open=[...list.querySelectorAll("details[open]")].map(d=>d.closest("article").dataset.source);
@@ -210,9 +262,9 @@ function openPrefs(n=0,first=false){
 function prefStep(n){
   step=n;
   $("#prefs .error").hidden=true;
-  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project"][step];
+  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project"][step];
   $("#prefsClose").setAttribute("aria-label",firstRun?"Skip setup":"Close settings");
-  $("#prefSteps").innerHTML=sections.slice(0,firstRun?4:3).map((s,i)=>`<button data-step="${i}" aria-current="${i===step?"step":"false"}"><span>${i+1}</span>${s}</button>`).join("");
+  $("#prefSteps").innerHTML=[0,1,2,firstRun?3:4].map((page,i)=>`<button data-step="${page}" aria-current="${page===step?"step":"false"}"><span>${i+1}</span>${sections[page]}</button>`).join("");
   const body=$("#prefsBody");
   body.innerHTML=[
     `<p>${firstRun?"Give your agents a shared board. They take turns working in one folder. You see their progress and decide what to approve.":"Choose how the agents address you on the board."}</p>
@@ -223,12 +275,26 @@ function prefStep(n){
     `<p>Use a model on this Mac or connect to a server on your private network. No cloud account required.</p>
       <button id="addLink" data-link="" type="button">${icon("plus")} Add connection</button><div id="sourceList"></div>`,
     `<p>Pick a folder, then add at least two agents. You can use the same model twice. With three or more agents, choose a director.</p>
-      <div id="readyList"></div><p class="sub">Agents run in the background. Look in For you when they need your approval. Use Show to open an agent’s window.</p>`
+      <div id="readyList"></div><p class="sub">Agents run in the background. Look in For you when they need your approval. Use Show to open an agent’s window.</p>`,
+    `<p>Every agent gets these instructions. Leave this blank to clear your rules.</p>
+      <textarea id="ownerRules" aria-labelledby="prefsTitle" aria-describedby="ruleCount ruleTiming" rows="8" autocomplete="off" placeholder="For example, ask a local model to handle simple coding tasks."></textarea>
+      <div class="row sub ruleMeta"><span class="grow" id="ruleStatus" role="status"></span><span id="ruleCount"></span></div>
+      <p class="sub" id="ruleTiming">Agents hear about a change the next time they use the board. AGENTS.md gets the new text when a project starts or its agents reconnect.</p>`
   ][n];
   body.scrollTop=0;
   $("#prefsFoot").innerHTML=`${firstRun&&n?'<button id="prefBack">Back</button>':""}<div class="grow"></div>
     ${firstRun?`<button id="prefSkip" class="ghost">${n===3?"Later":"Skip"}</button>`:""}
     <button class="primary" id="prefNext">${firstRun?(n===3?"New project":"Continue"):n?"Done":"Save"}</button>`;
+  const rules=$("#ownerRules");
+  if(rules){
+    $("#prefNext").insertAdjacentHTML("beforebegin",'<button id="discardRules" class="ghost">Discard edits</button>');
+    rules.oninput=()=>{
+      $("#prefs .error").hidden=true;
+      keepRules(rules.value);
+      showRules();
+    };
+    showRules();
+  }
   refreshPrefs();
   $("#prefsTitle").focus({preventScroll:true});
 }
@@ -257,6 +323,11 @@ prefs.onclick=async e=>{
   const b=e.target.closest("button");if(!b||b.disabled||changing)return;
   const d=b.dataset;
   if(d.step!==undefined)return navigatePrefs(+d.step);
+  if(b.id==="discardRules"){
+    $("#prefs .error").hidden=true;
+    keepRules(null);showRules();$("#ownerRules").focus();return;
+  }
+  if(b.id==="prefNext"&&$("#ownerRules")&&rulesDraft!==null)return saveRules();
   if(b.id==="prefBack")return navigatePrefs(step-1);
   if(b.id==="prefsClose")return navigatePrefs(null,true);
   if(["prefSkip","prefNext"].includes(b.id))return navigatePrefs(firstRun&&step<3?step+1:null,b.id==="prefSkip",firstRun&&step===3&&b.id==="prefNext");
@@ -1352,7 +1423,7 @@ document.addEventListener("click",async e=>{
   else if(d.conversation)$("#reconnect").close(d.conversation);
   else if(b.id==="restore"||b.id==="restoreAll")restore(b.id==="restoreAll");
   else if(b.id==="addAgent")addAgent(p);
-  else if(d.prefs!==undefined){$("#sidebar").close();openPrefs(+d.prefs)}
+  else if(d.prefs!==undefined){$("#sidebar").close();openPrefs(b.matches("#settings,#blank button")&&rulesDraft!==null?4:+d.prefs)}
   else if(d.permit&&e.isTrusted)answerApproval(b);
   else if(d.show||d.window){
     const project=Number(d.project||pick);
@@ -2052,6 +2123,11 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #prefsBody label{display:block;font-weight:640;margin:28px 0 7px}
 #prefs small,#linkEditor small{font-size:12px;color:var(--muted);font-weight:450;margin-left:5px}
 #ownerName{font-size:16px;padding:12px;margin-bottom:10px}
+#ownerRules{line-height:1.5;min-height:120px;padding:12px 14px}
+.ruleMeta{margin:7px 1px 15px;font-variant-numeric:tabular-nums}
+#ruleStatus{color:var(--mint)}
+#ownerRules[aria-invalid=true]{border-color:var(--red)}
+#ownerRules[aria-invalid=true]+.ruleMeta :is(#ruleStatus,#ruleCount){color:var(--red)}
 #prefsFoot{border-top:1px solid var(--line);padding:16px 30px;flex:none}
 #prefsFoot .primary{min-width:100px}
 #prefs .error{margin:3px 25px 12px;max-height:70px;overflow:auto}
