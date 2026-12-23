@@ -60,7 +60,10 @@ class Hidden(B.Flow):
         pid = self.new(*kinds); self.assertTrue(until(lambda: all(c for c, _ in can(pid).values())), can(pid)); talk = {a: read("talk", a) for a in kinds}; self.assertFalse(any(t in json.dumps(B.everything()) for t in talk.values()))
         def quit(): self.assertEqual(post("/api/end-all"), {"stuck": []}); self.srv.kill(); self.srv.wait(); self.boot(); self.assertTrue(until(lambda: every()[pid]["can"]["restore"]))
         def back(says): self.assertTrue(until(lambda: self.up(pid) and all(len(read("args", a).splitlines()) == says for a in kinds), 20), every()[pid]["agents"])
-        quit(); self.assertIn("Choose pick_up or fresh", post("/api/act/reopen", project=pid, conversation="latest")["error"]); self.assertEqual(self.open(pid), []); self.assertEqual(post("/api/act/reopen", project=pid, conversation="pick_up"), {"ok": True}); back(2)
+        quit(); self.assertIn("Choose pick_up or fresh", post("/api/act/reopen", project=pid, conversation="latest")["error"]); self.assertEqual(self.open(pid), []); seen = [{"project": pid, "agent": a, "pick_up": True} for a in kinds]
+        for wrong in (seen[:2], seen + [{"project": pid, "agent": "x", "pick_up": True}], seen[:2] + [dict(seen[2], pick_up=False)]):      # not what the owner saw
+            for path in ("/api/act/reopen", "/api/restore-all"): self.assertIn("changed, so nothing was started", post(path, project=pid, conversation="pick_up", seen=wrong)["error"])
+        self.assertIn("List each agent", post("/api/act/reopen", project=pid, seen=["claude"])["error"]); self.assertEqual(self.open(pid), []); self.assertEqual(post("/api/act/reopen", project=pid, conversation="pick_up", seen=seen), {"ok": True}); back(2)
         for a in kinds:      # the very same one, by its id, with a few words instead of the whole introduction
             args = started(a); self.assertIn(talk[a], args); self.assertIn("You are back on the board as %s, id %s" % (a.capitalize(), a), args[-1] if a != "claude" else args[2]); self.assertFalse({"--continue", "-c" if a != "codex" else "--continue", "--last"} & set(args)); self.assertEqual(read("talk", a), talk[a])
         self.assertEqual(started("claude")[:2], ["--resume", talk["claude"]]); self.assertEqual((started("codex")[0], started("codex")[-2]), ("resume", talk["codex"]))

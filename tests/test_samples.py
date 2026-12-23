@@ -65,7 +65,8 @@ class Samples(unittest.TestCase):
         s = preview.Sample("reconnect"); team = s.state["projects"][0]["agents"]; self.assertEqual({a["state"] for p in s.state["projects"] for a in p["agents"].values()}, {"offline"}); self.assertEqual({a["why"].get("pick_up", "") for a in team.values()}, {"", *samples.NO_TALK.values()})
         with self.assertRaises(preview.Refused): s.post("/api/act/reopen", {"project": 1, "conversation": "latest"})
         pid = s.state["projects"][0]["id"]; s.post("/api/act/reopen", {"project": pid, "agent": "claude", "conversation": "pick_up"}); self.assertEqual([a["id"] for a in team.values() if a["state"] != "offline"], ["claude"]); self.assertTrue(s.state["projects"][0]["can"]["restore"])
-        self.assertEqual(s.post("/api/restore-all", {})["restored"], 8); self.assertFalse(any(p["can"]["restore"] for p in s.state["projects"])); self.assertFalse(any(a["can"]["pick_up"] for p in samples.build("reconnect-fresh")["projects"] for a in p["agents"].values()))
+        with self.assertRaises(preview.Refused): s.post("/api/restore-all", {"seen": [{"project": pid, "agent": "claude", "pick_up": True}]})
+        s.state["projects"][0]["agents"]["codex"]["state"] = "failed"; self.assertEqual(s.post("/api/restore-all", {})["restored"], 8); self.assertFalse(any(p["can"]["restore"] for p in s.state["projects"])); self.assertFalse(any(a["can"]["pick_up"] for p in samples.build("reconnect-fresh")["projects"] for a in p["agents"].values()))
 
     def test_what_the_preview_answers(self):
         s = preview.Sample("nothing"); post = lambda path, **d: s.post("/api/connections/" + path, d)

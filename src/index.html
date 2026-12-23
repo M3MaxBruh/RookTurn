@@ -795,7 +795,8 @@ async function restore(all,agent){
         return;
       }
     }
-    const r=all?await send("/api/restore-all",{conversation}):await act("reopen",{agent,conversation},project);
+    const seen=list.map(a=>({project:a.project,agent:a.id,pick_up:a.resume}));
+    const r=all?await send("/api/restore-all",{conversation,seen}):await act("reopen",{agent,conversation,seen},project);
     if(r&&controls&&controls===$("#agentControls"))$("#sheet").close();
     if(r?.problems?.length)toast(r.problems.join(" "));
   }finally{

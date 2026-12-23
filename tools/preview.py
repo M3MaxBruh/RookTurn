@@ -197,14 +197,16 @@ class Sample:
         elif path in ("/api/act/reopen", "/api/restore-all"):
             if d.get("conversation") not in (None, "fresh", "pick_up"):
                 raise Refused("Choose pick_up or fresh.")
-            back = [(p, a) for p in s["projects"] if path.endswith("all") or p["id"] == d.get("project") for a in p["agents"].values() if a["can"]["reopen"] and d.get("agent") in (None, a["id"])]
+            back = [(p, a) for p in s["projects"] if path.endswith("all") or p["id"] == d.get("project") for a in p["agents"].values() if a["state"] in ("offline", "failed") and d.get("agent") in (None, a["id"])]
+            if back and d.get("seen") is not None and {(x["project"], x["agent"], x["pick_up"]) for x in d["seen"]} != {(p["id"], a["id"], a["can"]["pick_up"]) for p, a in back}:
+                raise Refused("The agents or their conversations changed, so nothing was started. Choose Reconnect again to review them.")
             if not back:
                 raise Refused("Nothing to reconnect. Every agent is connected or starting.")
             for p, a in back:
-                a.update(state="listening", detail="")
-                a["can"].update(reopen=False, show=a["kind"] != "local")
-                a["why"]["reopen"] = "It is not offline."
-                p["can"]["restore"] = any(x["can"]["reopen"] for x in p["agents"].values())
+                a.update(state="listening", detail="", attention=False)
+                a["can"].update(reopen=False, use_window=False, show=a["kind"] != "local")
+                a["why"].update(reopen="It is not offline.", use_window="It can run without a window." if a["kind"] != "local" else "A local model has no window.")
+                p["can"]["restore"] = any(x["state"] in ("offline", "failed") for x in p["agents"].values())
                 p["why"].update({} if p["can"]["restore"] else {"restore": "Nothing to reconnect. Every agent is connected or starting."})
             self.changed()
             if path.endswith("all"):

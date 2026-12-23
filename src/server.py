@@ -1730,7 +1730,20 @@ def picks_up(choice):
     return choice == "pick_up"
 
 
-def restore(board, pid, agent=None, pick_up=False):
+def same_as_seen(board, back, seen):
+    """The owner chose for the agents they saw, so nothing starts if those, or what they can pick up, have changed since."""
+    if seen is None:
+        return
+    now = {(pid, a["id"], not board.conversation(a)[1]) for pid, ids in back for a in board.team(pid) if a["id"] in ids}
+    try:
+        then = {(int(x["project"]), str(x["agent"]), x["pick_up"] is True) for x in seen}
+    except (TypeError, KeyError, ValueError):
+        raise BoardError("List each agent with project, agent and pick_up.")
+    if now != then:
+        raise BoardError("The agents or their conversations changed, so nothing was started. Choose Reconnect again to review them.")
+
+
+def restore(board, pid, agent=None, pick_up=False, seen=None):
     """Bring back the agents this project had: all that are offline, or just one."""
     cfg, p = load_config(), board.project(pid)
     gone, why = board.restorable(pid)
@@ -1739,6 +1752,7 @@ def restore(board, pid, agent=None, pick_up=False):
         gone = [a] if board.mood(pid, board.member(pid, a))[0] in ("offline", "failed") and not board.settling(pid, a) else []
     if not gone:
         raise BoardError(why or "It is connected or starting.")
+    same_as_seen(board, [(pid, gone)], seen)
     check_folder(p)
     try:
         write_agents_md(p["path"], p["goal"], board.owner())
@@ -1748,7 +1762,7 @@ def restore(board, pid, agent=None, pick_up=False):
     return len(gone)
 
 
-def restore_all(board, pick_up=False):
+def restore_all(board, pick_up=False, seen=None):
     """The same for every project. One that cannot be restored does not hold up the others."""
     count, problems, pids = 0, [], [p["id"] for p in board.q("SELECT id FROM projects WHERE archived=0 ORDER BY id")]
     offline = [pid for pid in pids if any(board.mood(pid, a)[0] in ("offline", "failed") for a in board.team(pid))]
@@ -1757,6 +1771,7 @@ def restore_all(board, pick_up=False):
             raise BoardError(board.restorable(pid)[1])
     if not offline:
         raise BoardError("Nothing to reconnect. Every agent is connected or starting.")
+    same_as_seen(board, [(pid, board.restorable(pid)[0]) for pid in offline], seen)
     for pid in offline:
         try:
             count += restore(board, pid, pick_up=pick_up)
@@ -2218,7 +2233,7 @@ class Handler(BaseHTTPRequestHandler):
                 return start_project(b, d.get("path"), d.get("goal"), d.get("agents"), d.get("director"))
         if path == "/api/restore-all":
             with b.cond:
-                return restore_all(b, picks_up(d.get("conversation")))
+                return restore_all(b, picks_up(d.get("conversation")), d.get("seen"))
         if path.startswith("/api/setup/"):
             with b.cond:
                 if path == "/api/setup/owner":
@@ -2285,7 +2300,7 @@ class Handler(BaseHTTPRequestHandler):
             elif act == "edit-todo":
                 b.edit_todo(pid, "owner", int(d["num"]), d.get("title"), d.get("owner"), d.get("status"))
             elif act == "reopen":
-                restore(b, pid, d.get("agent"), picks_up(d.get("conversation")))
+                restore(b, pid, d.get("agent"), picks_up(d.get("conversation")), d.get("seen"))
             elif act == "add-agent":
                 cfg = load_config()
                 check_folder(b.project(pid))
