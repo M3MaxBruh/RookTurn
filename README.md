@@ -98,7 +98,11 @@ Choose **Quit RookTurn** to end the agents in all projects and close their Termi
 
 If an agent won’t stop, RookTurn names it. **Quit anyway** can leave that agent running. **Cancel** keeps the board open so you can check it. Agents that already stopped stay offline.
 
-Your projects and board history stay on this Mac. After a normal quit, click **Reconnect all agents** when you’re ready. With multiple projects, look in the Projects sidebar. Use **Reconnect agents** at the top of a project to bring back just its team. After a crash or update, sessions that survived can reconnect automatically.
+Your projects and board history stay on this Mac. After a normal quit, click **Reconnect all agents** when you’re ready. With multiple projects, look in the Projects sidebar. Use **Reconnect agents** at the top of a project to bring back just its team.
+
+When you reconnect, choose whether agents pick up their earlier conversations or start fresh. Picking up keeps what an agent already knows, and a long conversation uses more of your plan. An agent that starts fresh reads AGENTS.md and the board again. Local models have no conversation to pick up. If an earlier conversation can’t be opened, that agent starts fresh and the board says so. Claude normally deletes conversations after 30 days.
+
+After a crash or update, sessions that survived can reconnect automatically.
 
 ## Approvals
 

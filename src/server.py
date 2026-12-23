@@ -50,6 +50,7 @@ RESERVED = {"owner", "board", "you", "everyone"}      # names the page and the m
 STARTING = 90        # seconds a new terminal gets to connect before it counts as offline
 RETURN_AFTER = float(os.environ.get("BOARD_RETURN_AFTER", "60"))      # seconds before a lost agent's control goes back
 SETTLE = float(os.environ.get("BOARD_SETTLE", "10"))      # seconds after opening in which terminals left open reconnect by themselves
+CONVERSATION = re.compile("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")      # how all three tools name one. It goes into a command, so nothing else will do
 LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not connected"
 LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and use the board.",
                 "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}
@@ -110,7 +111,7 @@ CREATE TABLE IF NOT EXISTS inbox(
   delivered INTEGER DEFAULT 0, wakes INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS agents(
   seq INTEGER PRIMARY KEY, project INTEGER, id TEXT, kind TEXT, provider TEXT, model TEXT,
-  label TEXT, clock REAL DEFAULT 0, pick TEXT, added REAL, removed REAL, effort TEXT, base TEXT, provider_type TEXT, own_window INTEGER DEFAULT 0, away INTEGER DEFAULT 0, UNIQUE(project, id));
+  label TEXT, clock REAL DEFAULT 0, pick TEXT, added REAL, removed REAL, effort TEXT, base TEXT, provider_type TEXT, own_window INTEGER DEFAULT 0, away INTEGER DEFAULT 0, conversation TEXT, UNIQUE(project, id));
 CREATE TABLE IF NOT EXISTS looks(
   id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, asker TEXT, agent TEXT, task TEXT,
   report TEXT, created REAL, started REAL, finished REAL);
@@ -273,7 +274,7 @@ class Board:
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
             "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
-            "failed": "", "reached": False})
+            "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False})
 
     def settling(self, pid, agent):
         """The board has just opened and this agent has not been heard from: its terminal may still be open. Not after a proper quit, which ended it."""
@@ -1145,6 +1146,39 @@ class Board:
             self.start_clock(pid)
             self.changed()
 
+    # ---------- the conversation an agent can pick up ----------
+    # Its id stays in the database: never in the page's state, a message or a log.
+    def heard(self, pid, agent, conversation, file=""):
+        """The agent's own tool says which conversation it is in. Only that: "the most recent one" could be the owner's own."""
+        a = self.one("SELECT * FROM agents WHERE project=? AND id=? AND removed IS NULL", pid, agent)
+        if not a or a["kind"] == "local" or not CONVERSATION.fullmatch(str(conversation or "")):
+            return
+        f, new = self.facts(pid, agent), json.dumps({"id": conversation, "file": str(file or "")})
+        if a["kind"] == "gemini" and f["resuming"] not in ("", conversation):      # it says so on its screen and carries on in a new one
+            self.not_resumed(pid, agent)
+        f["resuming"] = ""
+        if new != a["conversation"]:
+            self.run("UPDATE agents SET conversation=? WHERE seq=?", new, a["seq"])
+            self.changed()
+
+    def conversation(self, a):
+        """(the id of the conversation this agent can pick up, why it cannot)"""
+        if a["kind"] == "local":
+            return "", "A local model keeps no conversation between turns."
+        c = json.loads(a["conversation"] or "{}")
+        if not c:
+            return "", "It has no earlier conversation here."
+        if c["file"] and not os.path.exists(os.path.expanduser(c["file"])):
+            return "", "Its earlier conversation is no longer on this Mac."
+        return c["id"], ""
+
+    def not_resumed(self, pid, agent):
+        """The conversation could not be opened again. It is forgotten, so this happens once."""
+        self.facts(pid, agent).update(resuming="", pick_up=False)
+        self.run("UPDATE agents SET conversation=NULL WHERE project=? AND id=?", pid, agent)
+        self.say(pid, "system", "%s could not open its earlier conversation, so it started fresh." % self.name(pid, agent))
+        self.changed()
+
     def pulse(self, pid, agent, down):
         """The same for a local agent, which also says when its model has gone."""
         f, was = self.facts(pid, agent), self.connected(pid, agent)
@@ -1323,7 +1357,7 @@ class Board:
         if p["turn"] == agent:
             self.settle(p)
         self.appoint(pid, boss if len(left) > 2 else None)
-        self.run("UPDATE agents SET removed=? WHERE project=? AND id=?", time.time(), pid, agent)
+        self.run("UPDATE agents SET removed=?, conversation=NULL WHERE project=? AND id=?", time.time(), pid, agent)
         to, moved = self.lead(pid), self.todos(pid, agent, "open", "doing", "blocked")
         self.run("UPDATE todos SET owner=?, status=CASE status WHEN 'doing' THEN 'open' ELSE status END WHERE project=? AND owner=? AND status IN ('open','doing','blocked')", to, pid, agent)
         self.run("UPDATE looks SET asker=? WHERE project=? AND asker=? AND finished IS NULL AND agent!=?", to, pid, agent, to)
@@ -1407,6 +1441,8 @@ class Board:
             why["reopen"] = "It is not offline."
         elif self.settling(pid, aid):
             why["reopen"] = "Checking whether it is still running."
+        if self.conversation(a)[1]:
+            why["pick_up"] = self.conversation(a)[1]
         link = self.hidden.link(pid, aid) if self.hidden else None
         if not link:
             why["show"] = "A local model has no window." if a["kind"] == "local" else "It runs in a Terminal window of its own." if self.window_of(a) else "It is not running."
@@ -1422,7 +1458,7 @@ class Board:
                 "doing": doing[0]["num"] if doing else None, "clock": a["clock"] + (now - p["since"] if running else 0), "running": running,
                 "quiet": int(now - f["last_call"]) if state in ("approve", "idle", "working", "looking") and f["last_call"] else 0,
                 "plans": self.plan_count(pid, aid), "pick": a["pick"],
-                "can": {k: k not in why for k in ("give_control", "remove", "reopen", "direct", "show", "use_window")}, "why": why}
+                "can": {k: k not in why for k in ("give_control", "remove", "reopen", "pick_up", "direct", "show", "use_window")}, "why": why}
 
     def snapshot(self):
         now, out = time.time(), []
@@ -1561,10 +1597,11 @@ def usual_args(args, *drop):
     return out
 
 
-def launch_plan(p, a, others, cfg, owner="", asks=None):
+def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
     """The exact command for one Claude, Codex or Gemini. Returns (argv, env, files to write).
 
     asks: the command that asks the owner through the app, for an agent without a window. In a window the tool asks there.
+    resume: the conversation to pick up. The agent knows the project from it, so it gets a few words only.
     """
     pid, agent, label = p["id"], a["id"], a["label"]
     folder = DATA / "launch"
@@ -1574,6 +1611,9 @@ def launch_plan(p, a, others, cfg, owner="", asks=None):
     prompt = ("You are %s, working with %s and %s of this project. Your id on the board is %s. Read AGENTS.md in this folder first, "
               "then call the board tool wait. It returns when it is your turn and tells you what to do next."
               % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent))
+    if resume:
+        prompt = ("You are back on the board as %s, id %s. The app was closed in between, so things may have changed and a To Do may be half done. Call the board tool wait now and go by what it says. "
+                  "If you do not remember this project, read AGENTS.md in this folder first." % (label, agent))
     files, link = {}, {"BOARD_HOOK_URL": "%s/api/hook/ask?project=%d&agent=%s" % (base, pid, agent)} if asks else {}
     if a["kind"] == "claude":
         def hook(kind):
@@ -1585,12 +1625,13 @@ def launch_plan(p, a, others, cfg, owner="", asks=None):
         env = {"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", "MCP_TOOL_TIMEOUT": "2000000000"}
         hooks = {"Stop": [{"hooks": [hook("stop")]}],
                  "Notification": [{"matcher": "permission_prompt", "hooks": [hook("needs")]}],
+                 "UserPromptSubmit": [{"hooks": [hook("seen")]}],      # which conversation it is in, also after /clear
                  "PostToolUse": [{"matcher": "*", "hooks": [hook("clear")]}], "PostToolUseFailure": [{"matcher": "*", "hooks": [hook("clear")]}]}
         if asks:      # a hook that fails or runs out of time counts as no
             hooks["PermissionRequest"] = [{"matcher": "*", "hooks": [{"type": "command", "command": asks, "timeout": approvals.HOOK_LIMIT, "onFailure": "block"}]}]
         files[settings] = json.dumps({"env": env, "hooks": hooks}, indent=1)
         files[mcp] = json.dumps({"mcpServers": {"board": {"type": "stdio", "command": py, "args": mcp_args, "alwaysLoad": True}}}, indent=1)
-        argv = [cfg["claude_command"], prompt, "--settings", str(settings), "--mcp-config", str(mcp),
+        argv = [cfg["claude_command"]] + (["--resume", resume] if resume else []) + [prompt, "--settings", str(settings), "--mcp-config", str(mcp),
                 "--allowedTools", "mcp__board", "--name", "Board: %s, %s" % (p["name"], label)] + usual_args(cfg["claude_args"], *(["--model", "--effort"] if a["model"] else []))
         argv += (["--model", a["model"]] if a["model"] else []) + (["--effort", a["effort"]] if a["effort"] else [])
         return argv, dict(env, **link), files
@@ -1598,14 +1639,16 @@ def launch_plan(p, a, others, cfg, owner="", asks=None):
         # A folder of its own gives each Gemini its own board connection, and nothing is written to the project or to the owner's agy settings.
         side = folder / ("%d-%s" % (pid, agent)) / ".agents"
         files[side / "mcp_config.json"] = json.dumps({"mcpServers": {"board": {"command": py, "args": mcp_args, "timeoutSeconds": 2000000}}}, indent=1)
-        url = "%s/api/hook/stop?project=%d&agent=%s" % (base, pid, agent)
-        files[side / "hooks.json"] = json.dumps({"board": {"Stop": [{"type": "command", "timeout": 30, "command":
-            "/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' --data-binary @- %s || echo '{}'" % shlex.quote(url)}]}}, indent=1)
+        def hook(kind, most):
+            url = "%s/api/hook/%s?project=%d&agent=%s" % (base, kind, pid, agent)
+            return [{"type": "command", "timeout": most + 10, "command":
+                     "/usr/bin/curl -q --noproxy '*' -s -m %d -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' --data-binary @- %s || echo '{}'" % (most, shlex.quote(url))}]
+        files[side / "hooks.json"] = json.dumps({"board": {"Stop": hook("stop", 20), "PreInvocation": hook("seen", 5)}}, indent=1)      # seen: which conversation it is in
         # Never pay for more once the plan's own quota runs out, whatever the owner's usual setting is.
         rules = {"useG1Credits": False, "notifications": True, "permissions": {"allow": ["mcp(board/*)"]}}
         argv = [cfg["gemini_command"], "--no-server", "--add-dir", str(side.parent), "--settings", json.dumps(rules)] + usual_args(cfg["gemini_args"], *(["--model", "--effort"] if a["model"] else []))
         argv += ["--model", a["model"] + ("-" + a["effort"] if a["effort"] else "")] if a["model"] else []
-        return argv + ["-i", prompt], {}, files
+        return argv + (["--conversation", resume] if resume else []) + ["-i", prompt], {}, files
     over = {"mcp_servers.board.command": py, "mcp_servers.board.args": mcp_args,
             "mcp_servers.board.tool_timeout_sec": 2000000, "mcp_servers.board.startup_timeout_sec": 30,
             "mcp_servers.board.required": True, "mcp_servers.board.default_tools_approval_mode": "approve",
@@ -1614,12 +1657,12 @@ def launch_plan(p, a, others, cfg, owner="", asks=None):
             "notify": [py, str(APP / "codex_notify.py"), base, str(pid), agent]}
     if a["effort"]:
         over["model_reasoning_effort"] = a["effort"]
-    argv = [cfg["codex_command"], "--no-daemon"]
+    argv = [cfg["codex_command"]] + (["resume"] if resume else []) + ["--no-daemon"]
     for k, v in over.items():
         argv += ["-c", "%s=%s" % (k, toml(v))]
     if asks:      # Codex has the owner review this once, in its own window. It must stay the same for every agent, or it asks again.
         argv += ["-c", 'hooks.PermissionRequest=[{matcher="*",hooks=[{type="command",timeout=%d,command=%s}]}]' % (approvals.HOOK_LIMIT, toml(asks))]
-    argv += (usual_args(cfg["codex_args"], "-m", "--model") + ["-m", a["model"]] if a["model"] else list(cfg["codex_args"])) + [prompt]
+    argv += (usual_args(cfg["codex_args"], "-m", "--model") + ["-m", a["model"]] if a["model"] else list(cfg["codex_args"])) + ([resume] if resume else []) + [prompt]
     return argv, link, files
 
 
@@ -1650,8 +1693,11 @@ def hidden_ended(board, pid, agent, code, expected):
         board.changed()
 
 
-def launch(board, p, ids, cfg):
-    """Start these agents: a hidden terminal, or a window, for each one that has a program of its own. Local agents run inside the dashboard."""
+def launch(board, p, ids, cfg, pick_up=False):
+    """Start these agents: a hidden terminal, or a window, for each one that has a program of its own. Local agents run inside the dashboard.
+
+    pick_up: each goes on with its earlier conversation, if it has one.
+    """
     team = board.team(p["id"])
     if board.quitting:
         raise BoardError(QUITTING)
@@ -1660,21 +1706,31 @@ def launch(board, p, ids, cfg):
         for a in team:
             if a["id"] in ids:
                 board.run("UPDATE agents SET away=0 WHERE seq=?", a["seq"])
+                resume = board.conversation(a)[0] if pick_up else ""
                 if a["kind"] != "local":
                     window = board.window_of(a)
-                    script = write_script(p, a, [o["label"] for o in team if o["id"] != a["id"]], cfg, board.owner(), window, None if window else board.hook_command)
+                    script = write_script(p, a, [o["label"] for o in team if o["id"] != a["id"]], cfg, board.owner(), window, None if window else board.hook_command, resume)
                     if window:
                         open_script(script)
                     elif board.hidden and not os.environ.get("BOARD_NO_TERMINAL"):
                         threading.Thread(target=start_hidden, args=(board, p["id"], a["id"], script), daemon=True).start()
                 # only once it has opened, so one that failed can be tried again at once
-                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, needs="")
+                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, needs="", resuming=resume, pick_up=pick_up)
+                if not resume:      # it starts another one, so the old one is not offered again
+                    board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
     finally:
         board.changed()
         board.on_team()
 
 
-def restore(board, pid, agent=None):
+def picks_up(choice):
+    """What the owner chose at Reconnect: whether agents go on with their earlier conversations. No choice means a fresh start."""
+    if choice not in (None, "fresh", "pick_up"):
+        raise BoardError("Choose pick_up or fresh.")
+    return choice == "pick_up"
+
+
+def restore(board, pid, agent=None, pick_up=False):
     """Bring back the agents this project had: all that are offline, or just one."""
     cfg, p = load_config(), board.project(pid)
     gone, why = board.restorable(pid)
@@ -1688,11 +1744,11 @@ def restore(board, pid, agent=None):
         write_agents_md(p["path"], p["goal"], board.owner())
     except OSError as e:
         raise BoardError("Could not open the project folder %s (%s)." % (p["path"], e.strerror or e))
-    launch(board, p, gone, cfg)
+    launch(board, p, gone, cfg, pick_up)
     return len(gone)
 
 
-def restore_all(board):
+def restore_all(board, pick_up=False):
     """The same for every project. One that cannot be restored does not hold up the others."""
     count, problems, pids = 0, [], [p["id"] for p in board.q("SELECT id FROM projects WHERE archived=0 ORDER BY id")]
     offline = [pid for pid in pids if any(board.mood(pid, a)[0] in ("offline", "failed") for a in board.team(pid))]
@@ -1703,7 +1759,7 @@ def restore_all(board):
         raise BoardError("Nothing to reconnect. Every agent is connected or starting.")
     for pid in offline:
         try:
-            count += restore(board, pid)
+            count += restore(board, pid, pick_up=pick_up)
         except BoardError as e:
             problems.append("%s: %s" % (board.project(pid)["name"], e))
     if problems and not count:
@@ -1711,9 +1767,10 @@ def restore_all(board):
     return {"restored": count, "problems": problems}
 
 
-def write_script(p, a, others, cfg, owner, window, asks=None):
+def write_script(p, a, others, cfg, owner, window, asks=None, resume=""):
     """The script that runs one agent in the person's own login shell. terminals.py knows its session by this file."""
     argv, env, files = launch_plan(p, a, others, cfg, owner, asks)
+    line = lambda argv: "  " + " ".join(shlex.quote(x) for x in argv)
     agent, name = a["id"], a["label"]
     folder = DATA / "launch"
     folder.mkdir(parents=True, exist_ok=True)
@@ -1726,7 +1783,12 @@ def write_script(p, a, others, cfg, owner, window, asks=None):
     script += ["printf '\\e]0;%%s\\a' %s" % shlex.quote(label), "clear"] if window else []
     script += [shell.prepare(), "if ! command -v %s >/dev/null; then" % shlex.quote(cmd)]
     script += ["  echo %s" % shlex.quote("%s could not start: the '%s' command is not installed on this Mac. Install it from %s, then click Reconnect agents in %s." % (name, cmd, install, APP_NAME))] if window else ["  exit 127"]
-    script += ["else"] + ["  export %s=%s" % (k, shlex.quote(v)) for k, v in env.items()] + ["  " + " ".join(shlex.quote(a) for a in argv)]
+    script += ["else"] + ["  export %s=%s" % (k, shlex.quote(v)) for k, v in env.items()] + ([
+        line(launch_plan(p, a, others, cfg, owner, asks, resume)[0]), "  code=$?",
+        # Only an error from the tool itself, and only if the board never heard from it: then the app forgets that conversation and says so.
+        "  if (( code > 0 && code < 126 )) && [[ $(/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' -d '{}' %s) == *fresh* ]]; then"
+        % shlex.quote("http://127.0.0.1:%d/api/hook/not-resumed?project=%d&agent=%s" % (PORT, p["id"], agent)),
+        "  " + line(argv), "  else", "    (exit $code)", "  fi"] if resume else [line(argv)])
     script += ["  echo", "  echo %s" % shlex.quote("%s has left the board. Click Reconnect agents in %s to bring it back." % (name, APP_NAME)),
                "fi", "/bin/zsh -il", ""] if window else ["fi", ""]      # not exec: the window is known by this script, also after the agent has left
     f = folder / ("%d-%s.command" % (p["id"], agent))
@@ -1973,6 +2035,7 @@ def remove_project(board, pid, close=False, token=""):
             raise BoardError("The running agents could not be checked, so nothing was changed. %s" % e)
     def archive():
         board.run("UPDATE projects SET archived=1 WHERE id=?", pid)
+        board.run("UPDATE agents SET conversation=NULL WHERE project=?", pid)
         board.changed()
         board.on_team()
     sessions, shows = look()      # not under the lock: it runs another program
@@ -2155,7 +2218,7 @@ class Handler(BaseHTTPRequestHandler):
                 return start_project(b, d.get("path"), d.get("goal"), d.get("agents"), d.get("director"))
         if path == "/api/restore-all":
             with b.cond:
-                return restore_all(b)
+                return restore_all(b, picks_up(d.get("conversation")))
         if path.startswith("/api/setup/"):
             with b.cond:
                 if path == "/api/setup/owner":
@@ -2190,7 +2253,7 @@ class Handler(BaseHTTPRequestHandler):
                 b.project(pid)
                 if d.get("agent") not in b.ids(pid):
                     raise BoardError("You are no longer on this project's team. End your turn; there is nothing left to do here.")
-            return self.agent(path.rsplit("/", 1)[1], pid, d["agent"], d.get("args") or {})
+            return self.agent(path.rsplit("/", 1)[1], pid, d["agent"], d.get("args") or {}, d.get("conversation"))
         if path == "/api/act/remove":
             return remove_project(b, pid, d.get("close") is True, str(d.get("token") or ""))
         if path == "/api/act/removal-plan":
@@ -2222,7 +2285,7 @@ class Handler(BaseHTTPRequestHandler):
             elif act == "edit-todo":
                 b.edit_todo(pid, "owner", int(d["num"]), d.get("title"), d.get("owner"), d.get("status"))
             elif act == "reopen":
-                restore(b, pid, d.get("agent"))
+                restore(b, pid, d.get("agent"), picks_up(d.get("conversation")))
             elif act == "add-agent":
                 cfg = load_config()
                 check_folder(b.project(pid))
@@ -2238,7 +2301,7 @@ class Handler(BaseHTTPRequestHandler):
                 if b.mood(pid, a)[0] != "failed":
                     raise BoardError("%s is not waiting for that." % a["label"])
                 b.run("UPDATE agents SET own_window=1 WHERE project=? AND id=?", pid, a["id"])
-                launch(b, b.project(pid), [a["id"]], load_config())
+                launch(b, b.project(pid), [a["id"]], load_config(), b.facts(pid, a["id"])["pick_up"])      # as the owner chose before it failed
             elif act == "rename-agent":
                 b.rename_agent(pid, d["agent"], d.get("label"))
             elif act == "set-director":
@@ -2252,6 +2315,14 @@ class Handler(BaseHTTPRequestHandler):
         if agent not in b.ids(pid):
             return {}
         f = b.facts(pid, agent)
+        if kind == "not-resumed":
+            if not f["resuming"] or pid in b.closing or b.quitting:
+                return {}
+            b.not_resumed(pid, agent)
+            f.update(launched=time.time(), reached=False)
+            return {"start": "fresh"}
+        if kind != "turn-ended" and not d.get("agent_id"):      # not from a helper the agent started, which can have a conversation of its own
+            b.heard(pid, agent, d.get("rootConversationId") or d.get("conversationId") or d.get("session_id"), d.get("transcript_path"))
         if kind == "needs" and not b.window_of(b.member(pid, agent)):
             b.approvals.noticed(pid, agent, str(d.get("message") or "It is waiting for an answer.")[:300])
         elif kind == "needs":
@@ -2271,12 +2342,14 @@ class Handler(BaseHTTPRequestHandler):
             why = b.left_early(pid, agent)
             return {"decision": "continue" if "terminationReason" in d else "block", "reason": why} if why else {}
         elif kind == "turn-ended":
+            if not f["told"]:      # a Codex that names its conversation at each board call needs no second source
+                b.heard(pid, agent, d.get("thread-id"))
             why = b.left_early(pid, agent)
             if why:
                 threading.Thread(target=nudge_codex, args=(pid, str(d.get("thread-id") or ""), why), daemon=True).start()
         return {}
 
-    def agent(self, tool, pid, agent, a):
+    def agent(self, tool, pid, agent, a, conversation=None):
         b = self.board
         with b.cond:
             if tool == "bye":
@@ -2289,6 +2362,10 @@ class Handler(BaseHTTPRequestHandler):
             f = b.facts(pid, agent)
             f["last_call"], f["needs"], f["nudges"], f["idle"] = time.time(), "", 0, False
             b.approvals.went_ahead(pid, agent)
+            if conversation:
+                f["told"] = True
+                b.heard(pid, agent, conversation)
+            f["resuming"] = ""      # it came back
             if tool == "wait":
                 late = [k for k in b.pending(pid, agent, True) if (k[0], k[2]) not in f["nagged"]]
                 if late:        # it read these but did not acknowledge them; remind it once

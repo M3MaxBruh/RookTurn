@@ -10,9 +10,10 @@ fake_terminal.py stop DIR             ends the stand-ins that belong to DIR, and
 Files in DIR change what happens: deny (macOS refuses), stubborn-AGENT (ignores requests to end), quit-AGENT (leaves by itself).
 trust-AGENT holds the question it starts with, and it goes on only after Yes. screen-AGENT is what its terminal shows from then on.
 ask-AGENT-N is a tool request (JSON): the agent runs its permission hook with it, and answer-AGENT-N gets what the hook said.
+talk-AGENT is the id of the conversation it is in, and args-AGENT how it was started, one line each time. lost-AGENT: its earlier conversation cannot be opened.
 With FAKE_HIDDEN=1 at setup the agents run without windows, as they normally do.
 """
-import json, os, pty, shlex, signal, subprocess, sys, threading, time
+import json, os, pty, shlex, signal, subprocess, sys, threading, time, uuid
 from pathlib import Path
 
 what, home, rest = sys.argv[1], Path(sys.argv[2]), sys.argv[3:]
@@ -73,6 +74,14 @@ elif what == "agent":
     where = next((json.loads(Path(rest[i + 1] + ("/.agents/mcp_config.json" if a == "--add-dir" else "")).read_text())["mcpServers"]["board"] for i, a in enumerate(rest) if a in ("--mcp-config", "--add-dir")), None)
     args = where["args"] if where else json.loads(next(a for a in rest if a.startswith("mcp_servers.board.args=")).split("=", 1)[1])
     me = args[args.index("--agent") + 1]
+    with open(home / ("args-" + me), "a") as f: f.write(json.dumps(rest) + "\n")
+    kind = "claude" if "--mcp-config" in rest else "gemini" if "--add-dir" in rest else "codex"; talk = rest[-2] if rest[0] == "resume" else next((rest[i + 1] for i, a in enumerate(rest) if a in ("--resume", "--conversation")), "")
+    if talk and (home / ("lost-" + me)).exists():      # Gemini goes on in a new one, the others stop
+        print("No conversation found")
+        if kind != "gemini": sys.exit(1)
+        talk = ""
+    talk = talk or str(uuid.uuid4()); (home / ("talk-" + me)).write_text(talk); kept = home / (talk + ".jsonl")
+    if kind == "claude": kept.touch()
     (home / ("hangs-up-" + me)).write_text("yes" if signal.getsignal(signal.SIGHUP) == signal.SIG_DFL else "no")
     if (home / ("stubborn-" + me)).exists():
         for s in (signal.SIGHUP, signal.SIGTERM): signal.signal(s, signal.SIG_IGN)
@@ -86,9 +95,13 @@ elif what == "agent":
             elif key == b"\r": break
         termios.tcsetattr(0, termios.TCSANOW, before); os.write(1, b"\x1b[H\x1b[2J")
         if "Yes" not in lines[at]: sys.exit(1)
+    if kind != "codex":      # its own tool names the conversation before each question to the model, so before it can call the board
+        says = {"session_id": talk, "transcript_path": str(kept)} if kind == "claude" else {"conversationId": talk, "rootConversationId": talk}
+        own = json.loads(Path(rest[rest.index("--settings") + 1]).read_text())["hooks"]["UserPromptSubmit"][0]["hooks"] if kind == "claude" else json.loads((Path(rest[rest.index("--add-dir") + 1]) / ".agents/hooks.json").read_text())["board"]["PreInvocation"]
+        subprocess.run(own[0]["command"], shell=True, input=json.dumps(says), stdout=subprocess.DEVNULL, text=True)
     p = subprocess.Popen([sys.executable] + args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
     p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n")
-    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "wait", "arguments": {}}}) + "\n"); p.stdin.flush()
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": dict({"name": "wait", "arguments": {}}, **{"_meta": {"sessionId": talk, "threadId": talk}} if kind == "codex" else {})}) + "\n"); p.stdin.flush()
     print("I am", me, flush=True)
     def typed():      # what the owner types in its window, and how large that is
         for line in sys.stdin:

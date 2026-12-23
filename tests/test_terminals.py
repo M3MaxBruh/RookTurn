@@ -66,6 +66,12 @@ class Closing(B.Flow):
         self.assertEqual((self.open(one), self.open(two), self.windows()), ([], other, 2)); self.assertEqual(list(every()), [two])
         self.assertTrue(all(a["state"] in ("listening", "working") for a in every()[two]["agents"].values()))
 
+    def test_a_lost_conversation_in_a_window(self):
+        pid = self.new("claude", "codex"); state = lambda: every()[pid]["agents"]["claude"]["state"]; starts = lambda: [json.loads(x) for x in (self.term / "args-claude").read_text().splitlines()]; leave = self.term / "quit-claude"
+        leave.touch(); self.assertTrue(until(lambda: state() == "offline")); leave.unlink(); (self.term / "lost-claude").touch(); n = self.windows(); self.assertEqual(post("/api/act/reopen", project=pid, agent="claude", conversation="pick_up"), {"ok": True})
+        self.assertTrue(until(lambda: state() in ("listening", "working"))); self.assertEqual(["--resume" in x for x in starts()], [False, True, False]); self.assertEqual(self.windows(), n + 1); self.assertTrue(any("started fresh" in m["body"] for m in every()[pid]["messages"]))
+        leave.touch(); self.assertTrue(until(lambda: state() == "offline")); time.sleep(0.5); self.assertEqual(len(starts()), 3)      # one that leaves by itself is not started again
+
     def test_refused_by_macos(self):
         pid = self.new("claude", "codex"); (self.term / "deny").touch(); p = self.plan(pid); before = self.open(pid)
         self.assertIn("System Settings", self.remove(pid, close=True, token=p["token"])["error"]); self.assertEqual(self.open(pid), before)

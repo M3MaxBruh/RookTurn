@@ -55,6 +55,30 @@ class Hidden(B.Flow):
         pid = self.new("claude", "codex"); before = self.open(pid); self.srv.kill(); self.srv.wait(); time.sleep(0.5); self.assertEqual(self.open(pid), before); (self.data / "run/77-old.sock").touch(); self.boot()
         self.assertTrue(until(lambda: self.up(pid)), every()[pid]["agents"]); self.assertEqual(self.open(pid), before); self.assertIn("Nothing to reconnect", post("/api/act/reopen", project=pid)["error"]); self.assertTrue(until(lambda: not (self.data / "run/77-old.sock").exists()))
 
+    def test_picking_up_a_conversation(self):
+        read = lambda what, a: (self.term / ("%s-%s" % (what, a))).read_text(); started = lambda a: json.loads(read("args", a).splitlines()[-1]); can = lambda pid: {i: (a["can"]["pick_up"], a["why"].get("pick_up", "")) for i, a in every()[pid]["agents"].items()}; kinds = ("claude", "codex", "gemini")
+        pid = self.new(*kinds); self.assertTrue(until(lambda: all(c for c, _ in can(pid).values())), can(pid)); talk = {a: read("talk", a) for a in kinds}; self.assertFalse(any(t in json.dumps(B.everything()) for t in talk.values()))
+        def quit(): self.assertEqual(post("/api/end-all"), {"stuck": []}); self.srv.kill(); self.srv.wait(); self.boot(); self.assertTrue(until(lambda: every()[pid]["can"]["restore"]))
+        def back(says): self.assertTrue(until(lambda: self.up(pid) and all(len(read("args", a).splitlines()) == says for a in kinds), 20), every()[pid]["agents"])
+        quit(); self.assertIn("Choose pick_up or fresh", post("/api/act/reopen", project=pid, conversation="latest")["error"]); self.assertEqual(self.open(pid), []); self.assertEqual(post("/api/act/reopen", project=pid, conversation="pick_up"), {"ok": True}); back(2)
+        for a in kinds:      # the very same one, by its id, with a few words instead of the whole introduction
+            args = started(a); self.assertIn(talk[a], args); self.assertIn("You are back on the board as %s, id %s" % (a.capitalize(), a), args[-1] if a != "claude" else args[2]); self.assertFalse({"--continue", "-c" if a != "codex" else "--continue", "--last"} & set(args)); self.assertEqual(read("talk", a), talk[a])
+        self.assertEqual(started("claude")[:2], ["--resume", talk["claude"]]); self.assertEqual((started("codex")[0], started("codex")[-2]), ("resume", talk["codex"]))
+        quit(); self.assertEqual(post("/api/restore-all")["restored"], 3); back(3); self.assertTrue(until(lambda: all(c for c, _ in can(pid).values())))      # no choice: fresh
+        for a in kinds: self.assertNotEqual(read("talk", a), talk[a]); self.assertIn("Read AGENTS.md in this folder first", " ".join(started(a))); self.assertNotIn(talk[a], started(a))
+        quit(); new = {a: read("talk", a) for a in kinds}; [(self.term / ("lost-" + a)).touch() for a in kinds]; self.assertEqual(post("/api/restore-all", conversation="pick_up")["restored"], 3); self.assertTrue(until(lambda: self.up(pid) and all(read("talk", a) != new[a] for a in kinds) and all(c for c, _ in can(pid).values()), 20), every()[pid]["agents"])
+        said = [m["body"] for m in every()[pid]["messages"] if "could not open its earlier conversation, so it started fresh" in m["body"]]; self.assertEqual(sorted(said), ["%s could not open its earlier conversation, so it started fresh." % a.capitalize() for a in kinds])
+        self.assertEqual([len(read("args", a).splitlines()) for a in kinds], [5, 5, 4]); self.assertEqual(len(self.open(pid)), 3)      # once, in the same terminal
+        quit(); (self.term / (read("talk", "claude") + ".jsonl")).unlink(); self.assertEqual(can(pid)["claude"], (False, "Its earlier conversation is no longer on this Mac.")); [(self.term / ("lost-" + a)).unlink() for a in kinds]
+        self.assertEqual(post("/api/act/reopen", project=pid, agent="codex", conversation="pick_up"), {"ok": True}); self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "listening")); self.assertEqual(started("codex")[0], "resume"); self.assertEqual(every()[pid]["agents"]["gemini"]["state"], "offline")
+
+    def test_only_its_own_tool_names_a_conversation(self):
+        pid = self.new("claude", "codex"); self.assertTrue(until(lambda: all(a["can"]["pick_up"] for a in every()[pid]["agents"].values()))); hook = lambda kind, agent, **d: post("/api/hook/%s?project=%d&agent=%s" % (kind, pid, agent), **d); one = "01234567-89ab-cdef-0123-456789abcdef"
+        def kept(agent): db = sqlite3.connect(self.data / "board.db"); r = db.execute("SELECT conversation FROM agents WHERE project=? AND id=?", (pid, agent)).fetchone()[0]; db.close(); return json.loads(r)["id"]
+        was = kept("claude"), kept("codex"); hook("seen", "claude", session_id="--continue"); hook("seen", "claude", session_id=one + " x"); hook("clear", "claude", session_id=one, agent_id="helper"); self.assertEqual(hook("not-resumed", "claude"), {}); hook("turn-ended", "codex", **{"thread-id": one}); self.assertEqual((kept("claude"), kept("codex")), was)
+        hook("seen", "claude", session_id=one); self.assertEqual(kept("claude"), one)      # after /clear it is in another one
+        post("/api/act/add-agent", project=pid, kind="codex", director="codex"); self.assertTrue(until(lambda: self.up(pid))); post("/api/act/remove-agent", project=pid, agent="claude", director=None); db = sqlite3.connect(self.data / "board.db"); self.assertIsNone(db.execute("SELECT conversation FROM agents WHERE project=? AND id='claude'", (pid,)).fetchone()[0]); db.close()
+
     def test_one_look_that_finds_nothing_proves_nothing(self):
         """While its keeper answers, an agent is not gone. And one that nobody can see any more is asked again."""
         import hidden, unittest.mock as mock; h = hidden.Hidden(self.data, B.PORT, None, lambda *a: None, lambda *a: None, lambda *a: None); k = mock.Mock(over=False, expected=False); h.links[(5, "claude")] = k; session = {"pid": 1, "hidden": True, "agent": "claude"}; looks = [[], [session]]

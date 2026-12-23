@@ -117,6 +117,7 @@ every agent the project ever had, so always look names up there:
 
 - `agent.can`: `give_control`, `remove`, `reopen` (only when it is `offline`), `direct` (can be made
   director: it is a team, and this agent is not the director already)
+- `agent.can.pick_up`: there is an earlier conversation to go on with. `why.pick_up` says why not. It does not depend on the state. See Reconnecting
 - `project.can`: `open_board`, `add_agent`, `restore` (at least one agent is offline and can be brought back)
 - `project.closing` is true while its Terminal windows are being closed. Adding, restoring and removing are refused meanwhile.
 
@@ -413,7 +414,7 @@ All of these take `project` (the project id) as well.
 | `/api/act/set-director` | `agent` | teams only |
 | `/api/act/rename-agent` | `agent`, `label` | 1 to 40 characters, not used by another agent on the team. The id never changes |
 | `/api/act/remove-agent` | `agent`; `director`: an agent id | `director` is required when removing the director leaves three or more. The page should ask for a second click first |
-| `/api/act/reopen` | `agent` optional | without it, every offline agent. This is Reconnect agents |
+| `/api/act/reopen` | `agent` optional; `conversation`: `pick_up` or `fresh` | without `agent`, every offline agent. This is Reconnect agents. Without `conversation`, fresh. See Reconnecting |
 | `/api/act/control` | `to`: agent id or `open` | |
 | `/api/act/note` | `to`: agent id or `all`; `body` | in a team the director also sees notes to members |
 | `/api/act/todo` | `owner`, `title` | |
@@ -425,9 +426,24 @@ All of these take `project` (the project id) as well.
 | `/api/act/remove` | `close`, `token` optional | takes the project off the board. See Removing a project |
 
 Without `project`: `/api/projects` with `path`, `goal`, `agents` and `director` returns `{"id": 3}`;
-`/api/restore-all` brings back every offline or failed agent in every project and returns `{"restored": 4, "problems": []}`;
+`/api/restore-all`, with `conversation` as for `reopen`, brings back every offline or failed agent in every project and returns `{"restored": 4, "problems": []}`;
 `/api/setup/...`, `/api/accounts/...` and `/api/connections/...`: see Setup;
 `/api/choose-folder` returns `{"path": "..."}`.
+
+### Reconnecting
+
+`reopen` and `restore-all` take one choice for all the agents they bring back:
+
+- `pick_up`: each agent whose `can.pick_up` is true goes on with its earlier conversation. The others start fresh, for the reason in `why.pick_up`.
+- `fresh`, or nothing: all start fresh. Their earlier conversations are not offered again.
+
+If no agent that comes back has `can.pick_up`, there is nothing to ask. A local model keeps no conversation between turns: each turn it gets what it needs from the board.
+
+If a conversation cannot be opened after all, that agent starts fresh, once, and a system message says so. An agent that reconnects by itself after a crash or an update never stopped, so nothing is asked.
+Claude may ask in its own window how to go on with a long, old conversation. That arrives as an approval of the kind `window`.
+
+The page never gets a conversation's id. The board learns it from the agent's own tool: Claude and Gemini name it to their hooks, Codex with each call to the board or at the end of a turn. It is always
+opened by that id, never as the most recent one, which could be the owner's own.
 
 ### Quitting
 

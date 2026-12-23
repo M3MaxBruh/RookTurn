@@ -74,9 +74,9 @@ def emit(msg):
         sys.stdout.flush()
 
 
-def call(name, args=None, timeout=40):
+def call(name, args=None, timeout=40, conversation=None):
     req = urllib.request.Request("%s/api/agent/%s" % (cli.url, name), method="POST",
-                                 data=json.dumps({"project": cli.project, "agent": cli.agent, "args": args or {}}).encode(),
+                                 data=json.dumps({"project": cli.project, "agent": cli.agent, "args": args or {}, "conversation": conversation}).encode(),
                                  headers={"Content-Type": "application/json", "X-Board": "1"})
     try:
         with web.open(req, timeout=timeout) as r:
@@ -85,11 +85,11 @@ def call(name, args=None, timeout=40):
         raise ValueError(json.loads(e.read()).get("error", "The board refused that."))
 
 
-def listen(rid, token, tool="wait"):
+def listen(rid, token, tool="wait", conversation=None):
     n = 0
     while rid not in cancelled:
         try:
-            r = call(tool)
+            r = call(tool, conversation=conversation)
             if r.get("text"):
                 return r["text"]
         except (urllib.error.URLError, OSError):
@@ -102,12 +102,13 @@ def listen(rid, token, tool="wait"):
 
 def run(rid, params):
     name, args = params.get("name"), params.get("arguments") or {}
-    token = (params.get("_meta") or {}).get("progressToken")
+    meta = params.get("_meta") or {}
+    token, conversation = meta.get("progressToken"), meta.get("sessionId")      # Codex names its conversation here
     try:
         if name in ("wait", "get_reports"):
-            text = listen(rid, token, name)
+            text = listen(rid, token, name, conversation)
         else:
-            r = call(name, args)
+            r = call(name, args, conversation=conversation)
             text = r["text"]
             if r.get("wait"):
                 more = listen(rid, token)
