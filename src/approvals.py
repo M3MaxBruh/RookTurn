@@ -33,7 +33,7 @@ READ = 3                 # seconds an Allow waits for the tool's own question, w
 STEPS = ("Click Show. Codex's window says \"Hooks need review\". Press Return.",
          "Mark PermissionRequest with the arrow keys, if it isn't marked already, and press Return. Do not press T in this list: it trusts everything.",
          "Find the hook whose command is the same as the one below. If there are several, the arrow keys show each.",
-         "Press T only on that one. If none is the same, trust nothing.", "Press Esc twice. The agent starts by itself, and you can close the window.")
+         "Press T only on that one. If none is the same, trust nothing.", "Press Esc twice. Then you can close the window.")
 OWN = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}      # these ask more than yes or no
 
 NO = "The owner of this project said no. Do not do it another way. If it matters, ask with ask_owner."
@@ -113,7 +113,7 @@ def describe(d):
 
 # ---------- reading a question from a screen ----------
 MARK = re.compile(r"^([\s│|]*)([❯›>])(\s+)(\S.*?)\s*$")
-HINT = re.compile(r"\b(enter|esc|navigate|confirm|cancel)\b", re.I)
+HINT = re.compile(r"\b(enter|esc(?! to interrupt)|navigate|confirm|cancel)\b", re.I)      # "esc to interrupt" stands below a message while the agent works
 LIMIT = re.compile(r"automatically (?:block|deny|reject|cancel)\b.*?\bin (\d+):(\d\d)", re.I)
 
 
@@ -357,7 +357,9 @@ class Approvals:
                 r.missing = r.missing or now
                 if now - r.missing >= GONE:
                     self.settle(pid, r, "expired" if r.expires < r.last and now >= r.expires - 3 else "window")
-        if review and kind == "codex" and not b.facts(pid, agent)["reached"]:      # later the agent itself could have written this on its screen
+        # Codex starts working while its review is still open, so a card that is there stays. A new one is only for an agent that
+        # is not on the board yet: later it could have written this on its screen itself.
+        if review and kind == "codex" and (not b.facts(pid, agent)["reached"] or any(r.kind == "setup" for r in self.of(pid, agent, "screen"))):
             self.review(pid, agent, review, now)
         else:
             self.question(pid, agent, None if mine else m, since, now)
@@ -387,6 +389,8 @@ class Approvals:
             if now - had.missing < (self.slow_after if had.kind == "setup" and not reached and not m else GONE) or had.busy:      # after the review, its steps stay until the agent is on the board
                 return
             self.settle(pid, had, "window")
+            if (pid, agent) in self.screens:
+                self.screens[(pid, agent)][1] = since      # this one is another question, and has been steady all the while
             had = None
         if had:
             had.missing = 0.0

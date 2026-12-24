@@ -39,6 +39,7 @@ class Approvals(B.Flow):
     def ask(self, who, n, cmd, **more): f = self.file("part"); f.write_text(json.dumps({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": dict({"command": cmd}, **more)})); f.rename(self.file("ask-%s-%d" % (who, n)))
     def screen(self, who, text): f = self.file("part"); f.write_text(text); f.rename(self.file("screen-" + who))
     def page(self, text): f = self.file("part"); f.write_text(text); f.rename(self.file("pages-codex"))
+    def on_board(self): return "Codex" in B.get("/api/badge")["connected"]
     def new_review(self, text): self.page(text); return self.new("claude", "codex", wait=False)
     def start_soon(self, seconds):
         """The same server again, but it calls a start slow after this many seconds."""
@@ -131,6 +132,22 @@ class Approvals(B.Flow):
         self.file("pages-codex").unlink(); self.assertTrue(until(lambda: not self.waits(pid)), self.waits(pid)); self.assertEqual(self.settled(pid), [(a["num"], "window")])      # it is on the board
         self.screen("codex", events()); time.sleep(A.STEADY + 0.5); self.assertNotIn("setup", [x["kind"] for x in self.waits(pid)]); self.screen("codex", ""); self.assertTrue(until(lambda: not self.waits(pid)))      # from now on it could have written that itself
         self.ask("codex", 1, "make one"); self.assertEqual(self.one(pid, kind="command")["steps"], [])
+
+    def test_the_review_outlasts_the_start(self):
+        # Codex sends the first message and starts working right after the first Return, with the review still open below it
+        said = "\n".join(["  >_ OpenAI Codex (v0.179.0)", "     /Users/you/Projects/Trail Atlas", "", "› You are Codex, working with Claude and the owner of this project. Your id on the board is codex. Read AGENTS.md in", "  this folder first, then call the board tool wait. It returns when it is your turn and tells you what to do next.", ""])
+        pid = self.new_review(FIRST); a = self.one(pid, kind="setup"); self.assertFalse(self.on_board())
+        self.screen("codex", said + events(own=True)); self.file("pages-codex").unlink(); self.assertTrue(until(self.on_board))
+        for text in (events(own=True), events(own=True, scrolled=True), hook(own=True), hook(True, own=True), events(ours=(1, 0), own=True)): self.screen("codex", said + text); time.sleep(A.GONE + 1); self.assertEqual([(x["num"], x["kind"]) for x in self.waits(pid)], [(a["num"], "setup")], text)
+        self.screen("codex", said + "• Working (12s • esc to interrupt)\n\n› Ask Codex to do anything"); self.assertTrue(until(lambda: not self.waits(pid), 4), self.waits(pid)); self.assertEqual(self.settled(pid), [(a["num"], "window")])
+        time.sleep(A.STEADY + 1); self.assertEqual(self.waits(pid), [])      # its first message is not a question
+        self.screen("codex", said + hook()); time.sleep(A.STEADY + 1); self.assertNotIn("setup", [x["kind"] for x in self.waits(pid)])      # by now it could have written that itself
+        self.assertNotIn("starts by itself", " ".join(a["steps"]))
+
+    def test_a_question_after_the_review(self):
+        # with the agent on the board, its next question comes after the usual time, and as a card of its own
+        pid = self.new_review(FIRST); a = self.one(pid, kind="setup"); self.screen("codex", events()); self.file("pages-codex").unlink(); self.assertTrue(until(self.on_board)); time.sleep(A.GONE + 1); self.assertEqual([x["num"] for x in self.waits(pid)], [a["num"]])
+        self.screen("codex", "  Would you like to run the following command?\n\n  $ make one\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel"); at = time.time(); b = self.one(pid, kind="other"); self.assertLess(time.time() - at, A.STEADY + 1); self.assertIn("make one", b["text"])
 
     def test_the_review_can_take_long(self):
         # every page stays longer than an agent may take to start
