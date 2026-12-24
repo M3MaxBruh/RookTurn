@@ -30,9 +30,10 @@ MOST = 20                # requests one agent can have waiting
 STEADY = 3               # seconds a question stays on a screen before it counts as one for the window
 GONE = 1                 # seconds a question is away from the screen before it counts as answered there
 READ = 3                 # seconds an Allow waits for the tool's own question, which may carry a warning
-REVIEW = ("hooksneedreview", "lifecyclehooksfrom", "permissionrequesthooks")      # the pages on which Codex has its hook reviewed, without spaces
-STEPS = ("Click Show. Codex's window says \"Hooks need review\".", "Press Return to review them, then Return again to open the one it lists.", "Compare its command with the one below. If it is the same, press T to trust it.",
-         "Press Esc twice. The agent starts by itself, and you can close the window.")
+STEPS = ("Click Show. Codex's window says \"Hooks need review\". Press Return.",
+         "Mark PermissionRequest with the arrow keys, if it isn't marked already, and press Return. Do not press T in this list: it trusts everything.",
+         "Find the hook whose command is the same as the one below. If there are several, the arrow keys show each.",
+         "Press T only on that one. If none is the same, trust nothing.", "Press Esc twice. The agent starts by itself, and you can close the window.")
 OWN = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}      # these ask more than yes or no
 
 NO = "The owner of this project said no. Do not do it another way. If it matters, ask with ask_owner."
@@ -170,6 +171,29 @@ def menu(lines):
     return None
 
 
+HEADS = re.compile(r"hooks need review$|lifecycle hooks from\b", re.I)      # the first page on which Codex has its hooks reviewed, and the list
+KEYS = re.compile(r"\besc \w+$", re.I)      # the last line of each of these pages, such as: t trust · esc back
+ROWS = re.compile(r"\w+ +\d|\[.\] ")      # in the list: an event and how many hooks it has. On its page: a hook and whether it is on
+
+
+def reviewing(lines):
+    """Whether Codex's review of hooks is on this screen: its first page, the list, or the hooks of one event, where there is no menu.
+
+    Only the page that is showing counts. What is left above another question does not.
+    """
+    rows = [(i, x.strip()) for i, x in enumerate(lines) if x.strip()]
+    if not rows or not KEYS.search(rows[-1][1]):
+        return False
+    for n in range(len(rows) - 2, -1, -1):
+        at, row = rows[n]
+        if KEYS.search(row):      # another page ends here, so anything above is older
+            return False
+        if HEADS.match(row) or re.match(r"\w+ hooks$", row) and re.match(r"\d+ hooks? needs? review|turn hooks on or off", rows[n + 1][1], re.I):
+            m = menu(lines[at:])
+            return not m or all(ROWS.match(x) for x in m.options) or any("review hooks" in x.lower() for x in m.options)
+    return False
+
+
 def warning(m, key):
     """(the tool's own warning about this request, seconds left on its countdown or None). Both stand below the request itself."""
     lines = [x for x in m.above[:-1] if x.strip() and not ruled(x, "─╌")]
@@ -302,20 +326,21 @@ class Approvals:
 
     # ---------- from the screens ----------
     def screen(self, pid, agent, lines):
-        m = menu(lines)
+        m, page = menu(lines), reviewing(lines)
         with self.board.cond:
             had = self.screens.get((pid, agent))
             if had and m and had[0] and had[0].id == m.id:
                 had[0] = m
             else:
-                self.screens[(pid, agent)] = [m, time.time()]
+                had = self.screens[(pid, agent)] = [m, time.time(), had[2] if had else 0.0]
+            had[2] = (had[2] or time.time()) if page else 0.0      # since when Codex's review is on the screen, on any of its pages
             self.look(pid, agent)
 
     def look(self, pid, agent):
         b, now = self.board, time.time()
         if agent not in b.ids(pid):
             return self.ended(pid, agent)
-        m, since = self.screens.get((pid, agent), (None, now))
+        m, since, review = self.screens.get((pid, agent), (None, now, 0.0))
         kind, asked = b.member(pid, agent)["kind"], self.of(pid, agent, "hook")
         mine = next((r for r in asked if self.belongs(r, m)), None)
         if m and not mine and kind == "claude":      # worded in a way this does not know, but it can only be this one
@@ -332,22 +357,34 @@ class Approvals:
                 r.missing = r.missing or now
                 if now - r.missing >= GONE:
                     self.settle(pid, r, "expired" if r.expires < r.last and now >= r.expires - 3 else "window")
-        self.question(pid, agent, None if mine else m, since, now)
+        if review and kind == "codex" and not b.facts(pid, agent)["reached"]:      # later the agent itself could have written this on its screen
+            self.review(pid, agent, review, now)
+        else:
+            self.question(pid, agent, None if mine else m, since, now)
 
     def belongs(self, r, m):
         return bool(m and r.key) and (r.key[-60:] in m.text or r.kind == "edit" and squeeze(os.path.basename(r.key)) in m.text)
 
+    def review(self, pid, agent, since, now):
+        """Codex wants its hook reviewed. The card with the steps stays while any page of that is showing, however long someone reads."""
+        had = next(iter(self.of(pid, agent, "screen")), None)
+        if had and had.kind == "setup":
+            had.missing = 0.0
+        elif not (had and had.busy) and now - since >= 0.5:
+            if had:
+                self.settle(pid, had, "window")
+            for r in self.of(pid, agent, "slow") + self.of(pid, agent, "notice"):
+                self.settle(pid, r)
+            self.add(pid, agent, source="screen", kind="setup", title="Review Codex's link to this app", text=self.board.hook_command, steps=STEPS,
+                     why="Codex asks this once on this Mac, and again if this command changes. Only its own window can answer.")
+
     def question(self, pid, agent, m, since, now):
-        """A question that came without a request: about the folder, about Codex's hook, or something only its window can answer."""
+        """A question that came without a request: about the folder, or something only its window can answer."""
         b = self.board
         had, reached = next(iter(self.of(pid, agent, "screen")), None), b.facts(pid, agent)["reached"]
         if had and not (m and m.id == had.id):
-            reviewing = had.kind == "setup" and not reached      # its steps are needed until the agent is on the board, also between the pages of that review
-            if reviewing and m and any(x in m.text.lower() for x in REVIEW):
-                had.missing = 0.0
-                return
             had.missing = had.missing or now
-            if now - had.missing < (self.slow_after if reviewing and not m else GONE) or had.busy:
+            if now - had.missing < (self.slow_after if had.kind == "setup" and not reached and not m else GONE) or had.busy:      # after the review, its steps stay until the agent is on the board
                 return
             self.settle(pid, had, "window")
             had = None
@@ -370,11 +407,8 @@ class Approvals:
 
     def sort(self, pid, agent, m, reached):
         """What this question is about."""
-        b, kind = self.board, self.board.member(pid, agent)["kind"]
-        folder = b.project(pid)["path"]
+        folder = self.board.project(pid)["path"]
         places = [x for x in {folder, os.path.realpath(folder)} if squeeze(x) in m.text]
-        if not reached and kind == "codex" and REVIEW[0] in m.text.lower():
-            return {"kind": "setup", "title": "Review Codex's link to this app", "why": "Codex asks this once on this Mac, and again if the app moves. Only its own window can answer.", "text": b.hook_command, "steps": STEPS}
         # Only before it is on the board. Later the agent itself could have written this on its screen.
         if not reached and places and m.option("yes") is not None and m.option("no") is not None and "trust" in (m.text + m.options[m.option("yes")]).lower():
             text, odd = plain(folder, True)

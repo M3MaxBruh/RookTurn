@@ -86,7 +86,7 @@ def trust(num=1):
 
 def setup(num=1):
     return approval(num, "codex", "setup", "Review Codex's link to this app", "/usr/bin/python3 /Applications/RookTurn.app/Contents/Resources/permission_hook.py", seconds=None, answer=False,
-                    why="Codex asks this once on this Mac, and again if the app moves. Only its own window can answer.", steps=STEPS)
+                    why="Codex asks this once on this Mac, and again if this command changes. Only its own window can answer.", steps=STEPS)
 
 
 def other(num=1):

@@ -321,7 +321,7 @@ Two more values of `state`:
 | `edit` | change a file | the file and the change |
 | `tool` | use another tool | its name and everything it was given |
 | `trust` | trust this folder | the folder |
-| `setup` | Codex wants its approval link to this app reviewed. Once on this Mac, in its own window. It waits until the agent is on the board | the command to compare. `steps` says what to do |
+| `setup` | Codex wants its approval link to this app reviewed. Once on this Mac, and again if that command changes, in its own window. It waits until the agent is on the board | the command to compare. `steps` says what to do |
 | `other` | something only the agent's own window can answer, or an agent that takes long to start | what is known about it |
 
 - **`text` is always whole.** Show all of it in a fixed-width font, with scrolling if it is long. Never shorten it, and do not hide its end behind a "more" button.
