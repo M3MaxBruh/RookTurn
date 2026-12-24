@@ -312,7 +312,7 @@ Two more values of `state`:
 `project.approvals` is what waits for the owner, oldest first. Show them as A1, A2 and so on, first in For you.
 
     {"num": 1, "agent": "claude-2", "kind": "command", "title": "Run a command", "text": "rm -rf build", "odd": false,
-     "said": "Remove the build folder", "warning": "", "folder": "/Users/you/Projects/Harbor Notes",
+     "said": "Remove the build folder", "warning": "", "steps": [], "folder": "/Users/you/Projects/Harbor Notes",
      "created": 1700000000.0, "expires": 1700086400.0, "mark": "9f2c0a17be", "can": {"answer": true, "show": true}, "why": {}}
 
 | `kind` | what is asked | `text` |
@@ -321,11 +321,13 @@ Two more values of `state`:
 | `edit` | change a file | the file and the change |
 | `tool` | use another tool | its name and everything it was given |
 | `trust` | trust this folder | the folder |
-| `setup` | Codex wants its approval link to this app reviewed. Once on this Mac, in its own window | what to choose there |
+| `setup` | Codex wants its approval link to this app reviewed. Once on this Mac, in its own window. It waits until the agent is on the board | the command to compare. `steps` says what to do |
 | `other` | something only the agent's own window can answer, or an agent that takes long to start | what is known about it |
 
 - **`text` is always whole.** Show all of it in a fixed-width font, with scrolling if it is long. Never shorten it, and do not hide its end behind a "more" button.
 - `odd` is true when it held invisible or misleading characters. They are spelled out in `text`, such as `[U+202E]`. Point that out.
+- `steps` is empty, except for `setup`: what the owner does in the agent's window, one line each. Show them as a numbered list above `text`, and say that `text` is only for comparing, because it
+  looks like something to run.
 - `said` is the agent's own explanation. Label it as the agent's words, because it can be wrong.
 - `warning` is the tool's own warning. Show it prominently. It can arrive a moment after the request.
 - `expires` is when the request is denied by itself, in seconds since 1970. It is the real limit: the tool's own countdown when it has one, or else a day, so

@@ -8,7 +8,7 @@ fake_terminal.py agent DIR ...        connects to the board as Claude Code, Code
 fake_terminal.py stop DIR             ends the stand-ins that belong to DIR, and nothing else
 
 Files in DIR change what happens: deny (macOS refuses), stubborn-AGENT (ignores requests to end), quit-AGENT (leaves by itself).
-trust-AGENT holds the question it starts with, and it goes on only after Yes. screen-AGENT is what its terminal shows from then on.
+trust-AGENT holds the question it starts with, and it goes on only after Yes. pages-AGENT holds a page it shows before that, for as long as the file is there. screen-AGENT is what its terminal shows from then on.
 ask-AGENT-N is a tool request (JSON): the agent runs its permission hook with it, and answer-AGENT-N gets what the hook said.
 talk-AGENT is the id of the conversation it is in, and args-AGENT how it was started, one line each time. lost-AGENT: its earlier conversation cannot be opened.
 With FAKE_HIDDEN=1 at setup the agents run without windows, as they normally do.
@@ -85,6 +85,12 @@ elif what == "agent":
     (home / ("hangs-up-" + me)).write_text("yes" if signal.getsignal(signal.SIGHUP) == signal.SIG_DFL else "no")
     if (home / ("stubborn-" + me)).exists():
         for s in (signal.SIGHUP, signal.SIGTERM): signal.signal(s, signal.SIG_IGN)
+    pages, seen = home / ("pages-" + me), None      # what it shows before it starts, until the file is gone
+    while pages.exists():
+        try: now = pages.read_text()
+        except FileNotFoundError: break
+        if now != seen: seen = now; print("\x1b[H\x1b[2J" + now, end="", flush=True)
+        time.sleep(0.05)
     if (home / ("trust-" + me)).exists():      # as the real ones do: arrow keys move, Enter chooses
         import tty, termios
         before, text = termios.tcgetattr(0), (home / ("trust-" + me)).read_text(); tty.setraw(0); lines = text.split("\n"); at = [i for i, x in enumerate(lines) if x[:3].strip() in ("❯", "›", ">")][0]; mark = lines[at].strip()[0]; other = next(i for i in (at + 1, at - 1) if lines[i].startswith("   "))

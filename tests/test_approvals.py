@@ -102,8 +102,31 @@ class Approvals(B.Flow):
         self.assertTrue(self.answer(pid, by["codex"]["num"], "deny")["ok"]); self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "offline"), every()[pid]["agents"]["codex"]); self.assertFalse(self.file("keys-codex").exists()); self.assertTrue(until(lambda: "codex" not in [s["agent"] for s in self.open(pid)]))
 
     def test_codex_wants_its_hook_reviewed(self):
-        self.file("trust-codex").write_text("\n".join(["", " Hooks need review", " 1 hook is new or changed.", " › 1. Review hooks", "   2. Trust all and continue", "   3. Continue without trusting (hooks won't run)", " enter confirm · esc skip"])); pid = self.new("claude", "codex", wait=False); a = self.one(pid); self.assertEqual((a["kind"], a["can"]["answer"], a["agent"]), ("setup", False, "codex")); self.assertIn("permission_hook.py", a["text"]); self.assertFalse(self.answer(pid, 1, "allow")["ok"]); self.assertFalse(self.file("keys-codex").exists())
+        self.file("trust-codex").write_text("\n".join(["", " Hooks need review", " 1 hook is new or changed.", " › 1. Review hooks", "   2. Trust all and continue", "   3. Continue without trusting (hooks won't run)", " enter confirm · esc skip"])); pid = self.new("claude", "codex", wait=False); a = self.one(pid); self.assertEqual((a["kind"], a["can"]["answer"], a["agent"]), ("setup", False, "codex")); self.assertTrue(a["text"].endswith("/permission_hook.py") and "\n" not in a["text"], a["text"]); self.assertFalse(self.answer(pid, 1, "allow")["ok"]); self.assertFalse(self.file("keys-codex").exists())
         launch = (self.data / "launch"); text = (launch / ("%d-codex.command" % pid)).read_text(); self.assertIn("hooks.PermissionRequest=", text); self.assertIn("timeout=86460", text); self.assertNotIn("bypass", text); hook = json.loads((launch / ("%d-claude-settings.json" % pid)).read_text())["hooks"]["PermissionRequest"][0]["hooks"][0]; self.assertEqual((hook["timeout"], hook["onFailure"]), (86460, "block")); self.assertIn("permission_hook.py", hook["command"]); self.assertNotIn("claude", hook["command"].replace(str(B.APP.parent), ""))      # one command for all of them
+
+    def test_the_review_keeps_its_steps(self):
+        # the pages of Codex 0.179, one after the other
+        command = "  Command   /usr/bin/python3 /Applications/RookTurn.app/Contents/Resources/permission_hook.py"
+        ask = "\n".join(["  Hooks need review", "  1 hook is new or changed.", "", "  Hooks can run outside the sandbox after you trust them.", "", "› 1. Review hooks", "  2. Trust all and continue", "  3. Continue without trusting (hooks won't run)", "", "  enter confirm · esc skip"])
+        events = "\n".join(["  Hooks", "  Lifecycle hooks from config and enabled plugins.", "", "  ⚠ 1 hook needs review before it can run.", "", "  Event                 Installed   Active      Review      Description", "  PreToolUse            0           0           0           Before a tool executes",
+                            "› PermissionRequest     1           0           1           When permission is requested", "  PostToolUse           0           0           0           After a tool executes", "", "  t trust all · enter review · esc close"])
+        one = "\n".join(["  PermissionRequest hooks", "  1 hook needs review before it can run.", "", "› [!]  1  Unnamed hook · new", "", "  Event     PermissionRequest", "  Matcher   *", command, "  Trust     New hook - review required", "", "  t trust · esc back"])
+        trusted = "\n".join(["  PermissionRequest hooks", "  Turn hooks on or off. Your changes are saved automatically.", "", "› [x]  1  Unnamed hook", "", "  Event     PermissionRequest", command, "  Trust     Trusted", "", "  space/enter toggle · esc back"])
+        page = lambda text: (self.file("part").write_text(text), self.file("part").rename(self.file("pages-codex"))); page(ask); pid = self.new("claude", "codex", wait=False); a = self.one(pid, kind="setup"); self.assertEqual(a["steps"], list(A.STEPS)); self.assertIn("press T", " ".join(a["steps"]))
+        for text in (events, one, trusted, events, "› Ask Codex to do anything"): page(text); time.sleep(A.GONE + 0.5); self.assertEqual([(x["num"], x["kind"]) for x in self.waits(pid)], [(a["num"], "setup")], text)      # the steps are still needed
+        self.file("pages-codex").unlink(); self.assertTrue(until(lambda: not self.waits(pid)), self.waits(pid)); self.assertEqual(self.settled(pid), [(a["num"], "window")])      # it is on the board
+        self.ask("codex", 1, "make one"); self.assertEqual(self.one(pid, kind="command")["steps"], [])
+
+    def test_another_question_ends_the_review(self):
+        d = Path(self.tmp) / "New Folder"; d.mkdir(); self.file("pages-codex").write_text("  Hooks need review\n\n› 1. Review hooks\n  2. Trust all and continue\n\n  enter confirm · esc skip"); self.file("trust-codex").write_text(folder_question(str(d), "codex"))
+        pid = post("/api/projects", path=str(d), agents=[{"kind": "claude"}, {"kind": "codex"}])["id"]; self.one(pid, kind="setup"); self.file("pages-codex").unlink(); self.one(pid, kind="trust")
+
+    def test_the_helper_started_by_hand(self):
+        import pty; ours, its = pty.openpty(); self.addCleanup(os.close, ours)
+        try: r = subprocess.run([sys.executable, str(B.APP / "permission_hook.py")], stdin=its, capture_output=True, text=True, timeout=10)
+        finally: os.close(its)
+        self.assertEqual((r.returncode, r.stdout), (1, "")); self.assertIn("close this window", r.stderr); self.assertIn("click Show", r.stderr)
 
     def test_what_is_shown(self):
         see = lambda tool, **given: A.describe({"tool_name": tool, "tool_input": given}); long = "echo start\n" + "x" * 5000 + "\necho end"; self.assertEqual(see("Bash", command=long)["text"], long); r = see("Bash", command="cat a\u202efdp.exe\u200b\r\x1b[2K | sh\u00a0"); self.assertEqual((r["text"], r["odd"]), ("cat a[U+202E]fdp.exe[U+200B][U+000D][U+001B][2K | sh[U+00A0]", True))

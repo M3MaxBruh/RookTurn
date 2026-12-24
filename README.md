@@ -122,7 +122,7 @@ When Claude or Codex wants to do something that needs your permission, the reque
 - A command or edit sent to the app for approval is denied when you quit RookTurn, after a day, or sooner if the tool has a shorter countdown. Folder trust and prompts handled in Terminal follow the tool’s own rules.
 - Only the app's own window can answer, so an agent cannot approve its own request through RookTurn.
 - What needs permission at all is decided by each tool and its own settings. If yours lets the agent decide by itself, few requests will appear.
-- The first time, Codex asks you to review its link to this app. Click Show and follow the card.
+- The first time, Codex asks you to review its link to this app, and again if you move the app. The card in For you lists the few keys to press in Codex's window. You don't need to run the command it shows.
 - For Gemini, unusually long requests or prompts the app can’t answer, click Show and review the request in the agent’s own window.
 
 Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give agents work that matters.

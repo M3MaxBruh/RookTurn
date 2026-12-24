@@ -30,6 +30,9 @@ MOST = 20                # requests one agent can have waiting
 STEADY = 3               # seconds a question stays on a screen before it counts as one for the window
 GONE = 1                 # seconds a question is away from the screen before it counts as answered there
 READ = 3                 # seconds an Allow waits for the tool's own question, which may carry a warning
+REVIEW = ("hooksneedreview", "lifecyclehooksfrom", "permissionrequesthooks")      # the pages on which Codex has its hook reviewed, without spaces
+STEPS = ("Click Show. Codex's window says \"Hooks need review\".", "Press Return to review them, then Return again to open the one it lists.", "Compare its command with the one below. If it is the same, press T to trust it.",
+         "Press Esc twice. The agent starts by itself, and you can close the window.")
 OWN = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}      # these ask more than yes or no
 
 NO = "The owner of this project said no. Do not do it another way. If it matters, ask with ask_owner."
@@ -188,13 +191,13 @@ def warning(m, key):
 
 # ---------- the requests ----------
 class Request:
-    def __init__(self, num, agent, kind, title, text, source, odd=False, said="", key="", expires=None, why="", id=None):
+    def __init__(self, num, agent, kind, title, text, source, odd=False, said="", key="", expires=None, why="", id=None, steps=()):
         self.num, self.agent, self.kind, self.title, self.text, self.odd, self.said, self.key = num, agent, kind, title, text, odd, said, key
         self.source, self.expires, self.why, self.id = source, expires, why, id      # source: hook, screen, notice or slow
         self.warning, self.created, self.seen, self.missing = "", time.time(), False, 0.0
         self.last = expires      # when it ends if the tool has no countdown of its own
         self.choice = self.outcome = None
-        self.given, self.busy, self.places = None, False, ()
+        self.given, self.busy, self.places, self.steps = None, False, (), steps      # steps: what the owner does in its window
 
     def mark(self):
         """Stands for what the page shows. An Allow counts only for this."""
@@ -239,7 +242,7 @@ class Approvals:
         out = []
         for r in self.waiting[pid]:
             why = dict({"answer": r.why} if r.why else {}, **({} if self.board.runs_hidden(pid, r.agent) else {"show": "It is not running."}))
-            out.append({"num": r.num, "agent": r.agent, "kind": r.kind, "title": r.title, "text": r.text, "odd": r.odd, "said": r.said, "warning": r.warning, "folder": self.board.project(pid)["path"],
+            out.append({"num": r.num, "agent": r.agent, "kind": r.kind, "title": r.title, "text": r.text, "odd": r.odd, "said": r.said, "warning": r.warning, "steps": list(r.steps), "folder": self.board.project(pid)["path"],
                         "created": r.created, "expires": r.expires, "mark": r.mark(), "can": {"answer": not r.why, "show": "show" not in why}, "why": why})
         return out, [{k: v for k, v in s.items() if k != "key"} for s in self.settled[pid]]
 
@@ -339,8 +342,12 @@ class Approvals:
         b = self.board
         had, reached = next(iter(self.of(pid, agent, "screen")), None), b.facts(pid, agent)["reached"]
         if had and not (m and m.id == had.id):
+            reviewing = had.kind == "setup" and not reached      # its steps are needed until the agent is on the board, also between the pages of that review
+            if reviewing and m and any(x in m.text.lower() for x in REVIEW):
+                had.missing = 0.0
+                return
             had.missing = had.missing or now
-            if now - had.missing < GONE or had.busy:
+            if now - had.missing < (self.slow_after if reviewing and not m else GONE) or had.busy:
                 return
             self.settle(pid, had, "window")
             had = None
@@ -366,9 +373,8 @@ class Approvals:
         b, kind = self.board, self.board.member(pid, agent)["kind"]
         folder = b.project(pid)["path"]
         places = [x for x in {folder, os.path.realpath(folder)} if squeeze(x) in m.text]
-        if not reached and kind == "codex" and "hooksneedreview" in m.text.lower():
-            return {"kind": "setup", "title": "Review Codex's link to this app", "why": "Codex wants you to review this in its own window. Until then, its approvals are answered there too.",
-                    "text": "Choose Review hooks, check that the command is the one below, then trust it. Codex asks once on this Mac, and again when the app has moved or changed.\n\n%s" % b.hook_command}
+        if not reached and kind == "codex" and REVIEW[0] in m.text.lower():
+            return {"kind": "setup", "title": "Review Codex's link to this app", "why": "Codex asks this once on this Mac, and again if the app moves. Only its own window can answer.", "text": b.hook_command, "steps": STEPS}
         # Only before it is on the board. Later the agent itself could have written this on its screen.
         if not reached and places and m.option("yes") is not None and m.option("no") is not None and "trust" in (m.text + m.options[m.option("yes")]).lower():
             text, odd = plain(folder, True)

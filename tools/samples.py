@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 import accounts as makers  # noqa: E402
 import catalog  # noqa: E402
 import connections as links  # noqa: E402
+from approvals import STEPS  # noqa: E402
 
 RULES = "Pictures and page design go to Codex.\nAsk me before adding a new dependency."
 account, TYPES = makers.entry, links.TYPES
@@ -60,9 +61,9 @@ HERE = "/Users/you/Projects/Harbor Notes"
 LONG = "python3 tools/import_notes.py --from ~/Downloads/export.json --into data/notes.db \\\n" + "".join("  --map 'field_%02d=column_%02d' \\\n" % (i, i) for i in range(1, 31)) + "  && rm data/notes.db.bak"
 
 
-def approval(num, agent, kind, title, text, said="", warning="", seconds=86400, answer=True, why="", odd=False):
+def approval(num, agent, kind, title, text, said="", warning="", seconds=86400, answer=True, why="", odd=False, steps=()):
     now = time.time()
-    return {"num": num, "agent": agent, "kind": kind, "title": title, "text": text, "odd": odd, "said": said, "warning": warning, "folder": HERE, "created": now, "expires": now + seconds if seconds else None, "mark": "sample-%d" % num,
+    return {"num": num, "agent": agent, "kind": kind, "title": title, "text": text, "odd": odd, "said": said, "warning": warning, "steps": list(steps), "folder": HERE, "created": now, "expires": now + seconds if seconds else None, "mark": "sample-%d" % num,
             "can": {"answer": answer, "show": True}, "why": {} if answer else {"answer": why}}
 
 
@@ -84,8 +85,8 @@ def trust(num=1):
 
 
 def setup(num=1):
-    return approval(num, "codex", "setup", "Review Codex's link to this app", "Choose Review hooks, check that the command belongs to this app, then trust it. Codex asks once on this Mac.", seconds=None, answer=False,
-                    why="Codex wants you to review this in its own window. Until then, its approvals are answered there too.")
+    return approval(num, "codex", "setup", "Review Codex's link to this app", "/usr/bin/python3 /Applications/RookTurn.app/Contents/Resources/permission_hook.py", seconds=None, answer=False,
+                    why="Codex asks this once on this Mac, and again if the app moves. Only its own window can answer.", steps=STEPS)
 
 
 def other(num=1):

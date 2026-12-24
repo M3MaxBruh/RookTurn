@@ -1218,18 +1218,21 @@ function showAgent(pid,id,shown=false){
 function approvalCard(p,a){
   const who=esc(label(p,a.agent)), key=p.id+"-"+a.num;
   const trust=a.kind==="trust", answerable=a.can.answer&&!!bridge();
+  const steps=a.steps||[], refusal=!answerable?`<p>${esc(!a.can.answer?a.why.answer:"Answer in the {{name}} app on your Mac.")}</p>`:"";
   return `<article class="request ${a.warning||a.odd?"flagged":""}" data-request="${key}" data-mark="${esc(a.mark||"")}" data-expiry="${a.expires??""}">
     <div class="requestTop"><span>A${a.num} · ${who}</span><span class="countdown" hidden></span></div>
     <h3>${esc(a.title)}</h3>
     <p class="sub">${esc(p.name)}${!trust&&a.folder?" · "+esc(a.folder):""}</p>
     ${a.warning?`<div class="toolWarning" role="alert"><strong>Tool warning</strong><p class="preserve">${esc(a.warning)}</p></div>`:""}
     ${a.odd?'<p class="caution">This contains hidden or misleading characters. Their codes appear in brackets.</p>':""}
-    <pre tabindex="0" dir="ltr" aria-label="Full request"><code>${esc(a.text)}</code></pre>
+    ${steps.length?`${refusal}<ol class="steps">${steps.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>${a.can.show?showAgent(p.id,a.agent):""}
+    <p class="sub compare">Only for comparing. You don’t need to run this command.</p>`:""}
+    <pre tabindex="0" dir="ltr" aria-label="${steps.length?"The command to compare":"Full request"}"><code>${esc(a.text)}</code></pre>
     ${a.said?`<p class="explanation"><b>${who}’s explanation</b><span class="preserve">${esc(a.said)}</span></p>`:""}
     ${trust&&answerable?"<p>Only trust a folder you recognize. Denying trust ends this agent.</p>":""}
-    ${!answerable?`<p>${esc(!a.can.answer?a.why.answer:"Answer in the {{name}} app on your Mac.")}</p>`:""}
-    <div class="response row">
-      ${a.can.show?showAgent(p.id,a.agent):""}
+    ${steps.length?"":refusal}
+    <div class="response row" ${steps.length?"hidden":""}>
+      ${a.can.show&&!steps.length?showAgent(p.id,a.agent):""}
       ${answerable?`<div class="grow"></div><button type="button" data-permit="deny" disabled>Deny</button>
       <button type="button" data-permit="allow" disabled>${trust?"Trust folder":"Allow once"}</button>`:""}
     </div></article>`;
@@ -2178,6 +2181,12 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 .request .sub,#history p,#history span{font-size:12px;margin-top:4px}
 .request pre{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;tab-size:4;color:#f4fff9;background:#102a30;padding:11px 12px;border-radius:9px;max-height:clamp(110px,24vh,320px);overflow:auto;margin:9px 0;unicode-bidi:isolate}
 .request code{font:inherit}
+.request .sub+p{margin-top:9px}
+.request .steps{margin:9px 0 12px;padding-left:21px;line-height:1.5}
+.request .steps li{padding-left:3px;margin:5px 0}
+.request .steps li::marker{color:var(--amber);font-weight:650}
+.request .sub.compare{margin-top:14px}
+.request .compare+pre{margin:5px 0 0}
 .request pre:focus-visible{outline-offset:1px}
 .toolWarning{margin:10px 0 7px;border-left:3px solid currentColor;padding-left:9px;color:var(--red);font-size:13px}
 .request .explanation{font-size:12.5px;color:var(--muted);margin:8px 0}

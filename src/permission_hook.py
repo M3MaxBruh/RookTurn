@@ -12,7 +12,17 @@ import urllib.request
 CLOSED = "The app that asks the owner is closed, so this was denied. Carry on without it, or wait and ask again later."
 
 
+BY_HAND = """
+Nothing went wrong, but there is nothing to do here. Codex and Claude Code run this by themselves when an agent needs permission.
+You can close this window.
+
+If Codex asked you to review it: click Show on the agent's card, and answer in the window that opens.
+"""
+
+
 def main():
+    if sys.stdin.isatty():      # someone pasted the command into a terminal; the tools always hand over a request
+        sys.exit(BY_HAND)
     given = sys.stdin.buffer.read()
     try:
         req = urllib.request.Request(os.environ["BOARD_HOOK_URL"], method="POST", data=given, headers={"Content-Type": "application/json", "X-Board": "1"})
