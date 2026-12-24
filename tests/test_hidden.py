@@ -131,7 +131,7 @@ class Hidden(B.Flow):
     def test_a_test_home_never_meets_the_real_tools(self):
         import hidden; old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old))); os.environ["BOARD_HOME"] = self.env["BOARD_HOME"]; env = hidden.environment(); self.assertEqual((env["HOME"], env["ZDOTDIR"], env["PATH"]), (self.env["BOARD_HOME"],) * 2 + ("/usr/bin:/bin:/usr/sbin:/sbin",))
         pid = self.new("claude", "codex")
-        for f in (self.data / "launch").glob("*.command"): self.assertNotIn("homebrew", f.read_text())
+        for f in (self.data / "launch").glob("*.command"): self.assertNotIn(shell.PATHS, f.read_text())      # only the PATH: Python itself may well come from one of those folders
         for tool in ("claude", "codex", "agy"): self.assertNotIn("/", subprocess.run(["/bin/zsh", "-ilc", shell.prepare() + "; command -v " + tool], env=env, capture_output=True, text=True).stdout.replace(self.env["BOARD_HOME"], ""). replace("/.local/bin/" + tool, ""), tool)      # macOS's login setup would find them
         # and what the keeper ignores, the agent does not
         self.assertEqual((self.term / "hangs-up-claude").read_text(), "yes")
