@@ -11,10 +11,12 @@ permissions:
 jobs:
   mac:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 45      # GitHub's Macs are much slower than most people's
     steps:
       - uses: actions/checkout@v7
       - name: Build the app
         run: ./build.sh
       - name: Run the tests
-        run: TEST_TIMES=1 tools/test.sh
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.logicalcpu; python3 --version
+          TEST_TIMES=1 TEST_LIMIT=300 tools/test.sh

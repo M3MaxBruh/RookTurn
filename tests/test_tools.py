@@ -17,6 +17,23 @@ class Tools(unittest.TestCase):
         for name, text in (("mktemp", "exit 1"), ("pkill", "echo pkill >> '%s/used'" % self.tmp), ("killall", "echo killall >> '%s/used'" % self.tmp), ("python3", "echo python3 >> '%s/used'" % self.tmp)): (fake / name).write_text("#!/bin/sh\n%s\n" % text); (fake / name).chmod(0o755)
         for script in ("dev.sh", "test.sh"): r = subprocess.run(["/bin/zsh", "-f", str(TOOLS / script)], env=dict(self.env, PATH="%s:/usr/bin:/bin" % fake), capture_output=True, text=True, timeout=20); self.assertEqual(r.returncode, 1); self.assertIn("No temporary folder", r.stdout); self.assertFalse((Path(self.tmp) / "used").exists())
 
+    def test_a_stuck_test_is_stopped_and_shown(self):
+        root = Path(self.tmp) / "copy"; (root / "tools").mkdir(parents=True); (root / "tests").mkdir(); shutil.copy(TOOLS / "test.sh", root / "tools"); shutil.copy(TOOLS.parent / "tests/limit.py", root / "tests")
+        (root / "tests/test_demo.py").write_text("""import subprocess, time, unittest
+class Demo(unittest.TestCase):
+    def case_fine(self): pass
+    def case_wrong(self): self.fail("as planned")
+    def case_stuck(self):
+        p = subprocess.Popen(["/bin/sleep", "77"]); self.addCleanup(lambda: (p.kill(), p.wait(), print("cleaned up")))
+        while True:
+            try: p.wait()      # it waits here
+            except OSError: pass
+unittest.main()
+""".replace("case_", "test_"))      # test.sh finds tests by that word, and must not find these here
+        r = subprocess.run(["/bin/zsh", "-f", str(root / "tools/test.sh")], env=dict(self.env, TEST_LIMIT="2", TEST_TIMES="1", TEST_JOBS="2"), capture_output=True, text=True, timeout=60); out = r.stdout
+        self.assertEqual((r.returncode, r.stderr), (1, "")); self.assertRegex(out, r"(?m)^in [0-9.]+s test_fine$"); self.assertIn("as planned", out); self.assertTrue(out.endswith("Failed: test_stuck test_wrong\n1 of 3 tests passed\n"), out)
+        for part in ("longer than 2 seconds", "it waits here", ": /bin/sleep 77", "cleaned up"): self.assertIn(part, out)
+
     def test_dev_ends_what_it_started(self):
         for script in TOOLS.glob("*.sh"): self.assertNotRegex(script.read_text(), "pkill|killall")
         near = subprocess.Popen(["/bin/sh", "-c", "sleep 60; : '%s'" % self.tmp]); self.addCleanup(lambda: (near.kill(), near.wait())); p = subprocess.Popen(["/bin/zsh", "-f", str(TOOLS / "dev.sh"), "--agents"], env=dict(self.env, BOARD_FIND=json.dumps({"omlx": "http://127.0.0.1:9"}), BOARD_KEYCHAIN="/nowhere", BOARD_SECURITY="/usr/bin/false", BOARD_WINDOW="/nowhere"), stdout=subprocess.PIPE, text=True); self.addCleanup(lambda: (p.terminate(), p.wait(20), p.stdout.close()))      # never by force: then it could not clear up

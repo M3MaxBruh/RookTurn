@@ -10,7 +10,7 @@ You need a Mac with Apple's command line tools and Python 3.9 or later. There is
 ./build.sh                      # builds dist/RookTurn.app
 tools/test.sh                   # runs every test, usually in under a minute
 tools/test.sh test_show         # only the tests with this in their name
-TEST_TIMES=1 tools/test.sh      # also shows how long each one took
+TEST_TIMES=1 tools/test.sh      # also shows each one as it ends, and how long it took
 ```
 
 Always run tests through `tools/test.sh`. Each test gets its own port and data folder. The tests use stand-ins for the agents and the models, so they need no account and spend nothing. They never use your real board.
