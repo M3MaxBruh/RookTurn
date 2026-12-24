@@ -24,12 +24,13 @@ import json
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import samples  # noqa: E402
 import connections  # noqa: E402
+import local_server  # noqa: E402
 
 ROOT = samples.ROOT
 PAGE = ROOT / "src/index.html"
@@ -339,7 +340,7 @@ def main(args):
     else:
         sys.exit("There is no sample or file called %s. See: python3 tools/preview.py --list" % name)
     print("http://127.0.0.1:%d\nOther samples: http://127.0.0.1:%d/samples" % (PORT, PORT), flush=True)
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    local_server.LocalServer(("127.0.0.1", PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":

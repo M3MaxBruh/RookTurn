@@ -13,7 +13,7 @@ ask-AGENT-N is a tool request (JSON): the agent runs its permission hook with it
 talk-AGENT is the id of the conversation it is in, and args-AGENT how it was started, one line each time. lost-AGENT: its earlier conversation cannot be opened.
 With FAKE_HIDDEN=1 at setup the agents run without windows, as they normally do.
 """
-import json, os, pty, shlex, signal, subprocess, sys, threading, time, uuid
+import fcntl, json, os, pty, shlex, signal, subprocess, sys, threading, time, uuid
 from pathlib import Path
 
 what, home, rest = sys.argv[1], Path(sys.argv[2]), sys.argv[3:]
@@ -39,9 +39,11 @@ elif what == "open":
     child, fd = pty.fork()
     if not child:
         os.execv("/bin/zsh", ["-zsh", "-f", "-c", "'%s' ; exit" % rest[0]])
-    n = child; tty = ""
-    while not tty.startswith("ttys"):      # it is ?? until the new shell has its device
-        tty = subprocess.run(["/bin/ps", "-o", "tty=", "-p", str(child)], capture_output=True, text=True).stdout.strip()
+    n = child; tty = os.path.basename(fcntl.ioctl(fd, 0x40807453, bytes(128)).split(b"\0")[0].decode())      # TIOCPTYGNAME: the device's name
+    while True:      # until the new shell has its device, or has already ended
+        now = subprocess.run(["/bin/ps", "-o", "tty=,stat=", "-p", str(child)], capture_output=True, text=True).stdout.split()
+        if len(now) < 2 or now[0] == tty or "Z" in now[1]: break
+        time.sleep(0.05)
     (home / ("window-%d.json" % n)).write_text(json.dumps({"id": n, "tty": tty, "script": rest[0]}))
     try:
         while os.read(fd, 4096): pass

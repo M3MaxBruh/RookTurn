@@ -1,12 +1,13 @@
 """Local model connections: addresses, consent, keys and what each kind of server says, against stand-in servers."""
 import atexit, json, os, shutil, socket, stat, sys, tempfile, threading, unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parent.parent / "src")]
 sys.dont_write_bytecode = True
 if "BOARD_DATA" not in os.environ:      # never this person's own board
     os.environ["BOARD_DATA"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["BOARD_DATA"], True)
 import connections as C, server as S
+from local_server import LocalServer
 
 MODEL = "Example-35B-A3B-MLX-4bit"
 SECURITY = """#!/usr/bin/env python3
@@ -36,8 +37,8 @@ class Fake:
                 data = body if isinstance(body, bytes) and code != 401 else json.dumps(body if code != 401 else {"error": "no"}).encode()
                 self.send_response(code); [self.send_header(*h) for h in more.items()]; self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
             do_POST = do_GET
-        class V6(ThreadingHTTPServer): address_family = socket.AF_INET6
-        self.srv = (V6 if ":" in host else ThreadingHTTPServer)((host, 0), H); self.port = self.srv.server_port
+        class V6(LocalServer): address_family = socket.AF_INET6
+        self.srv = (V6 if ":" in host else LocalServer)((host, 0), H); self.port = self.srv.server_port
         threading.Thread(target=self.srv.serve_forever, args=(0.02,), daemon=True).start()
     def close(self): self.srv.shutdown(); self.srv.server_close()
 

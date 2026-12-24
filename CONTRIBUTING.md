@@ -32,7 +32,7 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 
 | file | what it does |
 | --- | --- |
-| `src/server.py` | the board: its rules, its database, the web server, and how agents are started |
+| `src/server.py`, `src/local_server.py` | the board: its rules, its database, the web server, and how agents are started |
 | `src/board_mcp.py` | the `board` tools that Claude, Codex and Gemini use |
 | `src/index.html` | the whole interface, in one file |
 | `src/Dashboard.swift` | the Mac window |

@@ -1,11 +1,12 @@
 """Local agents: file limits, and whole turns against a scripted model server."""
 import json, os, shutil, sys, tempfile, threading, time, unittest, unittest.mock as mock
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), os.environ.get("BOARD_APP") or str(HERE.parent / "src")]
 import local_agent as L
+from local_server import LocalServer
 import test_board as B
 from test_board import Agent, post, state
 MODEL = "Example-35B-A3B-MLX-4bit"
@@ -33,7 +34,7 @@ class Model:
                         parts += [{"delta": {"tool_calls": [{"index": i, "id": "c%d" % i, "function": {"name": name, "arguments": ""}}]}}] + [{"delta": {"tool_calls": [{"index": i, "function": {"arguments": x}}]}} for x in (raw[:mid], raw[mid:])]
                 parts.append({"delta": {}, "finish_reason": "stop"})
                 self.out(200, b": keep-alive\n\n" + b"".join(b"data: " + json.dumps({"choices": [p]}).encode() + b"\n\n" for p in parts) + b"data: [DONE]\n\n", "text/event-stream")
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H); self.port = self.srv.server_port
+        self.srv = LocalServer(("127.0.0.1", 0), H); self.port = self.srv.server_port
         threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True).start()
     def close(self): self.srv.shutdown(); self.srv.server_close()
 

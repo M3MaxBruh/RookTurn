@@ -5,7 +5,7 @@
 # A test that takes longer than TEST_LIMIT seconds (180) is stopped and fails.
 # To repeat the whole set side by side, give each run its own TEST_BASE, such as 48200 and 48300.
 cd "${0:A:h}/../tests" || exit 1
-setopt extended_glob; zmodload zsh/parameter
+setopt extended_glob; zmodload zsh/parameter zsh/zselect
 export PYTHONDONTWRITEBYTECODE=1
 OUT="$(mktemp -d)" && [[ -n $OUT && -d $OUT ]] || { echo "No temporary folder could be made, so no test was run."; exit 1 }
 mkdir "$OUT/t" && export TMPDIR="$OUT/t"      # what a test leaves goes with it, also when its server was ended by force
@@ -19,7 +19,7 @@ for f in test_{window,approvals,hidden,local}.py test_^(window|approvals|hidden|
   [[ -e $f ]] || continue
   class="$(grep -o '^class [A-Za-z]*(\(unittest.TestCase\|B.Flow\))' $f | head -1 | sed 's/class //; s/(.*//')"
   for t in $(grep -o 'def test_[a-z_0-9]*' $f | cut -c5- | grep -- "${1:-.}"); do
-    port=$((port+1)); while (( ${#jobstates} >= jobs )); do sleep 0.05; done
+    port=$((port+1)); while (( ${#jobstates} >= jobs )); do zselect -t 5; done      # hundredths of a second, without starting a program each time
     ( BOARD_TEST_PORT=$port one $f $class $t ) &
   done
 done

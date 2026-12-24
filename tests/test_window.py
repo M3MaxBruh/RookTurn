@@ -1,5 +1,5 @@
 """The page in the app's own window code, with real clicks: Allow and Deny reach the board, and text from agents never runs."""
-import json, os, subprocess, sys, time, unittest
+import json, os, select, subprocess, sys, time, unittest
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
@@ -22,7 +22,7 @@ class Window(B.Flow):
         if hasattr(self, "w"): self.w.kill(); self.w.wait(); self.w.stdin.close(); self.w.stdout.close()
         Hidden.stop(self)
     def window(self): self.w = subprocess.Popen([str(self.program)], env=dict(self.env), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); self.assertTrue(until(lambda: self.js("typeof state") == "object" and self.js("!!state?.projects?.length")), "the page did not load")
-    def tell(self, line): self.w.stdin.write(line + "\n"); self.w.stdin.flush(); return json.loads(self.w.stdout.readline())[0]
+    def tell(self, line): self.w.stdin.write(line + "\n"); self.w.stdin.flush(); self.assertTrue(select.select([self.w.stdout], [], [], 60)[0], "The window gave no answer to: " + line[:200]); return json.loads(self.w.stdout.readline())[0]
     def js(self, code): return self.tell("js " + code)
     def ready(self, num, what): return self.js("(() => { const b = document.querySelector('[data-request$=\"-%d\"] [data-permit=%s]'); return !!b && !b.disabled })()" % (num, what))
     def click(self, num, what): self.assertTrue(until(lambda: self.ready(num, what), 5), self.js("JSON.stringify({hidden: document.hidden, lost: $('#lost').hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id), at: document.querySelector('.request .response')?.getBoundingClientRect(), clip: $('#inboxBody').getBoundingClientRect()})")); self.assertEqual(self.tell("click " + json.dumps("[data-request$='-%d'] [data-permit=%s]" % (num, what))), "clicked")
@@ -50,7 +50,7 @@ class Window(B.Flow):
     def test_a_page_from_elsewhere(self):
         pid = self.new("claude", "codex"); self.ask("claude", 1, "make one"); self.one(pid, num=1)
         # a page that did not come from the board gets nothing sent, even by the right program
-        port = B.PORT + 5000; fake = "import http.server\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self): open('%s', 'a').write(self.command + self.path + ' '); self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(b'<script>var state={projects:[1]};var told=null;function approvalAnswered(x){told=x}</script>')\n    do_POST = do_GET\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', %d), H).serve_forever()" % (self.tmp + '/heard', port)
+        port = B.PORT + 5000; fake = "import http.server, socketserver\nhttp.server.HTTPServer.server_bind = socketserver.TCPServer.server_bind      # as in local_server.py\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self): open('%s', 'a').write(self.command + self.path + ' '); self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(b'<script>var state={projects:[1]};var told=null;function approvalAnswered(x){told=x}</script>')\n    do_POST = do_GET\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', %d), H).serve_forever()" % (self.tmp + '/heard', port)
         f = subprocess.Popen([sys.executable, "-c", fake]); self.addCleanup(lambda: (f.kill(), f.wait()))
         def there():
             try: return b"told=null" in B.urllib.request.build_opener(B.urllib.request.ProxyHandler({})).open("http://127.0.0.1:%d/" % port).read()
@@ -67,7 +67,7 @@ class Window(B.Flow):
     def test_quitting_when_the_board_cannot_say(self):
         """No answer is not the same as nothing running. And with nothing running, what is just opening still ends."""
         port, plan, about = B.PORT + 5000, Path(self.tmp) / "plan", json.loads((B.APP / "app.json").read_text()); us = {"app": about["id"], "build": about["build"]}
-        fake = "import http.server, json, time\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        open(%r, 'a').write(self.path + ' '); text, wait = json.load(open(%r)).get(self.path, ['', 0]); time.sleep(wait); self.send_response(200); self.end_headers(); self.wfile.write(text.encode())\n    do_POST = do_GET\n    def log_message(self, *a): pass\nhttp.server.ThreadingHTTPServer(('127.0.0.1', %d), H).serve_forever()" % (self.tmp + "/heard", str(plan), port)
+        fake = "import http.server, socketserver\nhttp.server.HTTPServer.server_bind = socketserver.TCPServer.server_bind      # as in local_server.py\nimport json, time\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        open(%r, 'a').write(self.path + ' '); text, wait = json.load(open(%r)).get(self.path, ['', 0]); time.sleep(wait); self.send_response(200); self.end_headers(); self.wfile.write(text.encode())\n    do_POST = do_GET\n    def log_message(self, *a): pass\nhttp.server.ThreadingHTTPServer(('127.0.0.1', %d), H).serve_forever()" % (self.tmp + "/heard", str(plan), port)
         def says(health=json.dumps(us), wait=0, **more): plan.write_text(json.dumps(dict({"/api/health": [health, wait]}, **{"/api/" + k.replace("_", "-"): [v if isinstance(v, str) else json.dumps(v), 0] for k, v in more.items()}))); (Path(self.tmp) / "heard").write_text("")
         def quit(answer): go, said = self.tell("quit " + answer); return go, said, set((Path(self.tmp) / "heard").read_text().split()) - {"/api/health", "/", "/favicon.ico"}      # the last two are the page itself
         says(); f = subprocess.Popen([sys.executable, "-c", fake]); self.addCleanup(lambda: (f.kill(), f.wait())); self.assertTrue(until(lambda: not subprocess.run(["/usr/bin/curl", "-q", "--noproxy", "*", "-s", "http://127.0.0.1:%d/" % port]).returncode)); self.assertIsNone(f.poll())

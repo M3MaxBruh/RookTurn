@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -29,6 +29,7 @@ import approvals  # noqa: E402
 import catalog  # noqa: E402
 import connections  # noqa: E402
 import hidden  # noqa: E402
+import local_server  # noqa: E402
 import shell  # noqa: E402
 import terminals  # noqa: E402
 
@@ -2433,11 +2434,6 @@ class Handler(BaseHTTPRequestHandler):
             return b.use(tool, pid, agent, a)
 
 
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
-
-
 def keychain_name():
     """What the app's keys are filed under. A test or development run has a name of its own, so it never meets the installed app's keys."""
     return ABOUT["id"] + (".test-" + hashlib.sha256(str(DATA).encode()).hexdigest()[:12] if os.environ.get("BOARD_DATA") else "")
@@ -2457,7 +2453,7 @@ def main():
             os._exit(0)
         os.setsid()
     try:
-        srv = Server(("127.0.0.1", PORT), Handler)
+        srv = local_server.LocalServer(("127.0.0.1", PORT), Handler)
     except OSError:
         sys.exit("Port %d is in use." % PORT)
     b = Handler.board = Board(DATA / "board.db")
