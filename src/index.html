@@ -30,6 +30,8 @@ const paths = {
   external:"M10 4H5q-2 0-2 2v13q0 2 2 2h13q2 0 2-2v-5M14 3h7v7m0-7L10 14",
   shield:"M12 2 3 6v5q1 7 9 11 8-4 9-11V6ZM8 12l3 3 5-6",
   local:"M4 4h16v12H4ZM8 20h8m-4 0v-4",
+  computers:"M10 13H2V3h14v5M5 16h5m-3-3v3m5-6h10v9H12zM14 22h6m-3 0v-3",
+  moon:"M20.7 14.5A9 9 0 0 1 9.5 3.3 9.1 9.1 0 1 0 20.7 14.5Z",
   restore:"M3 4v6h6M3.4 10a9 9 0 1 1 1 7",
   clock:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2",
   newPage:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6m-8 3v7m-3.5-3.5h7",
@@ -144,6 +146,28 @@ const prefs=$("#prefs"), editor=$("#linkEditor");
 const sections=["Your name","Accounts","Local models","First project","My rules"];
 let step=0, firstRun=false, presented=false, changing=false;
 const connection=id=>state.connections?.find(c=>c.id===id);
+// Use the server's classification. The location picker only supplies setup hints and defaults.
+function computer(c){
+  if(!c.network)return "This Mac";
+  const host=c.url.split("/")[2];
+  return host?.replace(/:\d+$/,"")||"Another computer";
+}
+function sourceName(c){
+  return [c.name,computer(c)].join(" · ");
+}
+function serverApp(c){
+  const app=state.connection_types?.find(t=>t.type===c.type)?.name;
+  return app&&app!==c.name?app:"";
+}
+function locationLine(c){
+  return `<span class="locationLine" title="${esc(c.url)}">${icon(c.network?"computers":"local")}<bdi>${esc(computer(c))}</bdi></span>`;
+}
+const troubleTitle={blocked:"Check network access",not_found:"Check the computer name",not_shared:"Check server sharing",asleep:"May be asleep"};
+function troubleNote(c){
+  const asleep=c.trouble==="asleep";
+  return `<div class="trouble row">${icon(asleep?"moon":"computers")}<div class="grow">
+    <h3>${troubleTitle[c.trouble]}</h3><p>${esc(c.detail)}${asleep?" Wake it and test again.":""}</p></div></div>`;
+}
 const readySources=()=>state.catalog.filter(v=>v.available&&(v.usual||v.models.length));
 function help(url,label){
   return /^https:\/\//.test(url)?`<a class="external" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label} ${icon("external")}</a>`:"";
@@ -168,12 +192,16 @@ function modelRows(models){
 }
 function connectionRow(c){
   const text=c.status==="locked"?"Connect":"Edit";
+  const issue=troubleTitle[c.trouble], app=serverApp(c);
+  const where=c.network?"Another computer":c.found?"Found on this Mac":"This Mac";
   return `<article class="sourceCard" data-source="${esc(c.id)}">
-    <div class="row">${avatar(c.type)}<div class="grow"><h3>${esc(c.name)} <small>${c.network?"Network":c.found?"Found on this Mac":"This Mac"}</small></h3>
-    <p class="sub ${c.status==="ready"?"success":""}">${esc(c.detail||c.status)}</p>
-    <p class="sub">${esc(c.url)}</p></div>
-    ${c.can.edit?`<button type="button" data-link="${esc(c.id)}">${text}</button>`:""}</div>
-    ${c.network?`<p class="caution">Project files go to this computer.${c.url.startsWith("http:")?" HTTP is unencrypted.":""}</p>`:""}
+    <div class="row">${avatar(c.type)}<div class="grow"><h3><bdi>${esc(c.name)}</bdi> <small>${app?esc(app)+" · ":""}${where}</small></h3>
+    ${issue?"":`<p class="sub ${c.status==="ready"?"success":""}">${esc(c.detail||c.status)}</p>`}
+    ${c.url?`<p class="sub" dir="ltr">${esc(c.url)}</p>`:""}</div>
+    ${issue&&c.can.edit?`<button type="button" data-retry="${esc(c.id)}" aria-label="Test again, ${esc(sourceName(c))}">Test again</button>`:""}
+    ${c.can.edit?`<button type="button" data-link="${esc(c.id)}" aria-label="${text}, ${esc(sourceName(c))}">${text}</button>`:""}</div>
+    ${issue?troubleNote(c):""}
+    ${c.network?`<p class="caution destination">${icon("shield")}<span>Project files go to <bdi>${esc(computer(c))}</bdi>.${c.url.startsWith("http:")?" HTTP is unencrypted.":""}</span></p>`:""}
     ${c.models.length?`<details><summary>Models (${c.models.length})</summary>${modelRows(c.models)}</details>`:""}
   </article>`;
 }
@@ -237,7 +265,7 @@ function refreshPrefs(){
     const focus=document.activeElement;
     const card=focus?.closest("[data-source]")?.dataset.source;
     const rows=step===1?state.accounts.map(accountRow):state.connections.map(connectionRow);
-    if(put(list,rows.join("")||'<div class="noSource"><h3>No local server found</h3><p>Start your model server or add its address here.</p></div>')){
+    if(put(list,rows.join("")||'<div class="noSource"><h3>No model servers yet</h3><p>Start a server on this Mac to find it here, or add a connection above.</p></div>')){
       for(const a of list.querySelectorAll("article")){
         const d=a.querySelector("details");
         if(d&&open.includes(a.dataset.source))d.open=true;
@@ -251,7 +279,7 @@ function refreshPrefs(){
   if(step===3){
     const ready=readySources();
     put($("#readyList"),ready.length?ready.map(v=>`<div class="row">${avatar(v.type||v.id)}<strong class="grow cut">${esc(v.name)}</strong>
-      <span class="sub success">${connection(v.id)?.network?"Network · ":""}Ready</span></div>`).join(""):'<p>You can set up an account or a model now, or do it later from Settings.</p>');
+      ${connection(v.id)?locationLine(connection(v.id)):""}<span class="sub success">Ready</span></div>`).join(""):'<p>You can set up an account or a model now, or do it later from Settings.</p>');
   }
 }
 function openPrefs(n=0,first=false){
@@ -272,8 +300,11 @@ function prefStep(n){
       <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>`,
     `<p>Sign in with a provider’s own command-line tool. You can use one account for several agents, or skip this step for local models.</p>
       <div id="sourceList"></div><p class="sub">Sign-in opens in Terminal. {{name}} only checks whether you’re signed in.</p>`,
-    `<p>Use a model on this Mac or connect to a server on your private network. No cloud account required.</p>
-      <button id="addLink" data-link="" type="button">${icon("plus")} Add connection</button><div id="sourceList"></div>`,
+    `<p>Choose where your model runs. No cloud account needed.</p>
+      <div class="connectOptions" role="group" aria-label="Add connection">
+        <button id="addLink" data-link="" type="button">${icon("local")}<span class="grow">This Mac<span class="sub">Add a local server</span></span>${icon("plus")}</button>
+        <button id="addComputer" data-link="" data-away type="button">${icon("computers")}<span class="grow">Another computer<span class="sub">On your private network</span></span>${icon("plus")}</button>
+      </div><div id="sourceList"></div>`,
     `<p>Pick a folder, then add at least two agents. You can use the same model twice. With three or more agents, choose a director.</p>
       <div id="readyList"></div><p class="sub">Agents run in the background. Look in For you when they need your approval. Use Show to open an agent’s window.</p>`,
     `<p>Every agent gets these instructions. Leave this blank to clear your rules.</p>
@@ -340,7 +371,7 @@ prefs.onclick=async e=>{
     try{await navigator.clipboard.writeText(code.textContent);b.textContent="Copied";setTimeout(()=>b.textContent="Copy",1800)}
     catch{const r=document.createRange();r.selectNodeContents(code);window.getSelection().removeAllRanges();window.getSelection().addRange(r);b.textContent="Press ⌘C"}
   }
-  if(d.link!==undefined)editConnection(connection(d.link));
+  if(d.link!==undefined)editConnection(connection(d.link),"away" in d);
 };
 
 // A response belongs to a single editor instance. No saved key is returned to this page.
@@ -349,11 +380,14 @@ let editingLink=null, pendingConsent=null;
 function linkReset(){
   pendingConsent=null;
   linkResult.replaceChildren();
+  $("#tryLink").textContent="Test";
   $("#linkForm .error").hidden=true;
 }
-function editConnection(saved){
+function editConnection(saved,away=false){
   linkForm.reset(); linkReset();
   editingLink={saved};
+  const other=saved?saved.network:away;
+  $(other?"#otherComputer":"#thisMac").checked=true;
   $("#linkTitle").textContent=saved?"Edit connection":"Add connection";
   const type=$("#linkType");
   type.innerHTML=state.connection_types.map(t=>`<option value="${esc(t.type)}">${esc(t.name)}</option>`).join("");
@@ -363,28 +397,38 @@ function editConnection(saved){
   toggleBusy(false);
   setType();
   show(editor);
+  $(other?"#otherComputer":"#thisMac").focus({preventScroll:true});
 }
 function setType(){
-  const c=editingLink.saved;
+  const c=editingLink.saved, away=$("#otherComputer").checked;
   const t=state.connection_types.find(t=>t.type===$("#linkType").value);
-  $("#linkName").value=c?.name||t.name;
-  $("#linkURL").value=c?c.url:t.type==="custom"?"":t.example_url;
-  $("#linkURL").placeholder=t.example_url;
-  $("#linkHint").innerHTML=esc(t.hint)+" "+help(t.help_url,"Setup guide");
+  const name=$("#linkName"), url=$("#linkURL");
+  if(!name.value||name.value===editingLink.defaultName)name.value=c?.name||t.name;
+  editingLink.defaultName=c?.name||t.name;
+  const defaultURL=away||t.type==="custom"?"":t.example_url;
+  url.value=c&&away===c.network?c.url:defaultURL;
+  url.placeholder=away?t.example_url.replace("127.0.0.1","mac-mini.local"):t.example_url;
+  $("#linkHint").innerHTML=esc(away?t.share:t.hint)+" "+help(t.help_url,"Setup guide");
+  $("#addressHelp").hidden=$("#networkHelp").hidden=!away;
+  if(away)url.setAttribute("aria-describedby","addressHelp");
+  else url.removeAttribute("aria-describedby");
+  $("#addressExample").textContent=url.placeholder;
   $("#linkAuth").open=t.key!=="none"||!!c?.has_key||c?.status==="locked";
   $("#linkKey").value="";$("#linkKey").setCustomValidity("");
   $("#useApp").checked=$("#clearKey").checked=false;
   $("#clearRow").hidden=!c?.has_key;
-  $("#linkKey").placeholder=c?.has_key?"Leave blank to keep the current key":"Paste API key if needed";
-  $("#keyStorage").textContent=t.type==="tensorfold"?"Use the address and key for this model. The key lasts until the app or model restarts.":c?.key_source==="app"?"Using oMLX’s key file. A replacement key is saved in Keychain.":"Keys you save are stored in this Mac’s Keychain.";
   syncAuth();
 }
 function syncAuth(){
   const c=editingLink.saved;
-  const use=$("#useApp"), clear=$("#clearKey");
-  $("#useAppRow").hidden=!c?.can.use_app_key||$("#linkURL").value.trim()!==c.url;
+  const use=$("#useApp"), clear=$("#clearKey"), key=$("#linkKey");
+  const same=c&&$("#linkURL").value.trim()===c.url;
+  $("#useAppRow").hidden=$("#otherComputer").checked||!c?.can.use_app_key||!same;
   if($("#useAppRow").hidden)use.checked=false;
-  const key=$("#linkKey");
+  key.placeholder=same&&c.has_key?"Leave blank to keep the current key":"Paste API key if needed";
+  const storage=$("#linkType").value==="tensorfold"?"Use the address and key for this model. The key lasts until the app or model restarts.":
+    same&&c.key_source==="app"?"Using oMLX’s key file. A replacement key is saved in Keychain.":"Keys you save are stored in this Mac’s Keychain.";
+  $("#keyStorage").textContent=c?.has_key&&!same?"The saved key stays with its original server. Saving a different computer, port or protocol can remove it.":storage;
   key.disabled=use.checked||clear.checked;
   if(key.disabled)key.value="";
 }
@@ -397,7 +441,7 @@ editor.onclose=()=>{
 };
 linkForm.oninput=e=>{
   linkReset();
-  if(e.target.id==="linkType")setType();
+  if(e.target.id==="linkType"||e.target.name==="linkLocation")setType();
   if(["linkKey","linkURL","clearKey","useApp"].includes(e.target.id))$("#linkKey").setCustomValidity("");
   if(e.target.id==="linkURL")$("#linkKey").value="";
   if(e.target.id==="clearKey"&&e.target.checked)$("#useApp").checked=false;
@@ -418,6 +462,7 @@ async function linkRequest(action,confirmed){
   if(confirmed){
     if(!pendingConsent||pendingConsent.action!==action||pendingConsent.url!==url)return;
     data=pendingConsent.data;
+    if(pendingConsent.network)data.allow_network=true;
   }
   $("#linkKey").value="";
   linkReset();session.busy=true;toggleBusy(true);
@@ -432,24 +477,27 @@ async function linkRequest(action,confirmed){
     if(action==="save"){editor.close();return}
     linkResult.innerHTML=`<p class="success">${esc(result.detail+retype)}</p>${modelRows(result.models||[])}`;
   }else if(result.needs_network_consent){
-    pendingConsent={action,url,data:{...data,allow_network:true}};
+    pendingConsent={action,url,data,network:true};
     linkResult.innerHTML=`<div class="consent"><h3>Connect to ${esc(result.host)}?</h3>
       <p>Agents will send project files to this computer.${result.url.startsWith("http:")?" This HTTP connection is unencrypted. Others on your network could read the files and key.":""}</p>
       <p>${esc(result.url)}</p><div class="actions"><button type="button" data-cancel-link>Cancel</button>
       <button type="button" data-consent>Connect and ${action}</button></div></div>`;
+    linkResult.querySelector("[data-cancel-link]").focus({preventScroll:true});
   }else if(result.needs_key){
     $("#linkAuth").open=true;
     $("#clearKey").checked=$("#useApp").checked=false;syncAuth();
     prefError(editor,result.detail);$("#linkKey").focus();
     return;
   }else{
-    linkResult.innerHTML=`<p class="caution">${esc(result.detail+retype)}</p>`;
+    linkResult.innerHTML=troubleTitle[result.trouble]?troubleNote(result)+(retype?`<p class="sub">${esc(retype)}</p>`:""):`<p class="caution">${esc(result.detail+retype)}</p>`;
+    $("#tryLink").textContent="Test again";
     if(action==="save"){
       pendingConsent={action,url,data:{...data,anyway:true}};
       linkResult.innerHTML+='<button type="button" data-consent>Save offline anyway</button>';
     }
   }
-  linkResult.scrollIntoView({block:"nearest"});
+  linkResult.scrollTop=0;
+  editor.scrollTop=editor.scrollHeight;
 }
 linkForm.onsubmit=e=>{e.preventDefault();if(!pendingConsent)linkRequest("save")};
 linkForm.onclick=async e=>{
@@ -457,8 +505,10 @@ linkForm.onclick=async e=>{
   if(!b||b.disabled)return;
   const session=editingLink,c=session?.saved;
   if(b.id==="tryLink")return linkRequest("test");
-  if(b.hasAttribute("data-cancel-link"))return linkReset();
-  if(b.hasAttribute("data-consent")&&pendingConsent)return linkRequest(pendingConsent.action,true);
+  if(b.hasAttribute("data-cancel-link")){
+    linkReset();$("#tryLink").focus();return;
+  }
+  if(b.hasAttribute("data-consent")&&pendingConsent&&e.isTrusted)return linkRequest(pendingConsent.action,true);
   if(b.id==="unlink"&&c?.can.remove){
     linkReset();$("#linkKey").value="";
     linkResult.innerHTML=`<p>Remove <strong>${esc(c.name)}</strong> and forget its saved key?</p><div class="actions">
@@ -496,17 +546,22 @@ function updateSetup(){
   $("#teamHint").classList.toggle("invalid",invalid);
   const list=$("#chosen");
   put(list,team.map((c,i)=>{
-    const settings=available(c)?choiceDescription(c):"Unavailable", warning=offering(c)?.warning;
+    const settings=available(c)?choiceDescription(c):"Unavailable", warning=offering(c)?.warning, server=connection(c.kind);
+    const display=server&&settings===names[i]?"":server&&settings.startsWith(names[i]+" · ")?settings.slice(names[i].length+3):settings;
     return `<div class="row member ${available(c)?"":"away"} ${c===editing?"editing":""}">
-      ${avatar(service(c)?.type||c.kind)}<span class="grow cut" title="${esc(names[i])}">${esc(names[i])}</span>
-      <span class="sub settings ${warning?"warn":""}" title="${esc([settings,warning].filter(Boolean).join(" · "))}">${esc(settings)}</span>
+      ${avatar(service(c)?.type||c.kind)}<div class="grow"><div class="row"><span class="grow cut" title="${esc(names[i])}">${esc(names[i])}</span>
+      <span class="sub settings ${warning?"warn":""}" title="${esc([settings,warning].filter(Boolean).join(" · "))}">${esc(display)}</span>
+      </div>${server?`<div class="memberSource">${icon(server.network?"computers":"local")}<span><bdi>${esc(server.name)}</bdi> · <bdi>${esc(computer(server))}</bdi></span></div>`:""}</div>
       <button type="button" class="mini ghost" data-adjust="${i}" aria-label="Edit settings for ${esc(names[i])}" ${creating?"disabled":""}>${icon("edit")}</button>
       <button type="button" class="mini ghost" data-omit="${i}" aria-label="Remove ${esc(names[i])}" ${creating?"disabled":""}>${icon("x")}</button>
     </div>`;
   }).join(""));
   if(size<3||!team.includes(directorChoice))directorChoice=null;
   const box=$("#startDirector");box.hidden=size<3;
-  put(box,size<3?"":directorField(names.map((n,i)=>`<option value="${i}">${esc(n+" · "+choiceDescription(team[i]))}</option>`).join(""),"lead")+guide);
+  put(box,size<3?"":directorField(names.map((n,i)=>{
+    const server=connection(team[i].kind);
+    return `<option value="${i}">${esc(n+" · "+(server?sourceName(server):choiceDescription(team[i])))}</option>`;
+  }).join(""),"lead")+guide);
   if($("#lead")){
     $("#lead").value=directorChoice?String(team.indexOf(directorChoice)):"";
     $("#lead").disabled=creating;
@@ -623,11 +678,11 @@ function agentControls(p) {
   const g=p.agents[el.dataset.id];
   if(!g)return $("#sheet").close();
   $("#heading").textContent=g.label;
-  const who=kind(p,g.id), id=esc(g.id), review=p.looks.find(r=>r.agent===g.id);
+  const who=kind(p,g.id), id=esc(g.id), review=p.looks.find(r=>r.agent===g.id), server=connection(g.provider);
   const action=(key,attributes,text,style="")=>`<div><button class="${style}" ${attributes} ${g.can[key]?"":"disabled"}>${text}</button>
     <p class="sub">${esc(g.why[key])}</p></div>`;
   put(el,`<div class="row agent-info ${who}">${avatar(who)}<div><strong>${esc(statusText(p,g))}${g.role==="director"?" · Director":""}</strong>
-    <p>${esc(description(p,g))}</p><p class="sub">${esc(agentDescription(g))}</p>${g.provider?`<p class="sub">${esc(providerName(g.provider))} · ${esc(g.model)}</p>`:""}</div></div>
+    <p>${esc(description(p,g))}</p><p class="sub">${esc(agentDescription(g))}</p>${g.provider?`<p class="sub">${esc(server?sourceName(server):providerName(g.provider))} · ${esc(g.model)}</p>`:""}</div></div>
     ${g.role==="director"?guide:""}
     ${review?`<div class="reviewQuestion"><strong>R${review.num} · Read-only review for ${esc(label(p,review.asker))}</strong><p class="preserve">${esc(review.task)}</p></div>`:""}
     ${!p.closing&&g.can.reopen?`<button data-reopen="${id}">${icon("restore")} Reconnect agent</button>`:""}
@@ -702,14 +757,19 @@ function choiceData(c){
 function catalog(el,c,multi=false){
   const enabled=c&&available(c), group=service(c), model=offering(c);
   const buttons=state.catalog.map(v=>{
-    const network=connection(v.id)?.network;
+    const server=connection(v.id), app=server&&serverApp(server);
     const enabled=v.available&&modelsFor(v).length&&(!multi||editing||team.length<8)&&(!multi||!creating);
     return `<button class="choice ${v.local?"local":""}" type="button" data-kind="${esc(v.id)}"
-      ${enabled?"":"disabled"} aria-pressed="${v.id===c?.kind}" title="${esc(v.reason||v.name)}">
-      ${avatar(v.type||v.id)}<span><strong>${esc(v.name)}</strong>${network?'<span class="sub">Network</span>':""}</span><i class="dot" aria-hidden="true"></i></button>`;
+      ${enabled?"":"disabled"} aria-pressed="${v.id===c?.kind}" title="${esc(v.reason||server?.url||v.name)}">
+      ${avatar(v.type||v.id)}<span><strong><bdi>${esc(v.name)}</bdi></strong>${app?` <span class="sourceApp">· ${esc(app)}</span>`:""}${server?locationLine(server):""}</span><i class="dot" aria-hidden="true"></i></button>`;
   }).join("");
-  const reasons=state.catalog.filter(v=>!v.available).map(v=>
-    `<p class="reason"><i class="dot"></i>${esc(v.reason||v.name+" is unavailable")}</p>`).join("");
+  const reasons=state.catalog.filter(v=>!v.available).map(v=>{
+    const server=connection(v.id);
+    if(server&&troubleTitle[server.trouble]){
+      return `<div class="catalogTrouble">${troubleNote(server)}${server.can.edit?`<button type="button" data-retry="${esc(v.id)}" aria-label="Test again, ${esc(sourceName(server))}">Test again</button>`:""}</div>`;
+    }
+    return `<p class="reason"><i class="dot"></i><span><bdi>${esc(v.name)}</bdi> · ${esc(v.reason||"Unavailable")}</span></p>`;
+  }).join("");
   const fields=(title,field,items,chosen)=>`<label>${title}<select data-field="${field}" aria-label="${title}">
     ${!items.some(m=>m.id===chosen)?'<option value="" selected disabled>Choose again</option>':""}
     ${items.map(m=>`<option value="${esc(m.id)}" ${m.id===chosen?"selected":""}>${esc(m.label)}</option>`).join("")}
@@ -722,7 +782,8 @@ function catalog(el,c,multi=false){
       controls+=`<p class="hint">${esc(model.hint)}</p>`;
       if(c.kind==="gemini")controls+='<p class="limits">{{name}} disables AI credit overages for this session.</p>';
       if(model.warning)controls+=`<p class="warn" role="status">${esc(model.warning)}</p>`;
-      if(connection(c.kind)?.network)controls+='<p class="warn">This server is on another computer. Project files will be sent there.</p>';
+      const server=connection(c.kind);
+      if(server?.network)controls+=`<p class="warn destination" role="status">${icon("shield")}<span>Project files will go to <bdi>${esc(computer(server))}</bdi>.${server.url.startsWith("http:")?" HTTP is unencrypted.":""}</span></p>`;
       if(group.local)controls+=`<details class="localInfo"><summary>Local access and model ID</summary>
         <p class="limits">${esc(model.id)}</p><p class="limits"><b>Local agents can</b> ${esc(lowerFirst(state.local_agents.can))}
         <b>They can’t</b> ${esc(lowerFirst(state.local_agents.cannot))}</p></details>`;
@@ -732,7 +793,13 @@ function catalog(el,c,multi=false){
   const blocked=!enabled||creating||(!editing&&team.length>=8);
   const actions=multi?`<div class="actions">${c?`<button type="button" id="cancelEdit">${editing?"Cancel edit":"Clear"}</button>`:""}
     <button type="button" id="enroll" ${blocked?"disabled":""}>${icon(editing?"check":"plus")}${editing?"Save settings":"Add to team"}</button></div>`:"";
-  put(el,`${multi?`<h3>${editing?"Edit agent":"Choose an agent"}</h3>`:""}<div class="services">${buttons}</div><div class="reasons">${reasons}</div>${controls}${actions}${state.setup?'<button type="button" class="manage" data-prefs="1">Accounts &amp; local models</button>':""}`);
+  const manage=state.setup?`<div class="manageSources">
+    <button type="button" class="manage" data-prefs="1">Accounts</button>
+    <button type="button" class="manage" data-prefs="2">Local models</button>
+    <button type="button" class="manage" data-connect-computer>${icon("computers")}Connect another computer</button>
+    </div>`:"";
+  const status=`<div class="reasons">${reasons}</div>`;
+  put(el,`${multi?`<h3>${editing?"Edit agent":"Choose an agent"}</h3>`:""}<div class="services">${buttons}</div>${manage}${multi?controls+actions+status:status+controls}`);
 }
 const lowerFirst=text=>text.charAt(0).toLowerCase()+text.slice(1);
 let selected=null,setupChoice=null,editing=null;
@@ -912,9 +979,10 @@ function sidebar(p) {
   }).join("")||'<p class="empty">No projects yet</p>');
   const servers=state.connections||[];
   $("#modelTitle").hidden=!servers.length;
-  put($("#providers"),servers.map(c=>`<button class="provider row ${esc(c.status)}" data-prefs="2" title="${esc(c.detail)}">
-    ${icon(paths[c.type]?c.type:"local")}<span class="grow cut">${esc(c.name)}</span>
-    <span class="sub">${esc(({ready:"Ready",locked:"Key",off:"Offline",checking:"Checking",empty:"Empty"})[c.status]||"Check")}</span><i class="dot"></i></button>`).join(""));
+  put($("#providers"),servers.map(c=>`<button class="provider row ${esc(c.status)}" data-prefs="2" title="${esc(sourceName(c)+" · "+c.detail)}">
+    ${icon(c.network?"computers":paths[c.type]?c.type:"local")}<span class="grow cut">${esc(c.name)}</span>
+    <span class="sub">${esc(({ready:"Ready",locked:"Key",off:"Offline",checking:"Checking",empty:"Empty"})[c.status]||"Check")}</span><i class="dot"></i>
+    ${c.network?`<span class="cut providerHost">${esc(computer(c))}</span>`:""}</button>`).join(""));
 }
 function statusText(p,g) {
   if(g.state==="trust")return "Folder trust";
@@ -983,10 +1051,11 @@ function faces(p) {
     const who=kind(p,g.id), on=g.id===p.turn&&!p.stopped, desc=description(p,g);
     const detail=desc;
     const role=g.role==="director"?"Director":g.provider?providerName(g.provider):({claude:"Claude Code",codex:"Codex",gemini:"Antigravity"})[g.kind];
-    const config=agentDescription(g);
-    return `<div class="seat ${on?"on":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc(g.label+" · "+config+" · "+desc)}">
+    const server=connection(g.provider), config=agentDescription(g);
+    const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):config;
+    return `<div class="seat ${on?"on":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
       <span class="row">${avatar(who)}<span class="grow"><strong class="cut">${esc(g.label)}</strong><span class="role cut ${g.role==="director"?"director":""}">${esc(role)}</span></span>
-      <span class="time"></span></span><span class="configuration cut" title="${esc(config)}">${esc(config)}</span><span class="row">
+      <span class="time"></span></span><span class="configuration cut" title="${esc(detailLine)}">${esc(detailLine)}</span><span class="row">
       <span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
       <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show?"":icon("right")}</span></button>${g.can.show?showAgent(p.id,g.id,g.shown):""}</div>`;
   }).join(""));
@@ -1426,6 +1495,11 @@ document.addEventListener("click",async e=>{
   else if(d.conversation)$("#reconnect").close(d.conversation);
   else if(b.id==="restore"||b.id==="restoreAll")restore(b.id==="restoreAll");
   else if(b.id==="addAgent")addAgent(p);
+  else if("connectComputer" in d)editConnection(null,true);
+  else if(d.retry){
+    const saved=connection(d.retry);
+    if(saved?.can.edit){editConnection(saved);linkRequest("test")}
+  }
   else if(d.prefs!==undefined){$("#sidebar").close();openPrefs(b.matches("#settings,#blank button")&&rulesDraft!==null?4:+d.prefs)}
   else if(d.permit&&e.isTrusted)answerApproval(b);
   else if(d.show||d.window){
@@ -1878,7 +1952,7 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
 .services .choice:not(:disabled) .dot{color:#19a779}
 .services .local .sub{display:block;margin-top:1px;font-size:11.5px}
 .services span strong{font-size:13px;font-weight:620}
-.catalog .reasons{display:grid;gap:4px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.catalog .reasons{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .catalog .reasons:empty{display:none}
 .catalog .reason{display:flex;align-items:baseline;gap:6px}
 .catalog .reason .dot{background:#b3b2c1;width:6px;height:6px}
@@ -2068,6 +2142,8 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 #providers .provider{background:none;border-color:transparent;margin:1px 0;color:#deeeec}
 #providers .provider:hover{background:#ffffff13}
 #providers .grow{min-width:0}
+.provider:has(.providerHost){display:grid;grid-template-columns:auto 1fr auto auto}
+.providerHost{grid-column:2/-1;font-size:11.5px;color:#a7c7c7;font-weight:450;margin-top:-4px}
 #settings,#quit{width:100%;justify-content:flex-start;padding-inline:9px;color:#e1f5ee;font-size:13px}
 #settings{margin-top:5px}
 #quit{opacity:.82}
@@ -2097,8 +2173,26 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 :focus-visible{outline-color:var(--focus)}
 .rail :focus-visible,#prefsNav :focus-visible{outline-color:#93edd3}
 .services .choice{overflow-wrap:anywhere}
-.services .local{padding-inline:7px 20px}
-.manage{border:none;box-shadow:none;color:var(--accentUI);font-size:12px;min-height:26px;padding-block:3px}
+.services .local{padding:9px 19px 9px 11px;text-align:left;justify-content:flex-start;gap:9px}
+.services .local .avatar{width:30px;height:30px}
+.locationLine,.memberSource{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:12px;font-weight:470;line-height:1.4;overflow-wrap:anywhere}
+.locationLine svg,.memberSource svg{width:14px;height:14px}
+.memberSource{margin-top:2px}
+.services .locationLine{margin-top:2px}
+.services .sourceApp{font-size:12px;font-weight:470;color:var(--muted)}
+.services .choice.local[aria-pressed=true],.services [aria-pressed=true] .locationLine{color:var(--accentUI)}
+#startCatalog .services .local{padding-inline:8px 14px;gap:6px}
+#startCatalog .services .local .avatar{width:25px;height:25px}
+#startCatalog .manage{padding-inline:4px}
+#startCatalog .manage[data-connect-computer]{padding-inline:6px}
+#startCatalog .manage svg{display:none}
+.manageSources{display:flex;align-items:center;flex-wrap:wrap;gap:3px}
+.manage{border:none;background:transparent;box-shadow:none;color:var(--accentUI);font-size:12px;min-height:28px;padding:4px 6px;gap:6px;border-radius:7px}
+.manage[data-connect-computer]{margin-left:auto;background:var(--tint);padding-inline:9px}
+.manage svg{width:16px;height:16px}
+.catalog .catalogTrouble{width:100%;padding:9px 10px;border-radius:10px;background:var(--soft)}
+.catalogTrouble button{margin:7px 0 0 25px;min-height:27px;font-size:12px;padding:4px 10px}
+.catalog .catalogTrouble .trouble{margin:0;padding:0}
 #setup .setupInfo:has(.catalog){max-height:calc(94vh - 156px);overflow:auto;padding:3px}
 #setup .setupGrid .catalog{padding-right:3px}
 #setup .setupInfo:has(#chosen){max-height:calc(94vh - 156px);overflow:auto;padding:4px}
@@ -2106,6 +2200,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 @media(max-height:720px){.seat .reveal{bottom:9px}.seat .face{min-height:117px}#providers{max-height:13vh}}
 /* Getting started */
 #prefs{width:min(784px,95vw);height:min(552px,92vh);padding:0;overflow:hidden}
+#prefs:has(.connectOptions){height:min(616px,94vh)}
 #prefs[open]{display:grid;grid-template-columns:219px 1fr}
 #prefsNav{display:flex;flex-direction:column;padding:24px 17px 0;overflow:hidden}
 #prefsNav .wordmark{gap:5px}
@@ -2139,10 +2234,22 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 .sourceCard,.noSource{border:1px solid var(--line);border-radius:13px;padding:12px 14px;overflow-wrap:anywhere}
 .sourceCard .row{gap:9px}
 .sourceCard .row>button,.sourceCard .row>a{flex:none}
-.sourceCard button,#addLink{min-height:31px;font-size:12.5px;padding:6px 10px;border-radius:8px}
+.sourceCard button{min-height:31px;font-size:12.5px;padding:6px 10px;border-radius:8px}
 .sourceCard p,.modelRow p{font-size:12.5px}
-#addLink{margin-bottom:12px;color:var(--accentUI)}
-#addLink svg{width:15px}
+.connectOptions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:16px}
+.connectOptions button{padding:12px;text-align:left;gap:10px}
+.connectOptions button:hover{border-color:var(--accentUI)}
+.connectOptions .sub{display:block;font-size:12px;margin-top:3px}
+.connectOptions svg:first-child{color:var(--accentUI);width:32px;height:32px;padding:6px;background:var(--tint);border-radius:9px}
+.connectOptions svg:last-child{color:var(--accentUI);width:16px;height:16px}
+.trouble,.destination,#networkHelp{display:flex;align-items:flex-start;gap:8px;overflow-wrap:anywhere}
+.trouble{padding:11px 12px;border-radius:10px;background:var(--soft)}
+.trouble svg{color:var(--accentUI);width:17px;height:17px}
+.trouble h3{font-size:13px;color:var(--ink)}
+.trouble p{font-size:12.5px;color:var(--muted);margin-top:3px;line-height:1.48}
+.sourceCard :is(.destination,.trouble){margin-top:9px}
+.destination svg,#networkHelp svg{margin-top:1px;width:15px;height:15px}
+.destination bdi{display:inline-block;max-width:100%;vertical-align:top}
 .noSource{background:var(--soft);text-align:center;padding:32px 12px}
 .noSource p{font-size:13px;color:var(--muted);margin-top:5px}
 .external{display:inline-flex;align-items:center;gap:2px;color:var(--accentUI);text-decoration:none;font-weight:620;font-size:13px}
@@ -2154,10 +2261,20 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 .sourceCard code{font:12px/1.5 ui-monospace,monospace;user-select:all;overflow-wrap:anywhere}
 .success{color:var(--mint)}
 .caution{color:var(--amber)}
-#linkEditor{width:min(540px,96vw);max-height:94vh}
+#linkEditor{width:min(554px,96vw);max-height:94vh}
+#linkEditor header{margin-bottom:14px}
 #linkEditor fieldset{margin:0;padding:0;border:none;gap:12px}
 #linkEditor fieldset>.row{align-items:baseline}
-#linkHint{margin-top:-5px}
+.linkLocation{display:flex;gap:4px;background:var(--soft);border-radius:11px;padding:4px}
+.linkLocation label{flex:1;position:relative;cursor:pointer}
+.linkLocation label span{display:flex;align-items:center;justify-content:center;gap:7px;padding:7px 4px;border-radius:8px;color:var(--muted);border:1px solid transparent}
+.linkLocation input[type=radio]{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;height:100%}
+.linkLocation input:checked+span{background:var(--surface);box-shadow:var(--shadow);border-color:var(--line);color:var(--accentUI)}
+.linkLocation input:focus-visible+span{outline:2px solid var(--focus);outline-offset:1px}
+#linkHint,#addressHelp{margin-top:-5px}
+#addressHelp code{user-select:all;font-size:12px}
+#linkEditor .sub strong,#addressExample{color:var(--ink);font-weight:570}
+#networkHelp svg{color:var(--accentUI)}
 #linkAuth{border-radius:10px;padding:10px 12px;background:var(--soft)}
 #linkAuth summary{color:var(--ink)}
 #linkAuth input[type=checkbox]{width:auto;margin:0;accent-color:var(--accentUI)}
@@ -2168,6 +2285,11 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #linkResult>button{margin-top:9px}
 #linkResult .consent{background:var(--cream);border:1px solid var(--goldLine);color:var(--amber);padding:12px;border-radius:12px}
 #linkResult .actions{margin-top:10px}
+#linkResult>.trouble+.sub{margin-top:6px}
+#linkResult:has(.consent){max-height:none}
+#linkForm:has(.consent)>.actions{display:none}
+#linkForm:has(#linkResult:not(:empty)) #networkHelp{display:none}
+#linkForm:has(.consent) :is(#linkHint,#addressHelp){display:none}
 .consent p{font-size:13px;margin-top:5px}
 .modelRow{border-top:1px solid var(--line);padding:8px 0 2px;margin-top:6px;font-size:13px}
 /* A tool warning, the actual command and the agent’s own explanation are distinct. */
@@ -2229,6 +2351,15 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #appearance:focus-visible{outline-color:#9ef1cf}
 #boardArt{flex-shrink:1;min-height:0;margin-top:0}
 @media(max-height:660px){
+ #linkForm:has(#linkResult:not(:empty)) #addressHelp{display:none}
+ .connectOptions{margin-bottom:10px}
+ .connectOptions button{padding-block:9px}
+ #linkEditor{padding:16px 20px}
+ #linkEditor header{margin-bottom:9px}
+ #linkForm,#linkEditor fieldset{gap:10px}
+ #linkEditor .sub{font-size:12.5px;line-height:1.38}
+ #linkEditor #linkAuth{padding:8px 11px}
+ #linkEditor #linkAuth input[type=password],#linkEditor #keyStorage{margin-top:6px}
  #prefSteps{margin-top:16px;gap:2px}
  #prefSteps button{padding-block:8px}
  #prefsNav{padding-top:17px}
@@ -2466,19 +2597,25 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
   <header class="row"><h2 id="linkTitle" class="grow"></h2><button class="mini ghost" data-close aria-label="Cancel" data-icon="x"></button></header>
   <form id="linkForm" class="stack" autocomplete="off">
     <fieldset class="stack">
-      <div class="row">
-        <label class="grow">Server<select id="linkType"></select></label>
-        <label class="grow">Name<input id="linkName" maxlength="40" required></label>
+      <div class="linkLocation" role="radiogroup" aria-label="Where does the model run?">
+        <label><input type="radio" name="linkLocation" id="thisMac" value="here" checked><span data-icon="local">This Mac</span></label>
+        <label><input type="radio" name="linkLocation" id="otherComputer" value="away"><span data-icon="computers">Another computer</span></label>
       </div>
+      <div class="row">
+        <label class="grow">Server<select id="linkType" aria-describedby="linkHint"></select></label>
+        <label class="grow">Connection name<input id="linkName" maxlength="40" required></label>
+      </div>
+      <p class="sub" id="linkHint" aria-live="polite"></p>
       <label>Server address<input id="linkURL" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
-      <p class="sub" id="linkHint"></p>
+      <p class="sub" id="addressHelp" hidden>For example, <code id="addressExample"></code>. On the other Mac, find its local hostname at the bottom of <strong>System Settings → General → Sharing</strong>.</p>
       <details id="linkAuth">
         <summary>API key</summary>
         <label class="row" id="useAppRow" hidden><input type="checkbox" id="useApp">Read the key from oMLX on this Mac</label>
         <label class="row" id="clearRow" hidden><input type="checkbox" id="clearKey">Forget the saved key</label>
-        <input id="linkKey" type="password" aria-label="API key" autocomplete="new-password" spellcheck="false">
+        <input id="linkKey" type="password" aria-label="API key" aria-describedby="keyStorage" autocomplete="new-password" spellcheck="false">
         <p class="sub" id="keyStorage"></p>
       </details>
+      <p class="sub" id="networkHelp" hidden><span data-icon="shield"></span><span>If macOS asks about your local network, choose <strong>Allow</strong>, then test again.</span></p>
     </fieldset>
     <div id="linkResult" role="status"></div>
     <p class="error" role="alert" hidden></p>
