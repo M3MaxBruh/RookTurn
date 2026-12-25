@@ -233,7 +233,8 @@ Models of many companies, paid by use, with the owner's own key. They are neithe
   A saved key is never sent back, so the field is always empty. A new key replaces the old one.
 - `POST /api/openrouter/check` looks again now. `POST /api/openrouter/remove` forgets the key. It is refused while an agent uses it.
 - `limit` and `left` are dollars for this key, `null` when the key has no limit of its own. Then suggest one: OpenRouter lets the owner set it at `key_url`, and nothing else stops
-  an agent from using up their credit. `resets` is `daily`, `weekly`, `monthly` or `null`. What is left on the whole account is only at `credit_url`.
+  an agent from using up their credit. A limit that never resets counts everything the key has spent since it was made, so for an old key a low limit is used up at once: suggest a **new** key with a limit.
+  `left` is 0 then, never less, and it says nothing about the credit on the account. `resets` is `daily`, `weekly`, `monthly` or `null`. What is left on the whole account is only at `credit_url`.
 - `spent_today` counts everything done with this key, in this app or elsewhere. `free` is the number of requests to free models for today, `null` if unknown. Both days begin at midnight UTC.
 - Show `note` before the owner adds such an agent.
 - OpenRouter's models run in the Codex tool. It has to be installed, but not signed in. The owner's own Codex agents are not changed by this.

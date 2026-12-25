@@ -90,7 +90,7 @@ class Router(B.Flow):
         self.assertEqual([usual("low", "high", "max", u="max"), usual("low", "max", u="max"), usual("low", "high", u="low"), usual("minimal", u="nonsense")], ["high", "low", "low", "minimal"]); ends = O.choice(dict(USER[0], expiration_date="2027-01-19", pricing=dict(USER[0]["pricing"], overrides=[{"min_prompt_tokens": 272000, "prompt": "0.000016"}])), {})
         self.assertEqual((ends["warning"], ends["dearer_from"]), ("OpenRouter stops offering it on 2027-01-19.", 272000)); self.assertEqual([O.size(m) for m in (large, tiny, None, dict(large, price={"in": 1, "out": 1}))], [5, 3, 3, 2])
         for odd in ({}, {"id": "a/b"}, {"id": "a/b;rm -r", "name": "x"}, dict(USER[0], pricing={"prompt": "x", "completion": None}), dict(USER[0], pricing=None), dict(USER[0], context_length=None)): self.assertIsNone(O.choice(odd, {}), odd)
-        self.assertEqual(O.allowance({"limit": None, "limit_remaining": True, "usage_daily": "1", "free_model_daily_requests": [], "label": KEY}), {"limit": None, "left": None, "resets": None, "spent_today": None, "free": None}); self.assertNotIn("sk-or", json.dumps(O.allowance(MONEY)))
+        self.assertEqual(O.allowance({"limit": None, "limit_remaining": True, "usage_daily": "1", "free_model_daily_requests": [], "label": KEY}), {"limit": None, "left": None, "resets": None, "spent_today": None, "free": None}); self.assertNotIn("sk-or", json.dumps(O.allowance(MONEY))); self.assertEqual(O.allowance(dict(MONEY, limit=1, limit_remaining=-29.77))["left"], 0)
 
     def test_who_gets_the_key(self):
         """Only Codex asks for it, by a command that names no key, and only for the address it was saved for."""

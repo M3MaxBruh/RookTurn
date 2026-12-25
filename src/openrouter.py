@@ -85,7 +85,9 @@ def allowance(d):
     d = d if isinstance(d, dict) else {}
     free = d.get("free_model_daily_requests")
     free = {k: number(free.get(k)) for k in ("limit", "remaining")} if isinstance(free, dict) else {}
-    return {"limit": number(d.get("limit")), "left": number(d.get("limit_remaining")), "resets": d.get("limit_reset") if d.get("limit_reset") in ("daily", "weekly", "monthly") else None,
+    left = number(d.get("limit_remaining"))
+    return {"limit": number(d.get("limit")), "left": None if left is None else max(left, 0.0),      # below 0 once a limit is lowered under what the key has spent. That is no debt, so it must not look like one
+            "resets": d.get("limit_reset") if d.get("limit_reset") in ("daily", "weekly", "monthly") else None,
             "spent_today": number(d.get("usage_daily")), "free": {"limit": int(free["limit"]), "left": int(free["remaining"])} if None not in (free.get("limit"), free.get("remaining")) else None}
 
 
