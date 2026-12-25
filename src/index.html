@@ -60,6 +60,7 @@ function icon(type) {
 $$("[data-icon]").forEach(e=>e.insertAdjacentHTML("afterbegin", icon(e.dataset.icon)));
 // Original chess silhouettes for the command-line agents.
 const pieces={
+  openrouter: "M10.4 2.4a1.6 1.6 0 1 1 3.2 0 1.6 1.6 0 0 1-3.2 0ZM12 4.5c1 .7 1.9 1.4 2.6 2.1l-3.2 3.3 1.2 1.2 3.2-3.3c2.2 2.7 2.1 5-.4 6.6H8.6C5.2 12.3 6 8.8 12 4.5ZM7.5 15.7h9l1.5 2H6ZM5 19h14l2 3H3Z",
   grok: "M8.8 10.2a5.1 5.1 0 1 1 6.4 0h2.3a1.2 1.2 0 0 1 0 2.4h-11a1.2 1.2 0 0 1 0-2.4ZM8.5 14h7c.3 1.9 1.3 3 3.5 3.6H5c2.2-.6 3.2-1.7 3.5-3.6ZM4 19h16l1 3H3Z",
   claude: "M5 17.5C5 14.5 10 13 10.7 9.7L6.1 12a1.6 1.6 0 0 1-2-.4L2.4 9.5 8 3.9V1l3.7 1.8c6 .8 8.4 7 7.3 14.7ZM8.7 5.1a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 1 0 0-2.2ZM4 19h16l1 3H3Z",
   codex: "M4 2h3.8v3.4h2.4V2h3.6v3.4h2.4V2H20v6H4Zm2.9 7.5h10.2l1.4 8h-13ZM4 19h16l1 3H3Z",
@@ -79,7 +80,7 @@ const native = window.webkit?.messageHandlers?.dashboard;
 $("#quit").hidden = !!native;
 const label = (p,id) => p.names[id]?.label ?? ({owner:"You",all:"Everyone",both:"Everyone",open:"Board open"}[id] || id);
 function visual(type){
-  return ["omlx","tensorfold","ollama","lmstudio","custom","codex","gemini","grok","claude","owner"].includes(type)?type:"local";
+  return ["omlx","tensorfold","ollama","lmstudio","custom","codex","gemini","grok","openrouter","claude","owner"].includes(type)?type:"local";
 }
 const kind=(p,id)=>visual(p.names[id]?.provider_type||connection(p.names[id]?.provider)?.type||p.names[id]?.kind||"owner");
 const providerName=id=>connection(id)?.name||state.catalog.find(c=>c.id===id)?.name||"Local model";
@@ -169,9 +170,64 @@ function troubleNote(c){
   return `<div class="trouble row">${icon(asleep?"moon":"computers")}<div class="grow">
     <h3>${troubleTitle[c.trouble]}</h3><p>${esc(c.detail)}${asleep?" Wake it and test again.":""}</p></div></div>`;
 }
-const readySources=()=>state.catalog.filter(v=>v.available&&(v.usual||v.models.length));
+const readySources=()=>state.catalog.filter(v=>v.available&&(v.apart||v.usual||v.models.length));
 function help(url,label){
   return /^https:\/\//.test(url)?`<a class="external" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label} ${icon("external")}</a>`:"";
+}
+const usd=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4});
+const dollars=n=>n==null?"—":usd.format(Math.max(0,n));
+const routerEntry=()=>state.catalog.find(v=>v.id==="openrouter");
+function routerSettings(){
+  return `<div id="routerSettings">
+    <p class="sub">Optional · Use your key for free models or pay per use.</p>
+    <article class="sourceCard"><div id="routerUsage" aria-live="polite"></div>
+      <form id="routerForm" autocomplete="off">
+        <label for="routerKey">OpenRouter API key</label>
+        <div class="row"><input id="routerKey" class="grow" required type="password" placeholder="Paste a key" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="routerStorage">
+          <button class="primary">Save</button></div>
+        <p id="routerStorage" class="sub">Saved in your Mac’s Keychain. Saving a new key replaces the current one.</p>
+      </form>
+    </article>
+    <div class="row routerLinks">${help(state.openrouter.key_url,"Create or manage keys")}${help(state.openrouter.credit_url,"View account total on OpenRouter")}</div>
+    <p class="sub">Requires the Codex tool. No Codex sign-in needed.</p>
+  </div>`;
+}
+function refreshRouterSettings(){
+  const r=state.openrouter, form=$("#routerForm"), entry=routerEntry();
+  if(!r||!form)return;
+  const ready=r.status==="ready", known=ready||r.has_key&&(r.spent_today!=null||r.limit!=null||r.free);
+  const action=(op,title)=>r.can[op]?`<button type="button" data-router-action="${op}">${title}</button>`:"";
+  const limit=r.limit==null?"No limit":dollars(r.left);
+  put($("#routerUsage"),`<div class="row">${avatar("openrouter")}<div class="grow">
+    <h3>${r.has_key?"Saved key":"Use your own key"}</h3>
+    <p class="sub ${ready?"success":r.status==="none"?"":"caution"}">${esc(r.detail)}${ready?` · ${r.models} models · ${r.free_models} free`:""}</p></div>
+    ${action("check","Check again")}${action("remove","Remove")}</div>
+    ${known?`<dl class="usage">
+      <div><dt>Left on this key</dt><dd>${limit}</dd></div>
+      <div><dt>Spent today</dt><dd>${dollars(r.spent_today)}</dd></div>
+      <div><dt>Free requests left today</dt><dd>${r.free?Math.max(0,r.free.left).toLocaleString():"—"}</dd></div>
+    </dl><p class="sub">${ready?"":"Last known figures. "}${r.limit!=null?`${dollars(r.limit)} limit${r.resets?", resets "+esc(r.resets):""}. `:""}Daily totals count all uses of this key since midnight UTC.</p>
+    ${r.limit==null?'<p class="caution">Create a new key with a spending limit to cap what agents can spend.</p>':r.left===0?'<p class="caution">This key has reached its limit. Past spending counts on an older key. You can create a new key with its own limit.</p>':""}`:""}
+    ${ready&&!entry?.available?`<p class="caution">${esc(entry?.reason)}. <button class="guidance" data-step="1">Open Accounts</button></p>`:""}`);
+  form.hidden=!r.can.save;
+  $("#routerKey").placeholder=r.has_key?"Paste a replacement key":"Paste a key";
+  for(const b of $$("#routerSettings button"))b.disabled=$("#routerKey").disabled;
+}
+async function routerAction(op){
+  const input=$("#routerKey");
+  if(changing||!input||!state.openrouter?.can[op])return;
+  const data=op==="save"?{key:input.value.trim()}:{};
+  input.value="";
+  $("#prefs .error").hidden=true;
+  changing=true;input.disabled=true;refreshRouterSettings();
+  if(op==="save")$("#routerForm button").textContent="Saving…";
+  try{
+    await send("/api/openrouter/"+op,data,msg=>prefError(prefs,msg));
+  }finally{
+    changing=false;input.disabled=false;
+    $("#routerForm button").textContent="Save";
+    refreshRouterSettings();
+  }
 }
 function accountRow(a){
   const missing=a.status==="missing", waiting=a.status==="signing_in", ready=a.status==="ready";
@@ -256,6 +312,7 @@ async function saveRules(){
 }
 function refreshPrefs(){
   if(!prefs.open)return;
+  if($("#routerSettings"))return refreshRouterSettings();
   if($("#ownerRules")){
     if(rulesDraft===null&&$("#ownerRules").value!==state.setup.rules)showRules();
     return;
@@ -280,7 +337,7 @@ function refreshPrefs(){
   if(step===3){
     const ready=readySources();
     put($("#readyList"),ready.length?ready.map(v=>`<div class="row">${avatar(v.type||v.id)}<strong class="grow cut">${esc(v.name)}</strong>
-      ${connection(v.id)?locationLine(connection(v.id)):""}<span class="sub success">Ready</span></div>`).join(""):'<p>You can set up an account or a model now, or do it later from Settings.</p>');
+      ${connection(v.id)?locationLine(connection(v.id)):""}<span class="sub success">${v.apart&&state.openrouter.status!=="ready"?"Saved models":"Ready"}</span></div>`).join(""):'<p>You can set up an account or a model now, or do it later from Settings.</p>');
   }
 }
 function openPrefs(n=0,first=false){
@@ -291,11 +348,12 @@ function openPrefs(n=0,first=false){
 function prefStep(n){
   step=n;
   $("#prefs .error").hidden=true;
-  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project"][step];
+  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project","OpenRouter"][step];
   $("#prefsClose").setAttribute("aria-label",firstRun?"Skip setup":"Close settings");
   $("#prefSteps").innerHTML=[0,1,2,firstRun?3:4].map((page,i)=>`<button data-step="${page}" aria-current="${page===step?"step":"false"}"><span>${i+1}</span>${sections[page]}</button>`).join("");
   const body=$("#prefsBody");
-  body.innerHTML=[
+  if(state.openrouter)$("#prefSteps").insertAdjacentHTML("beforeend",`<button data-step="5" aria-current="${step===5?"step":"false"}">${avatar("openrouter")}OpenRouter${firstRun?"<small>Optional</small>":""}</button>`);
+  body.innerHTML=n===5?routerSettings():[
     `<p>${firstRun?"Give your agents a shared board. They take turns working in one folder. You see their progress and decide what to approve.":"Choose how the agents address you on the board."}</p>
       <label for="ownerName">Display name <small>Optional</small></label><input id="ownerName" maxlength="40" placeholder="You" autocomplete="off" value="${esc(state.setup.owner_name)}">
       <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>`,
@@ -314,7 +372,7 @@ function prefStep(n){
       <p class="sub" id="ruleTiming">Agents hear about a change the next time they use the board. AGENTS.md gets the new text when a project starts or its agents reconnect.</p>`
   ][n];
   body.scrollTop=0;
-  $("#prefsFoot").innerHTML=`${firstRun&&n?'<button id="prefBack">Back</button>':""}<div class="grow"></div>
+  $("#prefsFoot").innerHTML=firstRun&&n===5?'<div class="grow"></div><button class="primary" data-step="1">Back to accounts</button>':`${firstRun&&n?'<button id="prefBack">Back</button>':""}<div class="grow"></div>
     ${firstRun?`<button id="prefSkip" class="ghost">${n===3?"Later":"Skip"}</button>`:""}
     <button class="primary" id="prefNext">${firstRun?(n===3?"New project":"Continue"):n?"Done":"Save"}</button>`;
   const rules=$("#ownerRules");
@@ -340,6 +398,7 @@ async function navigatePrefs(n,skip=false,start=false){
       if(!await send("/api/setup/owner",{name:field.value.trim()},fail))return;
     }
     if(!view.isConnected||!prefs.open)return;
+    if($("#routerKey"))$("#routerKey").value="";
     if(n!==null){prefStep(n);return}
     if(firstRun&&!await send("/api/setup/done",{},fail))return;
     prefs.close();
@@ -355,6 +414,7 @@ prefs.onclick=async e=>{
   const b=e.target.closest("button");if(!b||b.disabled||changing)return;
   const d=b.dataset;
   if(d.step!==undefined)return navigatePrefs(+d.step);
+  if(d.routerAction)return routerAction(d.routerAction);
   if(b.id==="discardRules"){
     $("#prefs .error").hidden=true;
     keepRules(null);showRules();$("#ownerRules").focus();return;
@@ -550,7 +610,8 @@ function updateSetup(){
   const list=$("#chosen");
   put(list,team.map((c,i)=>{
     const settings=available(c)?choiceDescription(c):"Unavailable", warning=offering(c)?.warning, server=connection(c.kind);
-    const display=server&&settings===names[i]?"":server&&settings.startsWith(names[i]+" · ")?settings.slice(names[i].length+3):settings;
+    const display=c.kind==="openrouter"&&available(c)?[estimate(offering(c)),c.effort&&effortName(c.effort)].filter(Boolean).join(" · "):
+      server&&settings===names[i]?"":server&&settings.startsWith(names[i]+" · ")?settings.slice(names[i].length+3):settings;
     return `<div class="row member ${available(c)?"":"away"} ${c===editing?"editing":""}">
       ${avatar(service(c)?.type||c.kind)}<div class="grow"><div class="row"><span class="grow cut" title="${esc(names[i])}">${esc(names[i])}</span>
       <span class="sub settings ${warning?"warn":""}" title="${esc([settings,warning].filter(Boolean).join(" · "))}">${esc(display)}</span>
@@ -692,6 +753,7 @@ function agentControls(p) {
     ${g.can.show?showAgent(p.id,g.id,g.shown):""}
     ${g.state==="failed"&&g.can.use_window?`<button data-window="${id}">Start in a Terminal window</button>`:""}
     ${g.provider?'<button data-prefs="2">Local model settings</button>':""}
+    ${g.kind==="openrouter"&&state.openrouter?'<button data-prefs="5">OpenRouter settings</button>':""}
     ${action("give_control",`data-give="${id}"`,"Give control","primary")}
     ${g.can.direct?`<button data-direct="${id}">Make director</button>`:""}
     <div class="row">
@@ -728,13 +790,145 @@ function removeAgent(p,id){
     <div class="actions"><button type="button" data-close>Cancel</button><button class="danger">Remove agent</button></div></form>`);
 }
 
+// OpenRouter's list is too large for each board update. Keep the server's full IDs,
+// including the distinction between free and paid models with the same display name.
+const browser=$("#routerPicker"), query=$("#routerSearch"), freeOnly=$("#routerFree");
+$("#routerPiece").innerHTML=avatar("openrouter");
+let routerModels=[], routerVersion=null, routerRequest=null, routerFailure="", routerTarget=null, routerDraft=null;
+const effortName=id=>id==="xhigh"?"Extra high":id[0].toUpperCase()+id.slice(1);
+const estimate=m=>m.free?"Free":m.small_job===0?"About $0.01 or less":"About "+dollars(m.small_job);
+const jobPrice=m=>estimate(m)+(m.free?"":" for a small job");
+function syncRouter(){
+  const r=state.openrouter;
+  if(browser.open&&!routerTarget?.closest("dialog[open]"))browser.close();
+  const version=r?.has_key?r.listed:null;
+  if(version!==routerVersion){
+    routerRequest?.abort();routerRequest=null;
+    routerVersion=version;routerModels=[];routerFailure="";routerDraft=null;
+  }
+  const needed=browser.open||[...team,setupChoice,selected].some(c=>c?.kind==="openrouter");
+  if(needed&&r?.models&&!routerModels.length&&!routerRequest&&!routerFailure)loadRouter();
+  if(browser.open)routerResults();
+}
+async function loadRouter(){
+  const request=routerRequest=new AbortController();
+  try{
+    const response=await fetch("/api/openrouter/models",{signal:request.signal,cache:"no-store"});
+    if(!response.ok)throw Error();
+    const list=await response.json();
+    if(request!==routerRequest)return;
+    if(list.listed!==routerVersion||!list.models.length)throw Error();
+    routerModels=list.models.map(m=>({...m,efforts:m.efforts.map(id=>({id,label:effortName(id)}))}));
+  }catch{
+    if(request!==routerRequest)return;
+    routerFailure="Couldn’t load the model list.";
+  }
+  routerRequest=null;
+  if(browser.open)routerResults();
+  if($("#setup").open)updateSetup();
+  if($("#sheet").open&&cur())updateAdd(cur());
+}
+function openRouterPicker(el){
+  routerTarget=el;
+  const choice=el.id==="startCatalog"?setupChoice:selected;
+  routerDraft=choice?.kind==="openrouter"&&available(choice)?{...choice}:null;
+  query.value="";freeOnly.checked=false;routerFailure="";$("#routerResults")._key=null;
+  show(browser);syncRouter();
+  $("#routerResults").scrollTop=0;
+  $("#routerResults [aria-pressed=true]")?.scrollIntoView({block:"nearest"});
+  query.focus({preventScroll:true});
+}
+function routerResults(){
+  const entry=routerEntry(), results=$("#routerResults");
+  // Avoid rebuilding hundreds of rows during unrelated board events.
+  const key=JSON.stringify([query.value,freeOnly.checked,entry?.available,entry?.reason,routerVersion,!!routerRequest,routerFailure]);
+  if(results._key===key)return;
+  results._key=key;
+  const terms=query.value.toLowerCase().trim().split(/\s+/);
+  const items=entry?.available?routerModels.filter(m=>{
+    const text=(m.maker+" "+m.label+" "+m.id).toLowerCase();
+    return (!freeOnly.checked||m.free)&&terms.every(term=>text.includes(term));
+  }):[];
+  const problem=!entry?.available?entry?.reason||"OpenRouter is unavailable.":routerFailure;
+  const message=problem||(routerRequest?"Loading models…":!items.length?"No models match. Try a different name or filter.":"");
+  $("#routerCount").textContent=message?"":items.length+(items.length===1?" model":" models");
+  put($("#routerResults"),message?`<div class="routerEmpty">${esc(message)}${routerFailure?'<button id="routerRetry">Try again</button>':""}</div>`:items.map(m=>`
+    <button type="button" data-model-id="${esc(m.id)}" tabindex="-1" aria-pressed="false">
+      <span class="grow"><strong><bdi>${esc(m.label)}</bdi></strong><span class="sub"><bdi>${esc(m.maker)}</bdi></span></span>
+      <span class="routerQuote ${m.free?"success":""}">${estimate(m)}</span>
+    </button>`).join(""));
+  const rows=$$("#routerResults [data-model-id]");
+  const active=rows.find(b=>b.dataset.modelId===routerDraft?.model);
+  for(const row of rows){
+    row.setAttribute("aria-pressed",String(row===active));
+    row.tabIndex=row===(active||rows[0])?0:-1;
+  }
+  routerDetails();
+}
+// Tab leaves the list in one step. Arrow keys move between model rows.
+browser.onkeydown=e=>{
+  const row=e.target.closest("[data-model-id]");
+  const rows=$("#routerResults");
+  const next=row?({ArrowDown:row.nextElementSibling,ArrowUp:row.previousElementSibling,Home:rows.firstElementChild,End:rows.lastElementChild})[e.key]:
+    e.target===query&&e.key==="ArrowDown"?rows.querySelector("button"):null;
+  if(next){e.preventDefault();next.focus()}
+};
+browser.addEventListener("focusin",e=>{
+  const row=e.target.closest("[data-model-id]");
+  if(!row)return;
+  const old=$("#routerResults button[tabindex='0']");
+  if(old)old.tabIndex=-1;
+  row.tabIndex=0;
+});
+function routerDetails(){
+  const m=available(routerDraft)?offering(routerDraft):null;
+  const details=$("#routerDetails");
+  $("#useRouter").disabled=!m;
+  if(!m){
+    put(details,`<div class="routerIntro">${avatar("openrouter")}<h3>Choose a model</h3>
+      <p>Compare the cost of a small job and check where your files go before adding an agent.</p></div>`);
+    return;
+  }
+  const changed=put(details,`<div class="routerTitle"><p class="sub"><bdi>${esc(m.maker)}</bdi></p>
+    <h3><bdi>${esc(m.label)}</bdi></h3><p class="routerPrice">${jobPrice(m)}</p></div>
+    ${m.efforts.length?`<label>Effort<select id="routerEffort">${m.efforts.map(e=>`<option value="${esc(e.id)}">${esc(e.label)}</option>`).join("")}</select></label>`:""}
+    <p class="sub">${m.free?"":`Per million tokens · ${dollars(m.price.in)} in, ${dollars(m.price.out)} out<br>`}${m.context.toLocaleString()} tokens of context${m.dearer_from?`<br>Costs more from ${m.dearer_from.toLocaleString()} tokens`:""}</p>
+    <p class="routerNote">${icon("shield")}<span>${esc(state.openrouter.note)}</span></p>
+    ${m.warning?`<p class="modelWarning">${esc(m.warning)}</p>`:""}`);
+  if(changed)details.scrollTop=0;
+  if($("#routerEffort"))$("#routerEffort").value=routerDraft.effort;
+}
+query.oninput=freeOnly.onchange=()=>{
+  routerDraft=null;routerResults();$("#routerResults").scrollTop=0;
+};
+browser.onclick=e=>{
+  const b=e.target.closest("button");
+  if(!b||b.disabled)return;
+  if(b.id==="routerRetry"){routerFailure="";syncRouter()}
+  if(b.dataset.modelId){
+    routerDraft=choose("openrouter",b.dataset.modelId);
+    for(const row of $$("#routerResults button"))row.setAttribute("aria-pressed",String(row===b));
+    routerDetails();
+  }
+  if(b.id==="useRouter"&&available(routerDraft)){
+    const el=routerTarget, choice=routerDraft;
+    browser.close();
+    changeChoice(el,choice);
+    const action=el.querySelector("#enroll")||el.querySelector(".routerSelection");
+    action?.scrollIntoView({block:"nearest"});
+  }
+};
+browser.onchange=e=>{if(e.target.id==="routerEffort"&&routerDraft)routerDraft.effort=e.target.value};
+browser.onclose=()=>{if(!browser.open)routerDraft=routerTarget=null};
+
 // Both team setup and Add agent use the same live catalog. A choice keeps the full model ID.
 const guide='<div class="guideRow">The director assigns work to the leanest capable agent. <button class="guidance" type="button" data-rules>See instructions</button></div>';
 const service=c=>c&&state.catalog.find(v=>v.id===c.kind);
-const modelsFor=group=>group?.usual?[{...group.usual,id:"",efforts:[]},...group.models]:group?.models||[];
+const modelsFor=group=>group?.apart?routerModels:group?.usual?[{...group.usual,id:"",efforts:[]},...group.models]:group?.models||[];
 const offering=c=>modelsFor(service(c)).find(m=>m.id===c.model);
 function showModelWarning(el,choices){
   const notes=choices.filter(c=>c?.kind==="grok").map(c=>offering(c)?.warning).filter(Boolean);
+  if(choices.some(c=>c?.kind==="openrouter"))notes.push(state.openrouter?.note||"");
   const text=[...new Set(notes)].join(" ");
   if(el.textContent!==text)el.textContent=text;
   el.hidden=!text;
@@ -742,7 +936,7 @@ function showModelWarning(el,choices){
 const agentDescription=g=>[g.model_label,g.effort_label].filter(Boolean).join(" · ");
 const choiceDescription=c=>{
   const m=offering(c);
-  return [m?.label||c.model,m?.efforts.find(e=>e.id===c.effort)?.label].filter(Boolean).join(" · ");
+  return [m?.label||c.model,c.kind==="openrouter"&&m?estimate(m):"",m?.efforts.find(e=>e.id===c.effort)?.label].filter(Boolean).join(" · ");
 };
 function available(c){
   const m=offering(c);
@@ -750,12 +944,12 @@ function available(c){
 }
 function choose(kind,model){
   const group=state.catalog.find(v=>v.id===kind);
-  if(!group?.available)return null;
+  if(!group?.available||group.apart&&!model)return null;
   const list=modelsFor(group);
   const id=model!==undefined?model:group.model??list[0]?.id;
   const m=list.find(v=>v.id===id);
   if(!m)return null;
-  return {kind,name:(group.local?m.label:group.name).slice(0,40),model:m.id,effort:m.effort||null};
+  return {kind,name:(group.local||group.apart?m.label:group.name).slice(0,40),model:m.id,effort:m.effort||null};
 }
 function choiceData(c){
   const data={kind:c.kind};
@@ -767,12 +961,19 @@ function catalog(el,c,multi=false){
   const enabled=c&&available(c), group=service(c), model=offering(c);
   const buttons=state.catalog.map(v=>{
     const server=connection(v.id), app=server&&serverApp(server);
+    if(v.apart){
+      const pick=v.available, active=v.id===c?.kind;
+      const hint=!pick?(state.openrouter.has_key?"Check settings":"Set up a key"):active?"Change model":state.openrouter.models+" models · "+state.openrouter.free_models+" free";
+      return `<button class="choice routerChoice" type="button" ${pick?'data-kind="openrouter" aria-haspopup="dialog"':'data-prefs="5"'} aria-pressed="${active}"
+        ${pick&&multi&&(creating||!editing&&team.length>=8)?"disabled":""}>${avatar("openrouter")}<strong>OpenRouter</strong>
+        <span class="sub grow">${esc(hint)}</span>${icon("right")}</button>`;
+    }
     const enabled=v.available&&modelsFor(v).length&&(!multi||editing||team.length<8)&&(!multi||!creating);
     return `<button class="choice ${v.local?"local":""}" type="button" data-kind="${esc(v.id)}"
       ${enabled?"":"disabled"} aria-pressed="${v.id===c?.kind}" title="${esc(v.reason||server?.url||v.name)}">
       ${avatar(v.type||v.id)}<span><strong><bdi>${esc(v.name)}</bdi></strong>${app?` <span class="sourceApp">· ${esc(app)}</span>`:""}${server?locationLine(server):""}</span><i class="dot" aria-hidden="true"></i></button>`;
   }).join("");
-  const reasons=state.catalog.filter(v=>!v.available).map(v=>{
+  const reasons=state.catalog.filter(v=>!v.available&&!v.apart).map(v=>{
     const server=connection(v.id);
     if(server&&troubleTitle[server.trouble]){
       return `<div class="catalogTrouble">${troubleNote(server)}${server.can.edit?`<button type="button" data-retry="${esc(v.id)}" aria-label="Test again, ${esc(sourceName(server))}">Test again</button>`:""}</div>`;
@@ -784,7 +985,14 @@ function catalog(el,c,multi=false){
     ${items.map(m=>`<option value="${esc(m.id)}" ${m.id===chosen?"selected":""}>${esc(m.label)}</option>`).join("")}
     </select></label>`;
   let controls="";
-  if(c&&group?.available){
+  if(group?.apart&&model){
+    controls=`<div class="routerSelection">
+      <strong><bdi>${esc(model.label)}</bdi></strong> · <bdi>${esc(model.maker)}</bdi>
+      <p>${jobPrice(model)}${c.effort?" · "+esc(effortName(c.effort))+" effort":""}</p>
+      ${multi?`<p class="routerNote">${esc(state.openrouter.note)}</p>`:""}
+      ${model.warning?`<p class="modelWarning">${esc(model.warning)}</p>`:""}
+    </div>`;
+  }else if(c&&group?.available&&!group.apart){
     controls=`<div class="choices">${fields("Model","model",modelsFor(group),c.model)}
       ${model?.efforts.length?fields("Effort","effort",model.efforts,c.effort):""}</div>`;
     if(model){
@@ -1062,9 +1270,10 @@ function faces(p) {
   put(c,roster(p).map(g=>{
     const who=kind(p,g.id), on=g.id===p.turn&&!p.stopped, desc=description(p,g);
     const detail=desc;
-    const role=g.role==="director"?"Director":g.provider?providerName(g.provider):({claude:"Claude Code",codex:"Codex",gemini:"Antigravity",grok:"Grok Build"})[g.kind];
+    const role=g.role==="director"?"Director":g.provider?providerName(g.provider):({claude:"Claude Code",codex:"Codex",gemini:"Antigravity",grok:"Grok Build",openrouter:"OpenRouter"})[g.kind];
     const server=connection(g.provider), config=agentDescription(g);
-    const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):config;
+    const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):
+      g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
     return `<div class="seat ${on?"on":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
       <span class="row">${avatar(who)}<span class="grow"><strong class="cut">${esc(g.label)}</strong><span class="role cut ${g.role==="director"?"director":""}">${esc(role)}</span></span>
       <span class="time"></span></span><span class="configuration cut" title="${esc(detailLine)}">${esc(detailLine)}</span><span class="row">
@@ -1315,6 +1524,7 @@ function approvalCard(p,a){
     ${steps.length?"":refusal}
     <div class="response row" ${steps.length?"hidden":""}>
       ${a.can.show&&!steps.length?showAgent(p.id,a.agent):""}
+      ${notice&&kind(p,a.agent)==="openrouter"&&state.openrouter?'<button type="button" data-prefs="5">OpenRouter settings</button>':""}
       ${answerable?`<div class="grow"></div><button type="button" data-permit="deny" disabled>Deny</button>
       <button type="button" data-permit="allow" disabled>${trust?"Trust folder":"Allow once"}</button>`:""}
     </div></article>`;
@@ -1429,7 +1639,7 @@ function render(){
     $("#reconnect").close();$("#sheet").close(); filter=""; $("#taskScroll").scrollTop=0;
     $("#tasks details")?.removeAttribute("open");
   }
-  sidebar(p);restoreButtons(p);
+  syncRouter();sidebar(p);restoreButtons(p);
   if($("#setup").open)updateSetup();
   if(state.setup&&!state.setup.done&&!presented)openPrefs(0,true);
   else refreshPrefs();
@@ -1523,6 +1733,7 @@ document.addEventListener("click",async e=>{
     if(ok&&b.closest("#agentControls"))$("#sheet").close();
   }
   else if("rules" in d){$("#modelRules p").textContent=state.lean;show($("#modelRules"))}
+  else if(d.kind==="openrouter")openRouterPicker(b.closest(".catalog"));
   else if(d.kind)changeChoice(b.closest(".catalog"),choose(d.kind));
   else if(b.id==="enroll"){
     if(creating||!available(setupChoice))return;
@@ -1581,6 +1792,7 @@ document.addEventListener("input",e=>{
 document.addEventListener("submit",async e=>{
   e.preventDefault();
   const f=e.target;
+  if(f.id==="routerForm")return routerAction("save");
   if(f.id==="addForm"){
     if($("#join").disabled||!available(selected))return;
     const data=choiceData(selected), name=$("#newLabel").value.trim();
@@ -1773,6 +1985,7 @@ main{display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:var(--gap);padd
 .face .status.alert .dot{background:#e18a30}
 .face .description{font-size:13px;line-height:1.4;font-weight:500}
 .face .description.idle{color:var(--muted)}
+.face.openrouter .description{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;white-space:normal;overflow-wrap:anywhere}
 .face.active .description{color:var(--tone)}
 .face .more{width:17px;color:var(--muted)}
 #clock .face:only-child{flex-basis:100%}
@@ -1950,11 +2163,72 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
   main{gap:12px;padding-bottom:13px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* OpenRouter is optional. Its key and usage stay separate from sign-in accounts. */
+#prefSteps [data-step="5"]{gap:8px}
+#prefSteps [data-step="5"] .avatar{background:var(--tile);color:var(--emblem);border-radius:7px}
+#prefSteps [data-step="5"] small{color:inherit;margin:0;font-size:11px}
+#prefs:has(#routerSettings){height:min(620px,94vh)}
+#routerSettings{display:grid;align-content:start;gap:10px}
+#routerSettings>.sourceCard{padding:16px}
+#routerSettings .caution{margin-top:7px}
+#routerSettings .usage{display:grid;grid-template-columns:1fr .9fr 1.3fr;background:var(--soft);border-radius:11px;padding:13px 0;margin:14px 0 8px;color:var(--muted);font-size:12px}
+.usage>div{padding-inline:13px;display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:3px}
+.usage>div+div{border-left:1px solid var(--line)}
+.usage dd{color:var(--ink);font-weight:650;font-size:20px;line-height:1.2;letter-spacing:-.5px;font-variant-numeric:tabular-nums;margin:0}
+#routerForm{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
+#prefsBody #routerForm label{margin:0 0 6px;font-size:13px}
+#routerForm button{min-height:38px;padding-inline:19px}
+#routerStorage{margin-top:6px}
+.routerLinks{justify-content:space-between;flex-wrap:wrap}
+#routerPicker{width:min(846px,95vw);height:min(646px,94vh);max-height:94vh;overflow:hidden;padding:0}
+#routerPicker[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#routerPicker header,#routerPicker footer{padding:15px 21px;margin:0}
+#routerPicker header{border-bottom:1px solid var(--line)}
+#routerPicker footer{border-top:1px solid var(--line)}
+#routerPicker footer .sub{max-width:470px;margin-right:auto}
+.routerGrid{display:grid;grid-template-columns:1.15fr 1fr;min-height:0}
+.routerGrid section{display:flex;flex-direction:column;min-width:0;min-height:0}
+.routerGrid section:first-child{padding:16px 12px 0 18px}
+.routerGrid section+section{border-left:1px solid var(--line);background:var(--soft)}
+.routerGrid label{font-size:13px;line-height:1.45;font-weight:590}
+.routerGrid label.row{gap:6px;cursor:pointer;padding-inline:5px}
+#routerFree{accent-color:var(--accentUI);width:16px;height:16px}
+.routerLegend{margin:12px 11px 7px;font-size:12px;color:var(--muted);font-weight:580}
+#routerResults{padding:2px 5px 10px 2px;scroll-padding-block:5px}
+#routerResults button{display:flex;width:100%;line-height:1.35;text-align:left;padding:9px 10px;box-shadow:none;border-color:transparent;overflow-wrap:anywhere}
+#routerResults button+button{margin-top:2px}
+#routerResults button[aria-pressed=true]{background:var(--tint);border-color:var(--focus)}
+#routerResults .sub{display:block;font-size:12px;font-weight:450;margin-top:2px}
+#routerResults .routerQuote{font-variant-numeric:tabular-nums;font-size:12.5px;flex:none;color:var(--muted)}
+#routerResults .routerQuote.success{color:var(--mint)}
+@media(max-height:660px){
+  #routerSettings{gap:7px}
+  #routerSettings>.sourceCard{padding:11px 14px}
+  #routerForm{padding-top:8px;margin-top:10px}
+  #routerSettings .usage{padding:9px 0;margin:10px 0 6px}
+}
+#routerDetails{padding:20px;display:flex;flex-direction:column;gap:14px;line-height:1.5;overflow-wrap:anywhere}
+#routerDetails h3{font-size:20px;line-height:1.25;margin:3px 0 8px;letter-spacing:-.4px}
+#routerDetails select{margin-top:6px;min-height:37px}
+.routerIntro,.routerEmpty{display:grid;justify-items:center;gap:8px;text-align:center;font-size:13px;color:var(--muted);padding:20px}
+.routerIntro{margin-block:auto}
+.routerIntro .avatar{width:48px;height:48px;border-radius:15px;margin-bottom:6px}
+.routerIntro h3{color:var(--ink)}
+#routerDetails:has(.routerIntro){flex:1}
+.routerPrice,.routerSelection>p:first-of-type{font-weight:620;color:var(--accentUI)}
+.routerNote{display:flex;align-items:flex-start;gap:8px;color:var(--ink);font-size:13px}
+.routerNote svg{width:17px;height:17px;flex:none;margin-top:1px;color:var(--accentUI)}
+.services .choice.routerChoice{grid-column:1/-1;flex-direction:row;gap:9px;padding:8px 10px}
+.routerChoice .sub{text-align:right;font-size:12px;font-weight:480}
+.routerChoice>svg{width:15px;height:15px}
+.routerSelection{border-radius:10px;background:var(--soft);padding:10px 12px;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.routerSelection .routerNote,.routerSelection .modelWarning{margin-top:6px}
 /* Agent selection */
 #sheet:has(#addForm){width:490px}
 .catalog{display:grid;gap:11px;align-content:start}
 .gemini{--emblem:#2c70be;--accent:#6b99e3;--tile:#dcedff;--wash:#edf6ff;--tone:#235799}
 .grok{--emblem:#ae2d61;--accent:#cf638c;--tile:#ffdfec;--wash:#fff0f6;--tone:#942349}
+.openrouter{--emblem:#82600b;--accent:#b18519;--tile:#ffefbb;--wash:#fff9e6;--tone:#715109}
 .services{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .services .choice{flex-direction:column;gap:5px;padding:10px 3px;position:relative}
 .services .local{grid-column:span 2;flex-direction:row;gap:7px}
@@ -2367,6 +2641,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 :where([data-theme="dark"]) .codex{--tone:#c8baff;--wash:#302d46;--emblem:#d1c3ff;--tile:#403955}
 :where([data-theme="dark"]) .gemini,:where([data-theme="dark"]) .tensorfold,:where([data-theme="dark"]) .lmstudio{--tone:#a3cfff;--wash:#202f46;--emblem:#94bfff;--tile:#203e58}
 :where([data-theme="dark"]) .grok{--tone:#ffb2d0;--wash:#3d2535;--emblem:#ffadca;--tile:#532b42;--accent:#ed87ae}
+:where([data-theme="dark"]) .openrouter{--tone:#ffe095;--wash:#38321f;--emblem:#ffe18b;--tile:#51411c;--accent:#e6bb54}
 :where([data-theme="dark"]) .omlx,:where([data-theme="dark"]) .custom,:where([data-theme="dark"]) .local{--tone:#8cdfcb;--emblem:#74dbba;--wash:#1b3737;--tile:#224b43}
 :where([data-theme="dark"]) #agentControls .agent-info,:where([data-theme="dark"]) .member,:where([data-theme="dark"]) .member .sub{color:var(--ink)}
 :where([data-theme="dark"]) #inboxBody .opt button:hover::before{background:var(--accentUI);box-shadow:0 0 0 2px var(--bg)}
@@ -2566,6 +2841,27 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
     <span data-icon="right"></span>
   </button>
   <footer class="row"><p class="sub grow" id="freshEffect"></p><button data-close>Cancel</button></footer>
+</dialog>
+<dialog id="routerPicker" aria-labelledby="routerHeading">
+  <header class="row">
+    <span id="routerPiece"></span><h2 class="grow" id="routerHeading">OpenRouter models</h2>
+    <button type="button" data-prefs="5" class="manage" data-icon="settings">Key settings</button>
+    <button type="button" class="mini ghost" data-close data-icon="x" aria-label="Close"></button>
+  </header>
+  <div class="routerGrid">
+    <section>
+      <div class="row">
+        <input id="routerSearch" type="search" class="grow" placeholder="Search by model or maker" aria-label="Search by model or maker" autocomplete="off" autofocus>
+        <label class="row"><input id="routerFree" type="checkbox">Free only</label>
+      </div>
+      <div class="row routerLegend"><span id="routerCount" class="grow" aria-live="polite"></span>Small job</div>
+      <div class="scroll" id="routerResults"></div>
+    </section>
+    <section><div id="routerDetails" class="scroll" aria-live="polite"></div></section>
+  </div>
+  <footer class="row"><p class="sub grow">Estimates use one job with a small file, including planning. Longer jobs can cost many times as much.</p>
+    <button type="button" data-close>Cancel</button><button type="button" class="primary" id="useRouter" disabled>Use model</button>
+  </footer>
 </dialog>
 <dialog id="sheet" aria-labelledby="heading">
   <header class="row"><h2 class="grow" id="heading"></h2><button class="ghost mini" data-close data-icon="x" aria-label="Close"></button></header>

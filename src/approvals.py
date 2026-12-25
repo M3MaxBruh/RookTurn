@@ -540,8 +540,8 @@ class Approvals:
 REFUSED = re.compile(r"■ (?!Conversation interrupted)(?:.*?\bstatus:? (\d{3})\b)?")
 ROUTER = {
     "401": ("OpenRouter does not accept your key", "Enter a key that works under Settings."),
-    "402": ("Your OpenRouter credit is not enough", "Add credit at openrouter.ai/credits, or give this work to another agent."),
-    "403": ("OpenRouter refused this", "Often the spending limit of your key is reached. You can raise it at openrouter.ai/keys."),
+    "402": ("OpenRouter says there is not enough credit", "Your key may have reached its limit (openrouter.ai/keys), or your account has no credit left (openrouter.ai/credits). You can also give this work to another agent."),
+    "403": ("OpenRouter refused this", "Often your key has reached its spending limit. That is no debt: you can raise the limit, or make a new key, at openrouter.ai/keys."),
     "404": ("OpenRouter cannot offer this model now", "The company behind it may have stopped, or your privacy settings at OpenRouter leave it out. Remove this agent and choose another model."),
     "429": ("This model is too busy", "It was tried again several times. Free models are shared by many people, so this can last. Wait a while, or choose another model."),
     "day": ("Your free requests for today are used up", "They start again at midnight UTC. Until then, use a model that is paid for, or another agent."),
