@@ -12,6 +12,7 @@
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>NSLocalNetworkUsageDescription</key><string>{{name}} reaches model servers on other computers in your network, if you add one in its settings.</string>
 <key>NSAppleEventsUsageDescription</key><string>{{name}} asks Terminal which windows belong to a project, so it can close them when you remove that project.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>{{name}} adds an AGENTS.md file to the project folders you choose.</string>
 <key>NSDesktopFolderUsageDescription</key><string>{{name}} adds an AGENTS.md file to the project folders you choose.</string>

@@ -10,7 +10,8 @@
 While it runs, http://127.0.0.1:47720/samples switches between them. The setup actions really change the sample. What a tested address answers:
 
     this Mac                        works, except: port 1 is off, port 2 wants a key, port 3 answers in the wrong format
-    192.168.*, 10.*, *.local        needs consent first
+    192.168.*, 10.*, *.local        needs consent first, then works, except: port 1 is on but shares nothing, port 4 cannot be reached
+                                    (as when macOS blocks it), port 5 does not answer, port 6 is a name that is not found
     anything else                   refused, as a public address
     the key "wrong"                 not accepted
 
@@ -19,8 +20,10 @@ Allow and Deny work as in the app's own window. http://127.0.0.1:47720/?browser 
 # Stands in for the Mac window, which is the only thing that can answer in the real app.
 WINDOW = """<script>window.webkit = {messageHandlers: {approval: {postMessage: async m => {
   const r = await fetch("/preview/answer", {method: "POST", headers: {"X-Board": "1"}, body: JSON.stringify(m)}); window.approvalAnswered?.(await r.json()) }}}}</script>"""
+import errno
 import html
 import json
+import socket
 import sys
 import threading
 import time
@@ -36,6 +39,7 @@ ROOT = samples.ROOT
 PAGE = ROOT / "src/index.html"
 NAME = json.loads((ROOT / "src/app.json").read_text(encoding="utf-8"))["name"]
 PORT = 47720
+FAR = {1: ConnectionRefusedError(), 4: OSError(errno.EHOSTUNREACH, ""), 5: TimeoutError(), 6: socket.gaierror()}      # why another computer cannot be reached
 
 
 class Refused(Exception):
@@ -139,7 +143,7 @@ class Sample:
         url, host = at.url, at.host
         key, typed = str(d.get("key") or ""), bool(d.get("key"))
         same = bool(c and c["url"] and at.origin == tidy(c["url"])[0].origin)
-        no = {"ok": False, "url": url}
+        no = {"ok": False, "url": url, "trouble": ""}
         if not here and not d.get("allow_network") and at.origin not in self.allowed and not (same and c["network"]):
             return dict(no, needs_network_consent=True, host=host, detail="%s is another computer. Files from your projects would be sent to it%s." % (host, "" if url.startswith("https") else ", and without https others on the network could read them")), None
         if c and c["has_key"] and not typed and not same and not saving:
@@ -147,6 +151,9 @@ class Sample:
         app_key = bool(d.get("use_app_key") and c and c["can"]["use_app_key"])
         has = typed or app_key or bool(c and c["has_key"] and same and not d.get("clear_key"))
         port = at.port
+        if port in FAR and not here:
+            wrong, why = connections.trouble(at, FAR[port])
+            return dict(no, detail=why, trouble=wrong), None
         if port == 1:
             return dict(no, detail="Nothing answers at this address."), None
         if key == "wrong" or (c and c["status"] == "locked" and c["has_key"] and not typed):

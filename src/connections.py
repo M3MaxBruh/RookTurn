@@ -10,6 +10,7 @@ The rules, all kept here:
 - A key goes only to the scheme, host and port it was saved for. It is kept in the Mac's Keychain, or in memory for TensorFold.
   It is never part of a command, a log, an error, the page's state or the board's database.
 """
+import errno
 import http.client
 import ipaddress
 import json
@@ -31,6 +32,15 @@ TYPES = [
     {"type": "tensorfold", "name": "TensorFold", "example_url": "http://127.0.0.1:8080/v1", "key": "required", "hint": "Copy its Local API connection. Each model it loads gets a new address and key.", "help_url": ""},
     {"type": "custom", "name": "Custom", "example_url": "http://127.0.0.1:8080/v1", "key": "optional", "hint": "Any server that speaks the OpenAI chat format.", "help_url": ""},
 ]
+# What has to be switched on at another computer, since most servers only answer their own Mac at first.
+SHARE = {
+    "ollama": "On that computer, set OLLAMA_HOST to 0.0.0.0:11434 and restart Ollama. Ollama has no key, so everyone on your network can use it.",
+    "lmstudio": "On that computer, turn on Serve on Local Network in LM Studio's server settings.",
+    "omlx": "On that computer, set an API key in oMLX's settings, and then set the server's host to 0.0.0.0. Load a model.",
+    "tensorfold": "It has to offer an address that other computers can reach. Each model it loads gets a new address and key.",
+    "custom": "On that computer, let the server accept connections from the network, and give it a key if it can have one.",
+}
+TYPES = [dict(t, share=SHARE[t["type"]]) for t in TYPES]
 NAMES = {t["type"]: t["name"] for t in TYPES}
 EVERY = float(os.environ.get("BOARD_CHECK_EVERY", "5"))            # seconds between checks
 WAIT = 3                 # seconds a server gets to answer a check
@@ -220,7 +230,7 @@ class Keychain:
 class Asker:
     """Asks one server a few questions over checked connections, with its key."""
     def __init__(self, at, consent, key):      # key(kind): the key for this address, once it is known where that is
-        self.at, self.consent, self.find_key, self.key = at, consent, key, None
+        self.at, self.consent, self.find_key, self.key, self.error = at, consent, key, None, None
 
     def __call__(self, path, body=None, with_key=True):
         """(status, json or None). Status 0: nothing answered. -1: its certificate could not be checked."""
@@ -239,11 +249,28 @@ class Asker:
                 return r.status, None
         except ssl.SSLError:
             return -1, None
-        except (OSError, http.client.HTTPException, UnicodeError):
+        except (OSError, http.client.HTTPException, UnicodeError) as e:
+            self.error = e
             return 0, None
         finally:
             if c:
                 c.close()
+
+
+ALLOW = "If macOS asks about your local network, choose Allow and try again. You find that choice in System Settings, Privacy & Security, Local Network."
+
+
+def trouble(at, error):
+    """Why another computer could not be reached: (one word for the page, what the owner reads). macOS does not say when it blocks an app, so that stays a guess."""
+    if isinstance(error, (socket.gaierror, UnicodeError)):
+        return "not_found", "No computer called %s was found. It may be off or asleep. %s" % (at.host, ALLOW)
+    if isinstance(error, ConnectionRefusedError):
+        return "not_shared", "%s is on, but nothing answers at port %d. Start the server there, and let other computers use it." % (at.host, at.port)
+    if isinstance(error, (TimeoutError, socket.timeout)) or getattr(error, "errno", None) == errno.ETIMEDOUT:
+        return "asleep", "%s does not answer. It may be asleep, off or behind a firewall." % at.host
+    if getattr(error, "errno", None) in (errno.EHOSTUNREACH, errno.EHOSTDOWN, errno.ENETUNREACH, errno.EPERM, errno.EACCES):
+        return "blocked", "This Mac cannot reach %s. %s Otherwise that computer may be off or on another network." % (at.host, ALLOW)
+    return "", "Nothing answers at this address."
 
 
 class Odd(Exception):
@@ -342,19 +369,20 @@ ASK = {"ollama": ask_ollama, "lmstudio": ask_lmstudio, "omlx": ask_omlx, "tensor
 
 
 def probe(type, at, consent, key, known):
-    """One look at a server: {status, detail, models, network}. NeedsConsent and refusals pass through."""
+    """One look at a server: (status, detail, models, the key it was sent, what is wrong with another computer or ""). NeedsConsent and refusals pass through."""
     ask = Asker(at, consent, key)
     try:
         models = [m for m in ASK[type](ask, known) if isinstance(m["id"], str) and 0 < len(m["id"]) <= 200 and m["id"].isprintable() and not (len(ask.key or "") > 7 and ask.key in m["id"] + " " + m["label"])]
         n, on = sum(m["usable"] for m in models), sum(m["loaded"] is True for m in models)
         if not n:
             why = "No model is loaded. Load one in %s." % NAMES[type] if type in ("omlx", "tensorfold") or not models else "It has no model that can work on the board."
-            return "empty", why, models, ask.key
-        return "ready", "%d model%s %s" % ((on, "" if on == 1 else "s", "loaded") if on else (n, "" if n == 1 else "s", "ready to use")), models, ask.key
+            return "empty", why, models, ask.key, ""
+        return "ready", "%d model%s %s" % ((on, "" if on == 1 else "s", "loaded") if on else (n, "" if n == 1 else "s", "ready to use")), models, ask.key, ""
     except Odd as e:
-        return e.args[0], e.args[1], [], ask.key
+        what, why = trouble(at, ask.error) if e.args[0] == "off" and consent == at.origin and ask.error else ("", e.args[1])
+        return e.args[0], why, [], ask.key, what
     except (AttributeError, KeyError, TypeError, ValueError):
-        return "error", "Something answered, but not in the format of this kind of server.", [], ask.key
+        return "error", "Something answered, but not in the format of this kind of server.", [], ask.key, ""
 
 
 class Route:
@@ -363,11 +391,18 @@ class Route:
         self.at, self.consent, self.find_key, self.type, self.key = at, consent, key, type, None
 
     def open(self, timeout):
+        """A connection to the model's server. If another computer cannot be reached, a LinkError says why."""
         try:
             c, kind = link(self.at, self.consent, timeout)
+            self.key = self.find_key(kind)
+            c.connect()
         except NeedsConsent:
             raise LinkError("%s is another computer now. Test the connection again in Settings" % self.at.host)
-        self.key = self.find_key(kind)
+        except (OSError, UnicodeError) as e:
+            what, why = trouble(self.at, e) if self.consent == self.at.origin else ("", "")
+            if not what:
+                raise
+            raise LinkError(why.rstrip("."))
         return c
 
     def path(self, end):
@@ -506,18 +541,18 @@ class Connections:
         e = {"id": row["id"], "type": row["type"], "name": row["name"], "url": Address(row["urls"][0]).url if row["urls"] else "", "found": row["found"], "network": bool(row["consent"]), "status": "off",
              "detail": "%s is not running." % row["name"] if row["found"] else "Nothing answers at this address.", "has_key": has, "key_source": source,
              "can": {"edit": True, "remove": not row["found"], "use_app_key": bool(near and source != "app" and self.finder.app_key_file.exists())},
-             "why": {"remove": "Found on this Mac, so it is always listed."} if row["found"] else {}, "models": []}
+             "why": {"remove": "Found on this Mac, so it is always listed."} if row["found"] else {}, "models": [], "trouble": ""}
         if row["type"] == "tensorfold" and row["found"] and not row["urls"]:
             e["detail"] = "TensorFold has no model loaded."
         best, ways = None, {}
         for url in row["urls"]:
             at = Address(url)
             try:
-                status, detail, models, _ = probe(row["type"], at, row["consent"], lambda kind: self.key(row, at, kind), self.known)
+                status, detail, models, _, wrong = probe(row["type"], at, row["consent"], lambda kind: self.key(row, at, kind), self.known)
             except NeedsConsent:
-                status, detail, models = "error", "%s is another computer now. Test it again to allow that." % at.host, []
+                status, detail, models, wrong = "error", "%s is another computer now. Test it again to allow that." % at.host, [], ""
             except LinkError as x:
-                status, detail, models = "error", str(x), []
+                status, detail, models, wrong = "error", str(x), [], ""
             if status == "locked":
                 held = bool(self.key(row, at, "mac"))
                 detail = ("It did not accept %s key." % ("oMLX's own" if source == "app" else "the saved")) if held else "A model is running. Copy its Local API connection in TensorFold and paste it here." if row["type"] == "tensorfold" else "It wants a key."
@@ -527,7 +562,7 @@ class Connections:
             e["models"] += [m for m in models if m["id"] not in [x["id"] for x in e["models"]]]
             rank = ("ready", "locked", "empty", "error", "off").index(status)
             if best is None or rank < best:
-                best, e["status"], e["url"] = rank, status, at.url
+                best, e["status"], e["url"], e["trouble"] = rank, status, at.url, wrong
                 e["detail"] = "%s is not running." % row["name"] if status == "off" and row["found"] else detail
         return e, {k: (row, at, m) for k, (at, m) in ways.items()}
 
@@ -558,7 +593,8 @@ class Connections:
                     if r["id"] in seen:
                         fresh.append(seen[r["id"]][0])
                     elif r["id"] in old:      # still busy: it answers too slowly to be used now
-                        fresh.append(dict(old[r["id"]], status="off", detail="It takes too long to answer.", models=[]))
+                        far = bool(r["consent"])
+                        fresh.append(dict(old[r["id"]], status="off", detail="It takes too long to answer." + (" That computer may be asleep or off." if far else ""), models=[], trouble="asleep" if far else ""))
                 state = fresh if only is None else [next((f for f in fresh if f["id"] == e["id"]), e) for e in self.state] + [f for f in fresh if f["id"] not in old]
                 changed, self.state = state != self.state, state
                 self.ways = {**({} if only is None else {k: v for k, v in self.ways.items() if k[0] != only}), **{(id, m): w for id, (_, ways) in seen.items() for m, w in ways.items()}}
@@ -568,7 +604,7 @@ class Connections:
     def blank(self, row, status, detail):
         """What the page shows for a connection that has not been looked at, or could not be."""
         return {"id": row["id"], "type": row["type"], "name": row["name"], "url": Address(row["urls"][0]).url if row["urls"] else "", "found": row["found"], "network": bool(row["consent"]), "status": status, "detail": detail,
-                "has_key": bool(row["key_source"]), "key_source": row["key_source"], "can": {"edit": True, "remove": not row["found"], "use_app_key": False}, "why": {"remove": "Found on this Mac, so it is always listed."} if row["found"] else {}, "models": []}
+                "has_key": bool(row["key_source"]), "key_source": row["key_source"], "can": {"edit": True, "remove": not row["found"], "use_app_key": False}, "why": {"remove": "Found on this Mac, so it is always listed."} if row["found"] else {}, "models": [], "trouble": ""}
 
     def watch(self, on_change):
         rows = self.listed()
@@ -638,7 +674,7 @@ class Connections:
         if app and not (type == "omlx" and row and at.origin in [Address(u).origin for u in self.places.get("omlx", [])] and where_literal(at.host) == "mac"):
             raise LinkError("Only oMLX on this Mac can use oMLX's own key.")
         keep = {"row": row, "type": type, "at": at, "key": typed, "source": None, "consent": None}
-        no = {"ok": False, "url": at.url}
+        no = {"ok": False, "url": at.url, "trouble": ""}
         consent = at.origin if d.get("allow_network") is True else row["consent"] if row else None
         try:
             kind = resolve(at)[0]
@@ -654,7 +690,8 @@ class Connections:
                 if consent != at.origin:
                     return dict(no, needs_network_consent=True, host=at.host, detail="%s could not be found right now, so it may be another computer. Files from your projects would be sent to it." % at.host), keep
                 keep["consent"] = at.origin
-            return dict(no, detail="No computer called %s was found." % at.host), keep
+            what, why = trouble(at, socket.gaierror()) if keep["consent"] else ("", "No computer called %s was found." % at.host)
+            return dict(no, detail=why, trouble=what), keep
         if saved and not typed and not app and not same and not saving:
             return dict(no, needs_key=True, detail="The address changed, so the saved key was not sent. Paste the key for the new one."), keep
         if typed or app:
@@ -666,14 +703,14 @@ class Connections:
         else:
             use = lambda kind: None
         try:
-            status, detail, models, sent = probe(type, at, keep["consent"], use, self.known)
+            status, detail, models, sent, wrong = probe(type, at, keep["consent"], use, self.known)
         except NeedsConsent:      # the name began to point somewhere else between the two looks
             return dict(no, needs_network_consent=True, host=at.host, detail="%s is another computer. Files from your projects would be sent to it." % at.host), keep
         if status == "locked":
             what = "that" if typed else "oMLX's own" if app else "the saved"
             return dict(no, needs_key=True, detail="It did not accept %s key." % what if sent else "It wants a key."), keep
         shown = [{k: m[k] for k in ("id", "label", "loaded", "usable", "why", "warning", "context")} for m in models]
-        return dict({"ok": status in ("ready", "empty"), "url": at.url, "detail": detail}, models=shown), keep
+        return dict({"ok": status in ("ready", "empty"), "url": at.url, "detail": detail, "trouble": wrong}, models=shown), keep
 
     def test(self, d):
         return self.attempt(d, False)[0]

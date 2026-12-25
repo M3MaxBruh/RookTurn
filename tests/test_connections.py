@@ -1,5 +1,5 @@
 """Local model connections: addresses, consent, keys and what each kind of server says, against stand-in servers."""
-import atexit, json, os, shutil, socket, stat, sys, tempfile, threading, unittest
+import atexit, errno, json, os, shutil, socket, stat, sys, tempfile, threading, unittest
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parent.parent / "src")]
@@ -120,6 +120,34 @@ class Links(unittest.TestCase):
         self.assertEqual(self.c.save(dict(d, allow_network=True))["id"], "c1"); self.assertTrue(self.c.snapshot()[0]["network"]); self.assertTrue(self.c.test({"id": "c1"})["ok"]); f.seen.clear()
         other = self.fake(); other.pages = openai("m"); self.assertTrue(self.c.test({"id": "c1", "url": "http://127.0.0.1:%d" % other.port})["needs_network_consent"]); self.assertEqual(other.seen, [])      # another port needs its own
         again = self.start(); again.check(); self.assertEqual(again.snapshot()[0]["status"], "ready")
+
+    def test_why_another_computer_cannot_be_reached(self):
+        """This Mac plays the other computer, and its answers are made up: a real attempt would make macOS ask about the local network."""
+        f = self.fake(); f.pages = openai("m"); real = C.where; C.where = lambda ip: "network" if str(ip) == "127.0.0.1" else real(ip); self.addCleanup(setattr, C, "where", real)
+        self.names["den.local"] = ["127.0.0.1"]; d = {"type": "custom", "name": "Den", "url": "http://den.local:%d" % f.port, "allow_network": True}; self.assertEqual(self.c.save(d)["id"], "c1"); way = self.c.route("c1", "m")
+        connect, look = C.Link.connect, C.resolve; self.addCleanup(setattr, C.Link, "connect", connect); self.addCleanup(setattr, C, "resolve", look)
+        def fail(e):
+            def go(*a): raise e
+            C.Link.connect, C.resolve = (connect, go) if isinstance(e, socket.gaierror) else (go, look)
+        for e, word, say in ((ConnectionRefusedError(errno.ECONNREFUSED, ""), "not_shared", "is on, but nothing answers at port %d" % f.port), (TimeoutError(), "asleep", "may be asleep"), (socket.timeout(), "asleep", "may be asleep"),
+                             (OSError(errno.EHOSTUNREACH, ""), "blocked", "Privacy & Security, Local Network"), (OSError(errno.EPERM, ""), "blocked", "choose Allow"), (socket.gaierror(8, ""), "not_found", "No computer called den.local")):
+            fail(e)
+            for go in (self.c.test, self.c.save): r = go(d); self.assertEqual((r["ok"], r["trouble"]), (False, word)); self.assertIn(say, r["detail"])
+            self.c.check(); s = self.c.snapshot()[0]; self.assertEqual((s["status"], s["trouble"], s["models"]), ("off", word, [])); self.assertIn(say, s["detail"]); self.assertIn(say, self.c.problem("c1", "m"))
+            if word != "not_found": self.assertIn(say, self.refused(way.open, 1))      # and in the middle of its work
+        fail(OSError(errno.EIO, "")); r = self.c.test(d); self.assertEqual((r["trouble"], r["detail"]), ("", "Nothing answers at this address."))      # no guess where there is no reason
+        C.Link.connect, C.resolve = connect, look; self.c.check(); s = self.c.snapshot()[0]; self.assertEqual((s["status"], s["trouble"]), ("ready", ""))      # and it comes back by itself
+        C.where = real; self.names["here.local"] = ["127.0.0.1"]; fail(ConnectionRefusedError())
+        r = self.c.test({"type": "custom", "url": "http://here.local:%d" % f.port}); self.assertEqual((r["trouble"], r["detail"]), ("", "Nothing answers at this address."))      # this Mac needs no such words
+
+    def test_a_slow_computer_does_not_hold_up_the_rest(self):
+        f = self.fake(); f.pages = openai("m"); self.c.save({"type": "custom", "name": "Near", "url": "http://127.0.0.1:%d" % f.port}); real, wait = C.where, C.LOOKUP; self.addCleanup(setattr, C, "where", real); self.addCleanup(setattr, C, "LOOKUP", wait)
+        C.where = lambda ip: "network" if str(ip) == "127.0.0.1" else real(ip); self.names["den.local"] = ["127.0.0.1"]; self.c.save({"type": "custom", "name": "Den", "url": "http://den.local:%d" % f.port, "allow_network": True}); C.where = real
+        see, held = self.c.see, threading.Event(); self.addCleanup(held.set); self.c.see = lambda r: held.wait(20) and None if r["id"] == "c2" else see(r); C.LOOKUP = 0.3; self.c.check()
+        near, den = self.c.snapshot(); self.assertEqual((near["status"], near["trouble"]), ("ready", "")); self.assertEqual((den["status"], den["trouble"]), ("off", "asleep")); self.assertIn("asleep or off", den["detail"])
+
+    def test_every_kind_says_how_to_share_it(self):
+        for t in C.TYPES: self.assertTrue(20 < len(t["share"]) < 200, t["type"])
 
     # ---------- keys ----------
     def test_keys_stay_where_they_belong(self):

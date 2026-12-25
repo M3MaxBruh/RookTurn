@@ -34,16 +34,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798066539.862429,
-     "started": 1798066541.862429
+     "created": 1798211630.296602,
+     "started": 1798211632.296602
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798066539.862429,
-     "started": 1798066540.862429
+     "created": 1798211630.296602,
+     "started": 1798211631.296602
     }
    ],
    "roster": [
@@ -466,7 +466,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798066569.862429
+     "answered": 1798211660.296602
     }
    ],
    "approvals": [],
@@ -491,7 +491,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798061229.862429
+     "created": 1798206320.296602
     },
     {
      "id": 2,
@@ -501,7 +501,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798065729.862429
+     "created": 1798210820.296602
     },
     {
      "id": 3,
@@ -511,7 +511,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798066029.862429
+     "created": 1798211120.296602
     },
     {
      "id": 4,
@@ -521,7 +521,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798066129.862429
+     "created": 1798211220.296602
     },
     {
      "id": 5,
@@ -531,7 +531,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798066229.862429
+     "created": 1798211320.296602
     },
     {
      "id": 6,
@@ -541,7 +541,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798066329.862429
+     "created": 1798211420.296602
     },
     {
      "id": 9,
@@ -551,7 +551,7 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798066429.862429
+     "created": 1798211520.296602
     },
     {
      "id": 10,
@@ -561,7 +561,7 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798066479.862429
+     "created": 1798211570.296602
     },
     {
      "id": 11,
@@ -571,7 +571,7 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798066539.862429
+     "created": 1798211630.296602
     },
     {
      "id": 12,
@@ -581,7 +581,7 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798066539.862429
+     "created": 1798211630.296602
     }
    ]
   },
@@ -734,7 +734,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798066329.862429
+     "created": 1798211420.296602
     },
     {
      "id": 8,
@@ -744,7 +744,7 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798066429.862429
+     "created": 1798211520.296602
     }
    ]
   }
@@ -843,7 +843,8 @@
      "warning": "",
      "context": null
     }
-   ]
+   ],
+   "trouble": ""
   },
   {
    "id": "tensorfold",
@@ -864,7 +865,8 @@
    "why": {
     "remove": "Found on this Mac, so it is always listed."
    },
-   "models": []
+   "models": [],
+   "trouble": ""
   }
  ],
  "connection_types": [
@@ -874,7 +876,8 @@
    "example_url": "http://127.0.0.1:11434",
    "key": "none",
    "hint": "Found by itself when it is on this Mac.",
-   "help_url": "https://docs.ollama.com"
+   "help_url": "https://docs.ollama.com",
+   "share": "On that computer, set OLLAMA_HOST to 0.0.0.0:11434 and restart Ollama. Ollama has no key, so everyone on your network can use it."
   },
   {
    "type": "lmstudio",
@@ -882,7 +885,8 @@
    "example_url": "http://127.0.0.1:1234",
    "key": "optional",
    "hint": "Start its local server first.",
-   "help_url": "https://lmstudio.ai/docs/developer"
+   "help_url": "https://lmstudio.ai/docs/developer",
+   "share": "On that computer, turn on Serve on Local Network in LM Studio's server settings."
   },
   {
    "type": "omlx",
@@ -890,7 +894,8 @@
    "example_url": "http://127.0.0.1:8000",
    "key": "optional",
    "hint": "Load a model in oMLX first.",
-   "help_url": ""
+   "help_url": "",
+   "share": "On that computer, set an API key in oMLX's settings, and then set the server's host to 0.0.0.0. Load a model."
   },
   {
    "type": "tensorfold",
@@ -898,7 +903,8 @@
    "example_url": "http://127.0.0.1:8080/v1",
    "key": "required",
    "hint": "Copy its Local API connection. Each model it loads gets a new address and key.",
-   "help_url": ""
+   "help_url": "",
+   "share": "It has to offer an address that other computers can reach. Each model it loads gets a new address and key."
   },
   {
    "type": "custom",
@@ -906,7 +912,8 @@
    "example_url": "http://127.0.0.1:8080/v1",
    "key": "optional",
    "hint": "Any server that speaks the OpenAI chat format.",
-   "help_url": ""
+   "help_url": "",
+   "share": "On that computer, let the server accept connections from the network, and give it a key if it can have one."
   }
  ],
  "catalog": [

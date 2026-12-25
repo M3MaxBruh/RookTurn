@@ -211,7 +211,7 @@ Always three, in this order: `claude`, `codex`, `gemini`. An account's `id` is a
 ### Local model connections
 
     {"id": "ollama", "type": "ollama", "name": "Ollama", "url": "http://127.0.0.1:11434/v1", "found": true, "network": false,
-     "status": "ready", "detail": "1 model loaded", "has_key": false, "key_source": null,
+     "status": "ready", "detail": "1 model loaded", "trouble": "", "has_key": false, "key_source": null,
      "can": {"edit": true, "remove": false, "use_app_key": false}, "why": {"remove": "Found on this Mac, so it is always listed."},
      "models": [...]}
 
@@ -232,6 +232,17 @@ Always three, in this order: `claude`, `codex`, `gemini`. An account's `id` is a
 | `off` | nothing answers there |
 | `error` | something answers, but not in a way this app understands |
 
+`trouble` is `""`, or why another computer cannot be reached. `detail` then says it in full, with what to do. It is always `""` for this Mac.
+
+| `trouble` | meaning |
+| --- | --- |
+| `blocked` | this Mac cannot reach it. macOS may be blocking the app, which it does not say, so the text covers that and a computer that is off |
+| `not_found` | its name is not found. The same two reasons |
+| `not_shared` | it is on, but nothing answers at that port: the server is not running, or only answers its own Mac |
+| `asleep` | it does not answer in time |
+
+The first attempt to reach another computer makes macOS ask the owner about the local network, and that attempt can fail while the question is open.
+
 Each model:
 
     {"id": "example-30b", "label": "Example 30b", "loaded": true, "usable": true, "why": "", "warning": "", "context": 32768}
@@ -244,10 +255,11 @@ Each model:
 
 `connection_types` is what Add connection offers, in order:
 
-    {"type": "ollama", "name": "Ollama", "example_url": "http://127.0.0.1:11434", "key": "none", "hint": "...", "help_url": "https://..."}
+    {"type": "ollama", "name": "Ollama", "example_url": "http://127.0.0.1:11434", "key": "none", "hint": "...", "help_url": "https://...",
+     "share": "..."}
 
 `key` is `none`, `optional` or `required`. It says whether to show the field at first, not whether one is accepted: a server behind a proxy may want one.
-`help_url` can be `""`; then show no link.
+`help_url` can be `""`; then show no link. `hint` is about a server on this Mac. `share` says what to switch on at another computer.
 
 ### Testing and saving a connection
 
@@ -255,7 +267,7 @@ Each model:
 - `POST /api/connections/save` with the same, plus `name`. Without `id` it adds one and returns its `id`. An unknown `id` is refused.
 - `POST /api/connections/remove` with `id`. Refused, naming the project, while an agent uses it.
 
-Both `test` and `save` answer 200 with `ok`, `detail` and the tidy `url`. `test` adds `models`. **Look at `ok`, not at the status code.**
+Both `test` and `save` answer 200 with `ok`, `detail`, `trouble` and the tidy `url`. `test` adds `models`. **Look at `ok`, not at the status code.**
 When `ok` is false nothing was saved, and one of these can be true:
 
 | field | meaning | next |

@@ -3,7 +3,9 @@
 A sample is a set of accounts and connections laid over docs/state.sample.json. SAMPLES lists them all.
 """
 import copy
+import errno
 import json
+import socket
 import sys
 import time
 from pathlib import Path
@@ -28,10 +30,16 @@ def model(id, label, loaded=True, usable=True, why="", warning="", context=32768
     return {"id": id, "label": label, "loaded": loaded, "usable": usable, "why": why, "warning": warning, "context": context}
 
 
-def connection(id, type, name, url, status, detail, models=(), found=True, network=False, key=None, app_key=False):
+def connection(id, type, name, url, status, detail, models=(), found=True, network=False, key=None, app_key=False, trouble=""):
     return {"id": id, "type": type, "name": name, "url": url, "found": found, "network": network, "status": status, "detail": detail,
             "has_key": key is not None, "key_source": key, "can": {"edit": True, "remove": not found, "use_app_key": app_key},
-            "why": {"remove": "Found on this Mac, so it is always listed."} if found else {}, "models": list(models)}
+            "why": {"remove": "Found on this Mac, so it is always listed."} if found else {}, "models": list(models), "trouble": trouble}
+
+
+def mini(status="ready", error=None):
+    """The same kind of server as on this Mac, on another computer. error: why it cannot be reached."""
+    at = links.Address("http://mac-mini.local:8000"); wrong, why = links.trouble(at, error) if error else ("", "1 model loaded")
+    return connection("c2", "omlx", "Mac mini", at.url, status, why, [] if error else [model("Example-70B-A7B-MLX-4bit", "Example 70B")], found=False, network=True, key="keychain", trouble=wrong)
 
 
 MODEL = "Example-35B-A3B-MLX-4bit"
@@ -179,6 +187,11 @@ SAMPLES = {
     "local-off": ("A saved connection that is off", ("ready", "missing", "missing"), lambda: [connection("c1", "custom", "My server", "http://127.0.0.1:8080/v1", "off", "Nothing answers at this address.", found=False)], ""),
     "local-locked": ("Keys needed", ("ready", "missing", "missing"), lambda: [connection("omlx", "omlx", "oMLX", "http://127.0.0.1:8000/v1", "locked", "oMLX wants its key.", app_key=True), connection("tensorfold", "tensorfold", "TensorFold", "", "locked", "A model is running. Copy its Local API connection in TensorFold and paste it here.")], "Let oMLX use its own key, or paste any key but wrong."),
     "local-wrong-key": ("A saved key that no longer works", ("ready", "missing", "missing"), lambda: [connection("c1", "custom", "My server", "http://127.0.0.1:8080/v1", "locked", "It did not accept the saved key.", found=False, key="keychain")], "The key wrong is refused. Any other works."),
+    "other-ready": ("The same kind of server on this Mac and on another computer", ("ready", "missing", "missing"), lambda: [omlx(), mini()], "Compare the two in Add agent."),
+    "other-blocked": ("Another computer that this Mac cannot reach, perhaps because macOS blocks it", ("ready", "missing", "missing"), lambda: [omlx(), mini("off", OSError(errno.EHOSTUNREACH, ""))], ""),
+    "other-missing": ("Another computer whose name is not found", ("ready", "missing", "missing"), lambda: [omlx(), mini("off", socket.gaierror())], ""),
+    "other-refused": ("Another computer that is on, but does not share its models", ("ready", "missing", "missing"), lambda: [omlx(), mini("off", ConnectionRefusedError())], ""),
+    "other-asleep": ("Another computer that does not answer", ("ready", "missing", "missing"), lambda: [omlx(), mini("off", TimeoutError())], ""),
     "local-consent": ("Another computer, waiting for a yes", ("ready", "missing", "missing"), lambda: [], "Add a connection to http://192.168.1.50:8080, and it asks for consent first."),
 }
 EVERYTHING = SAMPLES["board"][1:3]
