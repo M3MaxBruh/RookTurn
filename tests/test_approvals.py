@@ -130,7 +130,7 @@ class Approvals(B.Flow):
         for x in ("Mark PermissionRequest with the arrow keys", "Do not press T in this list", "Press T only on that one", "trust nothing"): self.assertIn(x, said)
         for text in (events(), hook(), hook(True), events(ours=(1, 0)), "› Ask Codex to do anything"): self.page(text); time.sleep(A.GONE + 0.5); self.assertEqual([(x["num"], x["kind"]) for x in self.waits(pid)], [(a["num"], "setup")], text)      # the steps are still needed
         self.file("pages-codex").unlink(); self.assertTrue(until(lambda: not self.waits(pid)), self.waits(pid)); self.assertEqual(self.settled(pid), [(a["num"], "window")])      # it is on the board
-        self.screen("codex", events()); time.sleep(A.STEADY + 0.5); self.assertNotIn("setup", [x["kind"] for x in self.waits(pid)]); self.screen("codex", ""); self.assertTrue(until(lambda: not self.waits(pid)))      # from now on it could have written that itself
+        self.screen("codex", events()); self.assertTrue(until(lambda: self.waits(pid))); self.assertEqual([x["kind"] for x in self.waits(pid)], ["other"]); self.screen("codex", ""); self.assertTrue(until(lambda: not self.waits(pid)))      # from now on it could have written that itself
         self.ask("codex", 1, "make one"); self.assertEqual(self.one(pid, kind="command")["steps"], [])
 
     def test_the_review_outlasts_the_start(self):
