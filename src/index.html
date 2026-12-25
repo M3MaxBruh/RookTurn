@@ -58,8 +58,9 @@ function icon(type) {
   return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${fill ? "currentColor":"none"}" stroke="currentColor" stroke-width="${type==="more"?3.8:1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[type]}"/></svg>`;
 }
 $$("[data-icon]").forEach(e=>e.insertAdjacentHTML("afterbegin", icon(e.dataset.icon)));
-// Original chess silhouettes for the three command-line agents.
+// Original chess silhouettes for the command-line agents.
 const pieces={
+  grok: "M8.8 10.2a5.1 5.1 0 1 1 6.4 0h2.3a1.2 1.2 0 0 1 0 2.4h-11a1.2 1.2 0 0 1 0-2.4ZM8.5 14h7c.3 1.9 1.3 3 3.5 3.6H5c2.2-.6 3.2-1.7 3.5-3.6ZM4 19h16l1 3H3Z",
   claude: "M5 17.5C5 14.5 10 13 10.7 9.7L6.1 12a1.6 1.6 0 0 1-2-.4L2.4 9.5 8 3.9V1l3.7 1.8c6 .8 8.4 7 7.3 14.7ZM8.7 5.1a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 1 0 0-2.2ZM4 19h16l1 3H3Z",
   codex: "M4 2h3.8v3.4h2.4V2h3.6v3.4h2.4V2H20v6H4Zm2.9 7.5h10.2l1.4 8h-13ZM4 19h16l1 3H3Z",
   gemini: "M10.3 3a1.7 1.7 0 1 1 3.4 0 1.7 1.7 0 1 1-3.4 0ZM1 7a1.7 1.7 0 1 1 3.4 0A1.7 1.7 0 1 1 1 7Zm18.6 0A1.7 1.7 0 1 1 23 7a1.7 1.7 0 1 1-3.4 0ZM3.2 9l5.4 3L12 5l3.4 7 5.4-3-2.4 8.5H5.6ZM5 19h14l1 3H4Z"
@@ -78,7 +79,7 @@ const native = window.webkit?.messageHandlers?.dashboard;
 $("#quit").hidden = !!native;
 const label = (p,id) => p.names[id]?.label ?? ({owner:"You",all:"Everyone",both:"Everyone",open:"Board open"}[id] || id);
 function visual(type){
-  return ["omlx","tensorfold","ollama","lmstudio","custom","codex","gemini","claude","owner"].includes(type)?type:"local";
+  return ["omlx","tensorfold","ollama","lmstudio","custom","codex","gemini","grok","claude","owner"].includes(type)?type:"local";
 }
 const kind=(p,id)=>visual(p.names[id]?.provider_type||connection(p.names[id]?.provider)?.type||p.names[id]?.kind||"owner");
 const providerName=id=>connection(id)?.name||state.catalog.find(c=>c.id===id)?.name||"Local model";
@@ -175,7 +176,7 @@ function help(url,label){
 function accountRow(a){
   const missing=a.status==="missing", waiting=a.status==="signing_in", ready=a.status==="ready";
   const action=(key,copy)=>a.can[key]?`<button type="button" data-account="${a.id}" data-op="${key.replace("_","-")}" class="${key==="check"?"":"primary"}">${copy}</button>`:"";
-  return `<article class="sourceCard" data-source="${a.id}">
+  return `<article class="sourceCard account" data-source="${esc(a.id)}">
     <div class="row">${avatar(a.id)}<div class="grow"><h3>${esc(a.name)} <small>${esc(a.maker)}</small></h3>
       <p class="sub ${ready?"success":""}">${esc(a.detail||a.status)}</p></div>
       ${missing?help(a.install_url,"Install"):action("sign_in","Sign in")}
@@ -298,7 +299,7 @@ function prefStep(n){
     `<p>${firstRun?"Give your agents a shared board. They take turns working in one folder. You see their progress and decide what to approve.":"Choose how the agents address you on the board."}</p>
       <label for="ownerName">Display name <small>Optional</small></label><input id="ownerName" maxlength="40" placeholder="You" autocomplete="off" value="${esc(state.setup.owner_name)}">
       <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>`,
-    `<p>Sign in with a provider’s own command-line tool. You can use one account for several agents, or skip this step for local models.</p>
+    `<p>Use one account for several agents. Local models don’t need one.</p>
       <div id="sourceList"></div><p class="sub">Sign-in opens in Terminal. {{name}} only checks whether you’re signed in.</p>`,
     `<p>Choose where your model runs. No cloud account needed.</p>
       <div class="connectOptions" role="group" aria-label="Add connection">
@@ -542,6 +543,8 @@ function updateSetup(){
   catalog(catalogEl,setupChoice,true);
   $("#teamCount").textContent=size+"/8";
   const invalid=team.some(c=>!available(c));
+  // Keep the notice beside Start even after the picker clears or the team list scrolls.
+  showModelWarning($("#teamWarning"),team);
   $("#teamHint").textContent=invalid?"Update or remove the unavailable agents to start.":size<2?"Choose at least two agents. You can pick the same one more than once.":size===2?"Two agents work as equals. Add a third to choose a director.":size===8?"Your team is full.":"Pick a director to coordinate work and assign To Dos.";
   $("#teamHint").classList.toggle("invalid",invalid);
   const list=$("#chosen");
@@ -730,6 +733,12 @@ const guide='<div class="guideRow">The director assigns work to the leanest capa
 const service=c=>c&&state.catalog.find(v=>v.id===c.kind);
 const modelsFor=group=>group?.usual?[{...group.usual,id:"",efforts:[]},...group.models]:group?.models||[];
 const offering=c=>modelsFor(service(c)).find(m=>m.id===c.model);
+function showModelWarning(el,choices){
+  const notes=choices.filter(c=>c?.kind==="grok").map(c=>offering(c)?.warning).filter(Boolean);
+  const text=[...new Set(notes)].join(" ");
+  if(el.textContent!==text)el.textContent=text;
+  el.hidden=!text;
+}
 const agentDescription=g=>[g.model_label,g.effort_label].filter(Boolean).join(" · ");
 const choiceDescription=c=>{
   const m=offering(c);
@@ -781,7 +790,7 @@ function catalog(el,c,multi=false){
     if(model){
       controls+=`<p class="hint">${esc(model.hint)}</p>`;
       if(c.kind==="gemini")controls+='<p class="limits">{{name}} disables AI credit overages for this session.</p>';
-      if(model.warning)controls+=`<p class="warn" role="status">${esc(model.warning)}</p>`;
+      if(model.warning&&(multi||c.kind!=="grok"))controls+=`<p class="warn" role="status">${esc(model.warning)}</p>`;
       const server=connection(c.kind);
       if(server?.network)controls+=`<p class="warn destination" role="status">${icon("shield")}<span>Project files will go to <bdi>${esc(computer(server))}</bdi>.${server.url.startsWith("http:")?" HTTP is unencrypted.":""}</span></p>`;
       if(group.local)controls+=`<details class="localInfo"><summary>Local access and model ID</summary>
@@ -811,6 +820,7 @@ function changeChoice(el,c,field){
   }
   const next=el.querySelector(field?`[data-field="${field}"]`:"[aria-pressed=true]");
   next?.focus({preventScroll:true});
+  if(el.id==="startCatalog"&&field==="model"&&offering(c)?.warning)$("#enroll").scrollIntoView({block:"nearest"});
 }
 function addAgent(p){
   selected=null;
@@ -819,13 +829,15 @@ function addAgent(p){
     <label>Display name <span class="muted">(optional)</span><input id="newLabel" maxlength="40" placeholder="Automatic" autocomplete="off"></label>
     <div id="directorChoice" hidden></div></div>
     <p id="addHint" class="sub"></p>${guide}
-    <div class="actions"><button type="button" data-close>Cancel</button><button id="join" class="primary" disabled>${icon("person")}Add agent</button></div></form>`);
+    <div class="actions"><p class="modelWarning" id="addWarning" role="status" hidden></p>
+      <button type="button" data-close>Cancel</button><button id="join" class="primary" aria-describedby="addWarning" disabled>${icon("person")}Add agent</button></div></form>`);
   updateAdd(p);
 }
 function updateAdd(p){
   const form=$("#addForm");
   if(!form)return;
   catalog(form.querySelector(".catalog"),selected);
+  showModelWarning($("#addWarning"),[selected]);
   const need=!p.director, box=$("#directorChoice");
   box.hidden=!need;
   const old=$("#director")?.value;
@@ -1050,7 +1062,7 @@ function faces(p) {
   put(c,roster(p).map(g=>{
     const who=kind(p,g.id), on=g.id===p.turn&&!p.stopped, desc=description(p,g);
     const detail=desc;
-    const role=g.role==="director"?"Director":g.provider?providerName(g.provider):({claude:"Claude Code",codex:"Codex",gemini:"Antigravity"})[g.kind];
+    const role=g.role==="director"?"Director":g.provider?providerName(g.provider):({claude:"Claude Code",codex:"Codex",gemini:"Antigravity",grok:"Grok Build"})[g.kind];
     const server=connection(g.provider), config=agentDescription(g);
     const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):config;
     return `<div class="seat ${on?"on":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
@@ -1288,8 +1300,9 @@ function approvalCard(p,a){
   const who=esc(label(p,a.agent)), key=p.id+"-"+a.num;
   const trust=a.kind==="trust", answerable=a.can.answer&&!!bridge();
   const steps=a.steps||[], refusal=!answerable?`<p>${esc(!a.can.answer?a.why.answer:"Answer in the {{name}} app on your Mac.")}</p>`:"";
-  return `<article class="request ${a.warning||a.odd?"flagged":""}" data-request="${key}" data-mark="${esc(a.mark||"")}" data-expiry="${a.expires??""}">
-    <div class="requestTop"><span>A${a.num} · ${who}</span><span class="countdown" hidden></span></div>
+  const notice=a.kind==="other"&&!a.can.answer&&a.can.show;
+  return `<article class="request ${a.warning||a.odd?"flagged":""} ${notice?"windowNotice":""}" data-request="${key}" data-mark="${esc(a.mark||"")}" data-expiry="${a.expires??""}">
+    <div class="requestTop"><span class="row">${notice?avatar(kind(p,a.agent)):""}A${a.num} · ${who}</span><span class="countdown" hidden></span></div>
     <h3>${esc(a.title)}</h3>
     <p class="sub">${esc(p.name)}${!trust&&a.folder?" · "+esc(a.folder):""}</p>
     ${a.warning?`<div class="toolWarning" role="alert"><strong>Tool warning</strong><p class="preserve">${esc(a.warning)}</p></div>`:""}
@@ -1941,9 +1954,10 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
 #sheet:has(#addForm){width:490px}
 .catalog{display:grid;gap:11px;align-content:start}
 .gemini{--emblem:#2c70be;--accent:#6b99e3;--tile:#dcedff;--wash:#edf6ff;--tone:#235799}
-.services{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
-.services .choice{grid-column:span 2;flex-direction:column;gap:5px;padding:10px 3px;position:relative}
-.services .local{grid-column:span 3;flex-direction:row;gap:7px}
+.grok{--emblem:#ae2d61;--accent:#cf638c;--tile:#ffdfec;--wash:#fff0f6;--tone:#942349}
+.services{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.services .choice{flex-direction:column;gap:5px;padding:10px 3px;position:relative}
+.services .local{grid-column:span 2;flex-direction:row;gap:7px}
 .services .avatar{width:26px;height:26px;border-radius:8px}
 .services .choice[aria-pressed=true]{background:var(--tint);border-color:var(--focus);box-shadow:0 0 0 1px var(--focus);color:var(--accent)}
 .services .choice:disabled{opacity:1;color:var(--muted);background:var(--soft);box-shadow:none;border-color:var(--line)}
@@ -1960,7 +1974,8 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
 .catalog .choices>label:only-child{grid-column:span 2}
 .catalog .choices select{margin-top:5px;min-height:34px;text-overflow:ellipsis}
 .catalog .hint{color:var(--muted);font-size:12.5px;line-height:1.4}
-.catalog .warn{border:1px solid var(--goldLine);padding:8px 10px;background:var(--cream);border-radius:9px;color:var(--amber);font-size:12.5px}
+.catalog .warn,.modelWarning{border:1px solid var(--goldLine);padding:8px 10px;background:var(--cream);border-radius:9px;color:var(--amber);font-size:12.5px}
+#addWarning{flex-basis:100%}
 .catalog .localInfo{font-size:12px}
 .catalog .localInfo summary{padding:0}
 .catalog details{padding:0}
@@ -2037,13 +2052,21 @@ button.guidance{display:inline-flex;font-size:12px;min-height:20px;padding:0 2px
 .setupFoot{border-top:1px solid var(--line);padding-top:14px;gap:28px}
 .setupFoot button{flex:none;padding-inline:19px}
 .setupFoot p{max-width:530px;margin-right:auto}
+.setupFoot:has(#teamWarning:not([hidden])){gap:14px}
+#teamWarning{flex:1;max-width:280px;text-wrap:balance}
 .setupGrid #goal{min-height:58px}
 @media(max-height:700px){
   #setup{padding:17px 21px}.setupInfo{gap:11px}
   #setup header{margin-bottom:9px}
   .setupInfo #chosen{max-height:121px}
+  .setupInfo #chosen:has(>.member:nth-child(4)){gap:4px;max-height:124px}
+  #chosen:has(>.member:nth-child(4)) .member{padding-block:1px}
   .setupGrid #goal{height:60px}
   .setupFoot{padding-top:12px}.setupGrid .catalog{gap:7px}
+}
+@media(max-height:620px){
+  .setupInfo:has(#chosen){gap:7px}
+  .setupInfo #chosen{margin-top:6px}
 }
 /* Focused reading, notes and requests */
 .cols.focus{grid-template-columns:minmax(0,1fr)}
@@ -2200,7 +2223,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 @media(max-height:720px){.seat .reveal{bottom:9px}.seat .face{min-height:117px}#providers{max-height:13vh}}
 /* Getting started */
 #prefs{width:min(784px,95vw);height:min(552px,92vh);padding:0;overflow:hidden}
-#prefs:has(.connectOptions){height:min(616px,94vh)}
+#prefs:has(#sourceList){height:min(616px,94vh)}
 #prefs[open]{display:grid;grid-template-columns:219px 1fr}
 #prefsNav{display:flex;flex-direction:column;padding:24px 17px 0;overflow:hidden}
 #prefsNav .wordmark{gap:5px}
@@ -2257,6 +2280,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 .external svg{width:14px;height:14px}
 .sourceCard summary,#linkAuth summary,#history summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accentUI)}
 .sourceCard summary{margin-top:8px}
+.sourceCard.account summary{padding:0;margin:3px 0 0 41px}
 .sourceCard details>.row{margin-top:6px}
 .sourceCard code{font:12px/1.5 ui-monospace,monospace;user-select:all;overflow-wrap:anywhere}
 .success{color:var(--mint)}
@@ -2303,6 +2327,8 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 .request .sub,#history p,#history span{font-size:12px;margin-top:4px}
 .request pre{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;tab-size:4;color:#f4fff9;background:#102a30;padding:11px 12px;border-radius:9px;max-height:clamp(110px,24vh,320px);overflow:auto;margin:9px 0;unicode-bidi:isolate}
 .request code{font:inherit}
+.windowNotice .avatar{width:22px;height:22px;border-radius:7px}
+.windowNotice pre{max-height:min(46vh,380px)}
 .request .sub+p{margin-top:9px}
 .request .steps{margin:9px 0 12px;padding-left:21px;line-height:1.5}
 .request .steps li{padding-left:3px;margin:5px 0}
@@ -2340,6 +2366,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 :where([data-theme="dark"]) .claude,:where([data-theme="dark"]) .ollama{--tone:#ffbd8c;--wash:#3c302b;--emblem:#ffb57f;--tile:#513727}
 :where([data-theme="dark"]) .codex{--tone:#c8baff;--wash:#302d46;--emblem:#d1c3ff;--tile:#403955}
 :where([data-theme="dark"]) .gemini,:where([data-theme="dark"]) .tensorfold,:where([data-theme="dark"]) .lmstudio{--tone:#a3cfff;--wash:#202f46;--emblem:#94bfff;--tile:#203e58}
+:where([data-theme="dark"]) .grok{--tone:#ffb2d0;--wash:#3d2535;--emblem:#ffadca;--tile:#532b42;--accent:#ed87ae}
 :where([data-theme="dark"]) .omlx,:where([data-theme="dark"]) .custom,:where([data-theme="dark"]) .local{--tone:#8cdfcb;--emblem:#74dbba;--wash:#1b3737;--tile:#224b43}
 :where([data-theme="dark"]) #agentControls .agent-info,:where([data-theme="dark"]) .member,:where([data-theme="dark"]) .member .sub{color:var(--ink)}
 :where([data-theme="dark"]) #inboxBody .opt button:hover::before{background:var(--accentUI);box-shadow:0 0 0 2px var(--bg)}
@@ -2515,7 +2542,8 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
     </div>
     <div class="row setupFoot">
       <p class="sub grow">Starting adds instructions to AGENTS.md. Agents work in the background. Check For you for approvals.</p>
-      <button id="start" class="primary" disabled>Start project</button>
+      <p class="modelWarning" id="teamWarning" role="status" hidden></p>
+      <button id="start" class="primary" aria-describedby="teamWarning" disabled>Start project</button>
     </div>
   </form>
   <p class="error" role="alert" hidden></p>
