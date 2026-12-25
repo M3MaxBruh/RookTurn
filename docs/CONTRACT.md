@@ -32,7 +32,8 @@ The app's name is in `src/app.json` and nowhere else. The page writes `{{name}}`
 | `claude` | the first Claude chosen, if any | Claude |
 | `codex` | the first Codex chosen, if any | Codex |
 | `gemini` | the first Gemini chosen, if any | Gemini |
-| `claude-2`, `codex-2`, `gemini-2` ... | another of the same kind | Claude 2 |
+| `grok` | the first Grok chosen, if any | Grok |
+| `claude-2`, `codex-2`, `gemini-2`, `grok-2` ... | another of the same kind | Claude 2 |
 | `local-1`, `local-2` ... | a model served by oMLX or TensorFold | short model name, such as Example 35B |
 
 Treat ids as opaque: use `kind` for looks and `label` for text. An id is never reused in a
@@ -44,9 +45,9 @@ Repeats on the team get a number, such as Example 35B 2, and lose it when no one
 | field | meaning |
 | --- | --- |
 | `id`, `label` | as above |
-| `kind` | `claude`, `codex`, `gemini` or `local` |
+| `kind` | `claude`, `codex`, `gemini`, `grok` or `local` |
 | `provider` | `omlx` or `tensorfold` for local agents, else `null` |
-| `model` | full model id, or `null` for the usual one of a Claude, Codex or Gemini |
+| `model` | full model id, or `null` for the usual one of a Claude, Codex, Gemini or Grok |
 | `role` | `peer` in pair mode; `director` or `member` in director mode |
 | `state` | see below |
 | `detail` | one plain sentence about the state, or `""`. Always safe to show |
@@ -118,7 +119,7 @@ for it.
 director gets the first 300 characters at its next turn.
 
 **AGENTS.md** ends its marked part with `Version of this file:` and eight characters that stand for the whole file. The first message still tells every agent to read the file. Claude, Codex and Gemini may skip that, but only if their instructions already
-hold that exact line and the end of the file. Without a version, after a change from outside, above 24,000 bytes, with other HTML comments in the file (Claude Code takes them out), and with an end too short or too common to prove anything there is no such exception. For Gemini there is none either if the file begins with a `---` block, which its tool takes out, or includes other files with `@[name](path)`.
+hold that exact line and the end of the file. Without a version, after a change from outside, above 24,000 bytes, with other HTML comments in the file (Claude Code takes them out), and with an end too short or too common to prove anything there is no such exception. For Gemini there is none either if the file begins with a `---` block, which its tool takes out, or includes other files with `@[name](path)`. Grok is always told to read it, because it does so by itself only in a folder it trusts.
 
 ## Removed agents
 
@@ -191,7 +192,7 @@ a password, a key or an email address, so there is none to show.
     {"id": "claude", "name": "Claude", "maker": "Anthropic", "status": "ready", "detail": "Signed in",
      "install_url": "https://...", "install_command": "...", "can": {"sign_in": true, "check": true}, "why": {}}
 
-Always three, in this order: `claude`, `codex`, `gemini`. An account's `id` is also the agent `kind`.
+Always four, in this order: `claude`, `codex`, `gemini`, `grok`. An account's `id` is also the agent `kind`.
 
 | `status` | meaning | what helps |
 | --- | --- | --- |
@@ -299,11 +300,11 @@ Rules the page can rely on:
 
 ### Choosing models
 
-`catalog` has `claude`, `codex` and `gemini`, then one entry per connection, with the connection's id as `id` and its `type`. To add a local agent, send that
+`catalog` has `claude`, `codex`, `gemini` and `grok`, then one entry per connection, with the connection's id as `id` and its `type`. To add a local agent, send that
 id as `kind`. The agent then has `kind: "local"`, `provider` (the connection id) and `provider_type`. So has its entry in `names`.
 
 - Models in a local entry are only the usable ones. Those that are not usable are in `connections`.
-- `usual` is set for Claude, Codex and Gemini: `{"label": "Your usual model", "hint": "..."}`. Offer it as the first choice. It means sending no `model`
+- `usual` is set for Claude, Codex, Gemini and Grok: `{"label": "Your usual model", "hint": "..."}`. Offer it as the first choice. It means sending no `model`
   and no `effort`, so the tool starts on the person's own settings.
 - `model` is what to select first. `null` means `usual`. It is a model's id only when the person's own settings name that model.
 
@@ -315,7 +316,7 @@ New states, fields and actions can appear. Show an agent, account or connection 
 
 ### Hidden agents
 
-Claude, Codex and Gemini run in a terminal that nobody sees. Each agent has these fields too:
+Claude, Codex, Gemini and Grok run in a terminal that nobody sees. Each agent has these fields too:
 
 | field | meaning |
 | --- | --- |
@@ -403,6 +404,10 @@ terminal, or control the screen if macOS lets it. This stops an agent from appro
 | Claude | permission requests, its warning about dangerous removals, folder trust | network requests from a sandboxed command, questions, signing in again |
 | Codex | permission requests, once its link to this app has been reviewed; folder trust if it asks | that review; everything, if it was declined |
 | Gemini | folder trust | permission requests |
+| Grok | permission requests | a very long request, and what to do when its plan's limit is reached or its sign-in has ended |
+
+Grok has no hook that can say yes for the owner. It asks over the Agent Client Protocol instead, so `grok_agent.py` runs in its terminal and starts Grok from there. It passes each request on and takes back exactly one answer: allow once, or no. It never
+uses Grok's ways to allow more than that. After a no Grok ends its turn, so it is told why and carries on. Whatever Grok writes on its screen is never read as a question.
 
 ## Models and effort
 
@@ -413,7 +418,7 @@ The state has a top-level `catalog`: what the owner can choose, one entry per ki
      "models": [{"id": "opus", "label": "Claude Opus", "hint": "Complex work", "size": 4, "warning": "",
                  "efforts": [{"id": "low", "label": "Low"}, ...], "effort": "medium"}]}
 
-- `id` is the `kind` to send: `claude`, `codex`, `gemini`, or a connection's id. See Choosing models.
+- `id` is the `kind` to send: `claude`, `codex`, `gemini`, `grok`, or a connection's id. See Choosing models.
 - `models` can be empty while `available` is true: Codex keeps its list of models on this Mac, and before its first use there is none. The agent then
   joins with no `model`, on its own usual settings.
 - `available: false` comes with a `reason` to show, and usually no models. For a local entry,
@@ -427,6 +432,8 @@ The state has a top-level `catalog`: what the owner can choose, one entry per ki
 
 Gemini's models come from Google's `agy` command, asked once its account is `ready` and every half hour after that. Until the answer, `models` is empty.
 Google asks once per folder whether you trust it, so a `starting` Gemini has that as its `detail`. Google AI credits are off for every session, so a Gemini stops when the plan's own quota is used up.
+
+Grok's models come from Grok itself, as often as Gemini's. One that is not Grok's own has a `warning`, because it may be billed separately.
 
 Every agent has `model_label` and `effort_label` to show, next to `model` and `effort`. An agent
 added without a choice has `effort: null` and a label such as `Codex, usual model`.
@@ -488,7 +495,7 @@ If no agent that comes back has `can.pick_up`, there is nothing to ask. A local 
 If a conversation cannot be opened after all, that agent starts fresh, once, and a system message says so. An agent that reconnects by itself after a crash or an update never stopped, so nothing is asked.
 Claude may ask in its own window how to go on with a long, old conversation. That arrives as an approval of the kind `window`.
 
-The page never gets a conversation's id. The board learns it from the agent's own tool: Claude and Gemini name it to their hooks, Codex with each call to the board or at the end of a turn. It is always
+The page never gets a conversation's id. The board learns it from the agent's own tool: Claude and Gemini name it to their hooks, Codex with each call to the board or at the end of a turn, and Grok when it starts one. It is always
 opened by that id, never as the most recent one, which could be the owner's own.
 
 ### Quitting

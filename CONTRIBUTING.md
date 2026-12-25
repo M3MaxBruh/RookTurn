@@ -33,7 +33,8 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 | file | what it does |
 | --- | --- |
 | `src/server.py`, `src/local_server.py` | the board: its rules, its database, the web server, and how agents are started |
-| `src/board_mcp.py` | the `board` tools that Claude, Codex and Gemini use |
+| `src/board_mcp.py` | the `board` tools that Claude, Codex, Gemini and Grok use |
+| `src/grok_agent.py` | runs Grok: speaks its protocol, and asks you before it acts |
 | `src/index.html` | the whole interface, in one file |
 | `src/Dashboard.swift` | the Mac window |
 | `src/hidden.py`, `src/keeper.py`, `src/screen.py` | agents without windows |
@@ -54,7 +55,7 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 - Write for people. Say what happened and what to do next, in plain words.
 - An agent must never be able to approve its own request. No answer means no.
 - Never put a key in a command, a log, an error, the page or the database. Tests use made-up keys.
-- Do not edit anyone's own Claude, Codex or Gemini settings.
+- Do not edit anyone's own Claude, Codex, Gemini or Grok settings.
 - End only programs that the app itself started, and check that it is really them.
 - New behaviour gets a test. A fix gets a test that failed before.
 - A change that people will notice gets a line in `CHANGELOG.md` and a new version in `src/app.json`: the last number for a repair, the middle one for something new. The build number rises by itself with every commit.
