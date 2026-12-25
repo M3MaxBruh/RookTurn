@@ -35,7 +35,7 @@ import terminals  # noqa: E402
 
 APP = Path(__file__).resolve().parent
 ABOUT = json.loads((APP / "app.json").read_text(encoding="utf-8"))      # the app's name, id, version and port, in one place
-VERSION = ABOUT["build"]      # the launcher restarts a running board that is older than this build
+VERSION = ABOUT["build"]      # the launcher restarts a running board that is another build than this one. build.sh sets the number
 APP_NAME = ABOUT["name"] + (" TEST" if os.environ.get("BOARD_DATA") or os.environ.get("BOARD_HOME") else "")      # a test copy says so wherever its name is shown
 PORT = int(os.environ.get("BOARD_PORT") or ABOUT["port"])
 DATA = Path(os.environ.get("BOARD_DATA") or Path.home() / "Library/Application Support" / ABOUT["data_folder"])

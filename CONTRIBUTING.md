@@ -42,7 +42,8 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 | `src/connections.py`, `src/local_agent.py` | local models |
 | `src/accounts.py`, `src/catalog.py` | sign-in checks, and the models and effort levels to choose from |
 | `src/AGENTS.template.md` | the rules every agent gets |
-| `src/app.json` | the app's name, id, version and port |
+| `src/app.json` | the app's name, id, version and port. `build.sh` sets the build number in the finished app |
+| `CHANGELOG.md` | what changed for the people who use it, version by version |
 | `docs/CONTRACT.md` | what the server and the page promise each other. Change it together with the code |
 
 `tools/make_sample.py` makes the sample data for the page again. Run it when you change what the page receives.
@@ -56,6 +57,7 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 - Do not edit anyone's own Claude, Codex or Gemini settings.
 - End only programs that the app itself started, and check that it is really them.
 - New behaviour gets a test. A fix gets a test that failed before.
+- A change that people will notice gets a line in `CHANGELOG.md` and a new version in `src/app.json`: the last number for a repair, the middle one for something new. The build number rises by itself with every commit.
 - No real names, addresses, keys, paths or private projects in code, tests, pictures or issues.
 - Do not use the logos of other companies.
 

@@ -52,6 +52,8 @@ git pull
 
 If you keep the app in Applications, replace it there with the new `dist/RookTurn.app`. Open it and click **Reconnect all agents**. Your projects and settings are stored outside the app, so they stay.
 
+**About RookTurn** in the menu shows the version you have. [What changed](CHANGELOG.md) lists what is new in each.
+
 ## Add your accounts
 
 RookTurn has no accounts or sign-in of its own. It starts each maker's own command-line tool, and you sign in with that tool. Your password and sign-in never pass through RookTurn.

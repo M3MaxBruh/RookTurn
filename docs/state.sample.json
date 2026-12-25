@@ -2,7 +2,7 @@
  "version": 1,
  "app": {
   "name": "RookTurn",
-  "version": "0.1.0"
+  "version": "0.3.0"
  },
  "projects": [
   {
@@ -34,16 +34,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798212562.846085,
-     "started": 1798212564.846085
+     "created": 1798214098.924729,
+     "started": 1798214100.924729
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798212562.846085,
-     "started": 1798212563.846085
+     "created": 1798214098.924729,
+     "started": 1798214099.924729
     }
    ],
    "roster": [
@@ -466,7 +466,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798212592.846085
+     "answered": 1798214128.924729
     }
    ],
    "approvals": [],
@@ -491,7 +491,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798207252.846085
+     "created": 1798208788.924729
     },
     {
      "id": 2,
@@ -501,7 +501,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798211752.846085
+     "created": 1798213288.924729
     },
     {
      "id": 3,
@@ -511,7 +511,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798212052.846085
+     "created": 1798213588.924729
     },
     {
      "id": 4,
@@ -521,7 +521,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798212152.846085
+     "created": 1798213688.924729
     },
     {
      "id": 5,
@@ -531,7 +531,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798212252.846085
+     "created": 1798213788.924729
     },
     {
      "id": 6,
@@ -541,7 +541,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798212352.846085
+     "created": 1798213888.924729
     },
     {
      "id": 9,
@@ -551,7 +551,7 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798212452.846085
+     "created": 1798213988.924729
     },
     {
      "id": 10,
@@ -561,7 +561,7 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798212502.846085
+     "created": 1798214038.924729
     },
     {
      "id": 11,
@@ -571,7 +571,7 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798212562.846085
+     "created": 1798214098.924729
     },
     {
      "id": 12,
@@ -581,7 +581,7 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798212562.846085
+     "created": 1798214098.924729
     }
    ]
   },
@@ -734,7 +734,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798212352.846085
+     "created": 1798213888.924729
     },
     {
      "id": 8,
@@ -744,7 +744,7 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798212452.846085
+     "created": 1798213988.924729
     }
    ]
   }
