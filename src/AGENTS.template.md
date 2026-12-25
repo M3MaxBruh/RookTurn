@@ -1,6 +1,6 @@
 # Working together on the board
 
-Two or more agents share this project with its owner, {{OWNER}}the person whose project this is. The agents can be Claude (Claude Code), Codex, Gemini (Antigravity CLI) or local models, in any mix. The owner watches a dashboard that shows who has control, which To Do is being worked on, and anything they need to decide. You reach it through the `board` tools.
+Two or more agents share this project with its owner, {{OWNER}}the person whose project this is. The agents can be Claude (Claude Code), Codex, Gemini (Antigravity CLI), Grok (Grok Build) or local models, in any mix. The owner watches a dashboard that shows who has control, which To Do is being worked on, and anything they need to decide. You reach it through the `board` tools.
 
 Your opening message says who you are and gives your id, such as `claude` or `codex-2`. The board's answers list the team by id. The team can change while you work; trust the board over this file.
 

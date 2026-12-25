@@ -2,6 +2,12 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.4.0
+
+- **Grok can join a project**, through SpaceXSI's Grok Build. It takes turns on the board like the others. What needs your permission appears in For you, and your Allow counts for that one action. It can pick up its earlier conversation, and you choose its model and effort.
+- If Grok reaches a limit or its sign-in ends, a card in For you says so and tells you how to go on.
+- Grok has not been tried with a real account yet. The README says what has been tried.
+
 ## 0.3.0
 
 - **Models on other computers are easy to use.** Local models now starts with This Mac and Another computer, and Add agent can connect one directly. The form says what to switch on there. The README has a guide.

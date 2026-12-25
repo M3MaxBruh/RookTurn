@@ -9,11 +9,12 @@ The agents can be any mix of:
 - **Claude**, through Claude Code
 - **Codex**, through the Codex CLI
 - **Gemini**, through Google's Antigravity CLI
+- **Grok**, through SpaceXSI's Grok Build
 - **local models**, through Ollama, LM Studio, oMLX, TensorFold, or another server that speaks the OpenAI chat format
 
 Two agents work as equals. With three or more, you choose a director, who hands out the work. A project can have up to 8 agents.
 
-RookTurn is an independent project. It is not made, endorsed or sponsored by Anthropic, OpenAI, Google or the makers of the local model apps. Their product names belong to them.
+RookTurn is an independent project. It is not made, endorsed or sponsored by Anthropic, OpenAI, Google, SpaceXSI or the makers of the local model apps. Their product names belong to them.
 
 ## What you need
 
@@ -63,6 +64,7 @@ RookTurn has no accounts or sign-in of its own. It starts each maker's own comma
 | Claude | `curl -fsSL https://claude.ai/install.sh \| bash` | `claude auth login` | [Claude Code setup](https://code.claude.com/docs/en/setup) |
 | Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `codex login` | [Codex on GitHub](https://github.com/openai/codex) |
 | Gemini | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `agy login` | [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) |
+| Grok | `curl -fsSL https://x.ai/cli/unified/install.sh \| bash` | `grok login` | [Grok Build](https://docs.grok.com/build/overview) |
 
 Settings shows which ones are ready. Its Sign in button opens the right command for you.
 
@@ -71,6 +73,7 @@ Settings shows which ones are ready. Its Sign in button opens the right command 
 - **Anthropic** says its plan sign-in is for "ordinary use of Claude Code and other native Anthropic applications". Other developers may not offer Claude.ai login or route requests through plan credentials for their users. It also says these rules do not prevent you from signing in to the unmodified Claude Code program with your own subscription. It does not describe an app like this one, which starts Claude Code on your own Mac. [Read it](https://code.claude.com/docs/en/legal-and-compliance).
 - **OpenAI** describes signing in to Codex with a ChatGPT plan, and recommends an API key for programmatic use such as CI jobs. We found nothing about another app starting Codex on your own Mac. [Read it](https://learn.chatgpt.com/docs/auth).
 - **Google** does not allow Antigravity sign-ins to be used directly inside other software. It does allow running the unmodified Antigravity tool through its supported interfaces, and gives calling it from another tool as an example. [Read it](https://antigravity.google/terms).
+- **SpaceXSI** says in its announcement that Grok Build has "full ACP support to build your own bots and agent orchestration apps", and RookTurn uses that way in. Its acceptable use policy forbids "unauthorized automated or non-human means" of access, and does not say how the two fit together. It also forbids using Grok to develop products that compete with SpaceXSI's. Read [the announcement](https://grok.com/news/grok-build-cli) and [the terms](https://spacexsi.com/legal).
 
 This is a summary, not legal advice, and it does not promise that your use is allowed. If you are unsure, ask the maker, or sign in to its tool with an API key.
 
@@ -133,7 +136,7 @@ With `http`, others on the network could read what is sent, so use it only on a 
 
 RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leaves the rest of the file alone. The agents first plan in a few short messages, then take turns.
 
-Claude, Codex and Gemini start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
+Claude, Codex, Gemini and Grok start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
 
 Closing the board window hides it. Click RookTurn in the Dock to bring it back. Stop work asks the agents to finish their current To Do and wait. Removing a project ends its agents and keeps your files.
 
@@ -156,7 +159,7 @@ After a crash or update, sessions that survived can reconnect automatically.
 
 ## Approvals
 
-When Claude or Codex wants to do something that needs your permission, the request appears in For you.
+When Claude, Codex or Grok wants to do something that needs your permission, the request appears in For you.
 
 ![An approval, with the whole command, Deny and Allow once](docs/images/approval.png)
 
@@ -166,6 +169,7 @@ When Claude or Codex wants to do something that needs your permission, the reque
 - Only the app's own window can answer, so an agent cannot approve its own request through RookTurn.
 - What needs permission at all is decided by each tool and its own settings. If yours lets the agent decide by itself, few requests will appear.
 - The first time, Codex asks you to review its link to this app, and again if the command it runs changes. The card in For you lists the few keys to press in Codex's window. You don't need to run the command it shows.
+- Grok ends its turn after a no. RookTurn then tells it why, and it carries on with the rest. If it reaches a limit or its sign-in ends, a card in For you says so. When that is settled, click Show and type `continue`.
 - For Gemini, unusually long requests or prompts the app can’t answer, click Show and review the request in the agent’s own window.
 
 Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give agents work that matters.
@@ -174,6 +178,7 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 
 - **Not notarized.** macOS may refuse to open a copy that someone else built and you downloaded. Building it yourself avoids that. Apple explains [how to open such an app](https://support.apple.com/en-us/102445); only do it if you trust where it came from.
 - **Tried with the real thing:** Claude, from start to finish. Codex's own tool too, but its approvals only with a stand-in for its model. oMLX was found and asked for its key, but no oMLX model has done work in this version yet.
+- **Grok has not been tried with an account.** Its own tool has, versions 2.0.25 and 1.0.116, from joining to picking up a conversation, but with a stand-in for its model. Signing in, Grok's real models and the limits of its plans are untested. Please report what you find.
 - **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, and Gemini's folder question and approvals. They follow the makers' documents, but expect surprises, and please report them.
 - An approval that waits a whole day has not been tried. Eleven minutes has.
 - Some of Claude's warnings and countdowns are read from its screen. A new version of Claude Code could word them differently. The request itself would still appear.
@@ -191,11 +196,13 @@ Most things are in Settings. A few are in `~/Library/Application Support/RookTur
   "codex_args": [],
   "gemini_command": "agy",
   "gemini_args": [],
+  "grok_command": "grok",
+  "grok_args": [],
   "windows": false
 }
 ```
 
-The `_args` lists are added to the command that starts each agent. With `"windows": true`, new Claude, Codex and Gemini sessions open in ordinary Terminal windows. Answer their approvals there. Restart RookTurn after changing this setting.
+The `_args` lists are added to the command that starts each agent. With `"windows": true`, new Claude, Codex, Gemini and Grok sessions open in ordinary Terminal windows. Answer their approvals there. Restart RookTurn after changing this setting.
 
 ## Remove it
 

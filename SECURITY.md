@@ -16,7 +16,7 @@ RookTurn starts AI agents that run as you, on your Mac. What they may do is deci
 
 - **Approvals.** An agent cannot approve its own request by calling RookTurn. Answers are only taken from the app's own window, over a private connection. macOS tells the board which program is at the other end, and the app is signed so that others cannot load code into it. An answer counts once, for the request exactly as it was shown. If the app is not running or something fails, the request is denied. Quitting the app ends its agents. If you choose Quit anyway, the ones it named can keep running, but nothing they ask through the app is allowed.
 - **What you see.** The whole command is shown, with invisible and misleading characters spelled out. The page runs only its own script, so text from an agent cannot press a button.
-- **Accounts.** You sign in with each maker's own tool. RookTurn only looks at whether its status command succeeds, and throws away what it prints.
+- **Accounts.** You sign in with each maker's own tool. RookTurn only looks at whether its status command succeeds, and throws away what it prints. Grok has no such command, so RookTurn starts it for a moment and takes from it only whether you are signed in and which models it offers.
 - **Saved keys.** They are in your Mac's Keychain. A key is sent only to the scheme, host and port it was saved for. It is not put in commands, logs, errors or the board's data.
 - **Local models.** Public internet addresses are refused, redirects are not followed, and another computer on your network needs your consent. Local agents cannot run commands or reach outside the project folder.
 - **The board's address.** It listens on this Mac only, not on the network, and refuses requests from other websites.
