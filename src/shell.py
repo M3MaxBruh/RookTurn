@@ -23,13 +23,15 @@ def prepare(env=os.environ):
     return 'export PATH="$PATH%s"' % PATHS
 
 
-def run(argv, timeout, keep=False, env=os.environ):
+def run(argv, timeout, keep=False, env=os.environ, own=None):
     """(found, exit code, output). The output is thrown away unread unless keep is set.
 
     found: True, False, or None when the shell never got that far. The exit code is None when the command did not finish.
+    own: variables for this one command. They come after the person's own shell setup, which could set the same ones.
     When the time is up, the shell and everything it started are ended.
     """
-    folder, own = tempfile.mkdtemp(prefix="shell-"), dict(os.environ)
+    folder, first = tempfile.mkdtemp(prefix="shell-"), "".join("%s=%s " % (k, shlex.quote(v)) for k, v in (own or {}).items())
+    own = dict(os.environ)
     said, out = os.path.join(folder, "said"), os.path.join(folder, "out") if keep else "/dev/null"
     flags = "-ilc"
     if env.get("BOARD_HOME"):      # a test home stands on its own, so tests never meet the real commands
@@ -38,7 +40,7 @@ def run(argv, timeout, keep=False, env=os.environ):
     own.setdefault("TERM", "xterm-256color")
     # The shell's own setup can print anything, so the answers go through a file.
     text = "\n".join([prepare(env), "if ! command -v %s >/dev/null 2>&1; then print missing >%s; exit; fi" % (shlex.quote(argv[0]), shlex.quote(said)), "print found >%s" % shlex.quote(said),
-                      "%s </dev/null >%s 2>/dev/null" % (" ".join(shlex.quote(a) for a in argv), shlex.quote(out)), "print $? >>%s" % shlex.quote(said)])
+                      "%s%s </dev/null >%s 2>/dev/null" % (first, " ".join(shlex.quote(a) for a in argv), shlex.quote(out)), "print $? >>%s" % shlex.quote(said)])
     try:
         p = subprocess.Popen(["/bin/zsh", flags, text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=own, cwd=own.get("HOME") or "/", start_new_session=True)
         try:

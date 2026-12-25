@@ -27,6 +27,7 @@ import local_agent  # noqa: E402
 import accounts  # noqa: E402
 import approvals  # noqa: E402
 import catalog  # noqa: E402
+import openrouter  # noqa: E402
 import connections  # noqa: E402
 import hidden  # noqa: E402
 import local_server  # noqa: E402
@@ -39,7 +40,7 @@ VERSION = ABOUT["build"]      # the launcher restarts a running board that is an
 APP_NAME = ABOUT["name"] + (" TEST" if os.environ.get("BOARD_DATA") or os.environ.get("BOARD_HOME") else "")      # a test copy says so wherever its name is shown
 PORT = int(os.environ.get("BOARD_PORT") or ABOUT["port"])
 DATA = Path(os.environ.get("BOARD_DATA") or Path.home() / "Library/Application Support" / ABOUT["data_folder"])
-NAME = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "grok": "Grok", "owner": "Owner", "system": "Board"}
+NAME = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "grok": "Grok", "openrouter": "OpenRouter", "owner": "Owner", "system": "Board"}
 PLAN_TURNS = 3
 PLAN_CHARS = 200
 OPEN_GRACE = 30      # seconds the other agent gets first pick of an open board
@@ -65,7 +66,7 @@ LEAN = ("Give each To Do to the leanest member that can do it well. The team lis
 
 NEW_RULES = "The owner changed their rules for every project."
 TOLD = "which you were told (status with show [\"%s\"] repeats it)"
-LOADS_RULES = ("claude", "codex", "gemini")      # their tools put AGENTS.md into the conversation by themselves, as their makers' documents say
+LOADS_RULES = ("claude", "codex", "gemini", "openrouter")      # their tools put AGENTS.md into the conversation by themselves, as their makers' documents say
 VERSION_TEXT = "\n\nVersion of this file: %s"
 VERSION_LINE = re.compile(r"^Version of this file: ([0-9a-f]{8})$", re.M)
 PROOF_BYTES = 24000                    # Gemini's tool cuts a longer file, and Codex stops at 32 KiB for all such files together
@@ -168,6 +169,7 @@ class Board:
         self.approvals = approvals.Approvals(self, notify, STARTING)
         self.accounts = None  # Claude, Codex, Gemini and Grok on this Mac, set by main
         self.catalog = catalog.Catalog(None, load_config)      # models and effort levels; main gives it the connections and accounts
+        self.router = None    # openrouter.py, set by main
         self.on_team = lambda: None      # called when a team changes, so local agents start and stop
 
     # ---------- small helpers ----------
@@ -1493,7 +1495,7 @@ class Board:
         past = self.everyone(pid)
         n = sum(a["kind"] == c["kind"] for a in past) + 1
         aid = "local-%d" % n if c["kind"] == "local" else c["kind"] if n == 1 else "%s-%d" % (c["kind"], n)
-        base = c["label"] or (connections.short_name(c["model"]) if c["kind"] == "local" else NAME[c["kind"]])
+        base = c["label"] or (connections.short_name(c["model"]) if c["kind"] == "local" else self.catalog.describe(c)["model"][:40] if c["kind"] == openrouter.ID else NAME[c["kind"]])
         taken, label, i = {a["label"].lower() for a in past if not a["removed"]} | RESERVED | {self.owner().lower()}, base, 1
         while label.lower() in taken:
             i += 1
@@ -1661,6 +1663,16 @@ class Board:
         """Whether this agent has an ordinary Terminal window of its own."""
         return a["kind"] != "local" and bool(a["own_window"] or self.always_windows)
 
+    def uses_openrouter(self):
+        """Whether an agent is working with it, so that what the owner sees about their key stays fresh."""
+        with self.cond:
+            return any(self.connected(a["project"], a["id"]) for a in self.q("SELECT a.project, a.id FROM agents a JOIN projects p ON p.id=a.project WHERE a.kind=? AND a.removed IS NULL AND p.archived=0", openrouter.ID))
+
+    def asks_openrouter(self):
+        """Something went wrong there, so look at the key now."""
+        if self.router:
+            self.router.wake.set()
+
     def runs_hidden(self, pid, agent):
         return bool(self.hidden and self.hidden.link(pid, agent))
 
@@ -1739,7 +1751,7 @@ class Board:
                         "todos": todos, "decisions": decisions, "errands": errands, "approvals": waiting, "settled": settled,
                         "messages": self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)})
         return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
-                "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
+                "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "openrouter": self.router.snapshot() if self.router else None, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
 
 
 # ---------- Mac side: folder picker, notifications, terminals ----------
@@ -1882,7 +1894,7 @@ def usual_args(args, *drop):
 
 
 def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
-    """The exact command for one Claude, Codex, Gemini or Grok. Returns (argv, env, files to write).
+    """The exact command for one Claude, Codex, Gemini, Grok or model of OpenRouter. Returns (argv, env, files to write).
 
     asks: the command that asks the owner through the app, for an agent without a window. In a window the tool asks there.
     resume: the conversation to pick up. The agent knows the project from it, so it gets a few words only.
@@ -1952,8 +1964,17 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
         argv += ["-c", "%s=%s" % (k, toml(v))]
     if asks:      # Codex has the owner review this once, in its own window. It must stay the same for every agent, or it asks again.
         argv += ["-c", 'hooks.PermissionRequest=[{matcher="*",hooks=[{type="command",timeout=%d,command=%s}]}]' % (approvals.HOOK_LIMIT, toml(asks))]
-    argv += (usual_args(cfg["codex_args"], "-m", "--model") + ["-m", a["model"]] if a["model"] else list(cfg["codex_args"])) + ([resume] if resume else []) + [prompt]
-    return argv, link, files
+    argv += usual_args(cfg["codex_args"], "-m", "--model") + ["-m", a["model"]] if a["model"] else list(cfg["codex_args"])
+    if a["kind"] == openrouter.ID:      # last, so that nothing in codex_args can send it to another company
+        about, known = folder / ("%d-%s-model.json" % (pid, agent)), openrouter.description(DATA / "openrouter", a["model"])
+        if known:
+            files[about] = json.dumps({"models": [known]})
+        elif not about.exists():
+            raise BoardError("OpenRouter no longer offers %s. Remove %s and add another agent." % (a["model"], label))
+        for k, v in openrouter.settings(openrouter.address(), keychain_name(), py, about).items():
+            argv += ["-c", "%s=%s" % (k, toml(v))]
+        link.update({k: v for k, v in os.environ.items() if k in ("BOARD_SECURITY", "BOARD_KEYCHAIN") and os.environ.get("BOARD_DATA")})      # a test's own stand-in for the Keychain
+    return argv + ([resume] if resume else []) + [prompt], link, files
 
 
 def start_hidden(board, pid, agent, script):
@@ -1978,7 +1999,8 @@ def hidden_ended(board, pid, agent, code, expected):
             if board.connected(pid, agent):
                 board.bye(pid, agent)
             elif not f["reached"] and not expected and pid not in board.closing and not board.quitting:
-                name = catalog.NAMES[board.member(pid, agent)["kind"]]
+                kind = board.member(pid, agent)["kind"]
+                name = catalog.NAMES[catalog.TOOL.get(kind, kind)]
                 f.update(launched=0.0, failed="It could not start: %s." % {127: "the %s command was not found" % name, 126: "its project folder could not be opened", 121: "%s is not signed in. Sign in under Settings, then reconnect it" % name}.get(code, "%s closed before it reached the board. A window shows why" % name))
         board.changed()
 
@@ -2083,8 +2105,8 @@ def write_script(p, a, others, cfg, owner, window, asks=None, resume=""):
     for f, text in files.items():
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text, encoding="utf-8")
-    cmd, label = cfg[accounts.MAKERS[a["kind"]][4]], "%s: %s" % (name, p["name"])
-    install = accounts.MAKERS[a["kind"]][2]
+    tool = accounts.MAKERS[catalog.TOOL.get(a["kind"], a["kind"])]
+    cmd, label, install = cfg[tool[4]], "%s: %s" % (name, p["name"]), tool[2]
     script = ["#!/bin/zsh -il", "cd %s || exit 126" % shlex.quote(p["path"])]
     script += ["printf '\\e]0;%%s\\a' %s" % shlex.quote(label), "clear"] if window else []
     script += [shell.prepare(), "if ! command -v %s >/dev/null; then" % shlex.quote(cmd)]
@@ -2447,6 +2469,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/state":
             with self.board.cond:
                 return self.send(200, self.board.snapshot())
+        if u.path == "/api/openrouter/models":      # hundreds, so they are not in the state
+            return self.send(200, self.board.router.models())
         if u.path == "/api/events":
             return self.events()
         self.send(404, {"error": "Not found."})
@@ -2544,6 +2568,11 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if path in ("/api/connections/test", "/api/connections/save", "/api/connections/remove"):      # not under the lock: they wait on the network
             out = getattr(b.models, path.rsplit("/", 1)[1])(d)
+            with b.cond:
+                b.changed()
+            return out
+        if path in ("/api/openrouter/save", "/api/openrouter/check", "/api/openrouter/remove"):
+            out = getattr(b.router, path.rsplit("/", 1)[1])(d)
             with b.cond:
                 b.changed()
             return out
@@ -2722,7 +2751,9 @@ def main():
         models_changed()
     b.models = connections.Connections(b, keychain_name())
     b.accounts = accounts.Accounts(load_config, account_changed, open_script=open_script, folder=DATA / "launch")
-    b.catalog.models, b.catalog.who = b.models, b.accounts
+    b.router = openrouter.OpenRouter(b, keychain_name(), load_config, DATA / "openrouter", models_changed, lambda: b.accounts.status["codex"] == "missing", b.uses_openrouter)
+    b.catalog.models, b.catalog.who, b.catalog.router = b.models, b.accounts, b.router
+    threading.Thread(target=b.router.watch, daemon=True).start()
     threading.Thread(target=b.accounts.watch, daemon=True).start()
     for kind in b.catalog.wakes:
         threading.Thread(target=b.catalog.watch, args=(kind, models_changed), daemon=True).start()

@@ -234,6 +234,7 @@ class Approvals:
         self.board, self.notify, self.slow_after = board, notify, slow_after
         self.waiting, self.settled = collections.defaultdict(list), collections.defaultdict(lambda: collections.deque(maxlen=10))
         self.screens = {}      # (project, agent) -> [menu, since when]
+        self.refused = {}      # (project, agent) -> [what OpenRouter answered or None, since when]
 
     # ---------- keeping the list ----------
     def of(self, pid, agent, source=None):
@@ -283,6 +284,7 @@ class Approvals:
         for r in self.of(pid, agent):
             self.settle(pid, r, "gone" if r.source in ("hook", "screen") else None)
         self.screens.pop((pid, agent), None)
+        self.refused.pop((pid, agent), None)
 
     # ---------- from the tools ----------
     def ask(self, pid, agent, d, hung_up):
@@ -328,6 +330,10 @@ class Approvals:
     def screen(self, pid, agent, lines):
         m, page = menu(lines), reviewing(lines)
         with self.board.cond:
+            if agent in self.board.ids(pid) and self.board.member(pid, agent)["kind"] == "openrouter":
+                no = refusal(lines)
+                if no != self.refused.get((pid, agent), (None,))[0]:
+                    self.refused[(pid, agent)] = [no, time.time()]
             if agent in self.board.ids(pid) and self.board.member(pid, agent)["kind"] == "grok":      # it asks through grok_agent.py. A menu on its screen is only something it wrote
                 m, page = None, False
             had = self.screens.get((pid, agent))
@@ -361,10 +367,23 @@ class Approvals:
                     self.settle(pid, r, "expired" if r.expires < r.last and now >= r.expires - 3 else "window")
         # Codex starts working while its review is still open, so a card that is there stays. A new one is only for an agent that
         # is not on the board yet: later it could have written this on its screen itself.
-        if review and kind == "codex" and (not b.facts(pid, agent)["reached"] or any(r.kind == "setup" for r in self.of(pid, agent, "screen"))):
+        if kind == "openrouter":
+            self.stuck(pid, agent, now)
+        if review and kind in ("codex", "openrouter") and (not b.facts(pid, agent)["reached"] or any(r.kind == "setup" for r in self.of(pid, agent, "screen"))):
             self.review(pid, agent, review, now)
         else:
             self.question(pid, agent, None if mine else m, since, now)
+
+    def stuck(self, pid, agent, now):
+        """OpenRouter refused, so Codex stopped and waits. The card goes when its window goes on."""
+        no, since = self.refused.get((pid, agent), (None, now))
+        had = next((r for r in self.of(pid, agent, "notice") if r.key), None)
+        if had and had.key != no:
+            self.settle(pid, had)
+        elif no and not had and now - since >= GONE and not self.of(pid, agent):
+            title, text = ROUTER.get(no, ROUTER[""])
+            self.add(pid, agent, source="notice", key=no, **dict(only_window(text), title=title, why=GO_ON))
+            self.board.asks_openrouter()
 
     def belongs(self, r, m):
         return bool(m and r.key) and (r.key[-60:] in m.text or r.kind == "edit" and squeeze(os.path.basename(r.key)) in m.text)
@@ -434,6 +453,7 @@ class Approvals:
                     self.look(pid, agent)
                 else:
                     self.screens.pop((pid, agent), None)
+                    self.refused.pop((pid, agent), None)
 
     # ---------- the owner's answer ----------
     def answer(self, pid, num, choice, mark):
@@ -502,9 +522,27 @@ class Approvals:
         return False
 
 
+# What Codex writes when OpenRouter refuses: a square in the first column, where nothing of the model's own can stand.
+REFUSED = re.compile(r"■ (?!Conversation interrupted)(?:.*?\bstatus:? (\d{3})\b)?")
+ROUTER = {
+    "401": ("OpenRouter does not accept your key", "Enter a key that works under Settings."),
+    "402": ("Your OpenRouter credit is not enough", "Add credit at openrouter.ai/credits, or give this work to another agent."),
+    "403": ("OpenRouter refused this", "Often the spending limit of your key is reached. You can raise it at openrouter.ai/keys."),
+    "404": ("OpenRouter cannot offer this model now", "Your privacy settings there can be the reason, or nobody offers the model at the moment."),
+    "429": ("OpenRouter's request limit is reached", "Free models have a limit for each minute and each day. The one for the day starts again at midnight UTC."),
+    "": ("Could not go on", "Its window says why. The company behind the model may have a problem, or this Mac is offline."),
+}
 # Why a Grok pauses, in words of our own: grok_agent.py only names the reason.
 PAUSED = {"limit": "Grok has reached its limit", "sign_in": "Grok needs you to sign in again", "declined": "Grok declined to go on", "error": "Grok could not go on"}
 GO_ON = "To go on, type continue in its window and press Return."
+
+
+def refusal(lines):
+    """The number OpenRouter answered with, if that is the last thing on this Codex screen above the place to type."""
+    rules = [i for i, x in enumerate(lines) if ruled(x)]
+    said = [x for x in (lines[:rules[-2]] if len(rules) > 1 else []) if x[:1] in "■•◦›✗⚠" and x.strip()]
+    m = REFUSED.match(said[-1]) if said else None
+    return ("401" if "provider auth command" in said[-1] else m[1] or "0") if m else None      # without a key, Codex says that its command for it failed
 
 
 def only_window(text):
