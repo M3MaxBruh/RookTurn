@@ -65,10 +65,10 @@ LEAN = ("Give each To Do to the leanest member that can do it well. The team lis
 
 NEW_RULES = "The owner changed their rules for every project."
 TOLD = "which you were told (status with show [\"%s\"] repeats it)"
-LOADS_RULES = ("claude", "codex")      # their tools put AGENTS.md into the conversation at the start. Not known for Gemini, so it always reads the file
+LOADS_RULES = ("claude", "codex", "gemini")      # their tools put AGENTS.md into the conversation by themselves, as their makers' documents say
 VERSION_TEXT = "\n\nVersion of this file: %s"
 VERSION_LINE = re.compile(r"^Version of this file: ([0-9a-f]{8})$", re.M)
-PROOF_BYTES = 24000                    # Codex stops at 32 KiB for all such files together
+PROOF_BYTES = 24000                    # Gemini's tool cuts a longer file, and Codex stops at 32 KiB for all such files together
 RULES_LIMIT = 1000      # characters in the owner's own rules for every project
 
 DEFAULT_CONFIG = {
@@ -1799,7 +1799,7 @@ def rules_version(text):
     return hashlib.sha256(text).hexdigest()[:8]
 
 
-def already_loaded(folder):
+def already_loaded(folder, kind):
     """How an agent can tell that its own tool has loaded the AGENTS.md of this folder, all of it and as it is now. "" when that cannot be told for sure: then it reads the file, as always."""
     f, root = os.path.realpath(os.path.join(folder, "AGENTS.md")), os.path.realpath(folder)
     try:
@@ -1814,6 +1814,8 @@ def already_loaded(folder):
     if len(found) != 1 or text.count("<!--") != 2 or text.count(start) != 1 or text.count(end) != 1 or not text.index(start) < text.index(VERSION_TEXT % found[0]) < text.index(end):
         return ""
     if rules_version(have.replace((VERSION_TEXT % found[0]).encode(), b"", 1)) != found[0]:      # someone changed the file since
+        return ""
+    if kind == "gemini" and (text.lstrip("\ufeff \r\n").startswith("---") or "@[" in text):      # its tool takes such a beginning out, and puts other files in, which can make it too long
         return ""
     lines = [line.strip() for line in text.replace(end, "").splitlines() if line.strip()]      # Claude Code takes comments out. With others than the two marks its copy would not be complete
     tail = lines[-1][-60:].strip()
@@ -1890,7 +1892,7 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
     mcp_args = [str(APP / "board_mcp.py"), "--url", base, "--project", str(pid), "--agent", agent]
     prompt = ("You are %s, working with %s and %s of this project. Your id on the board is %s. Read AGENTS.md in this folder first, "
               "then call the board tool wait. It returns when it is your turn and tells you what to do next."
-              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent)) + (already_loaded(p["path"]) if a["kind"] in LOADS_RULES else "")
+              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent)) + (already_loaded(p["path"], a["kind"]) if a["kind"] in LOADS_RULES else "")
     if resume:
         prompt = ("You are back on the board as %s, id %s. The app was closed in between, so things may have changed and a To Do may be half done. Call the board tool wait now and go by what it says. "
                   "If you do not remember this project, read AGENTS.md in this folder first." % (label, agent))

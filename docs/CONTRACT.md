@@ -117,8 +117,8 @@ for it.
 **News for the owner.** With `tell_owner` any agent can write to the owner, with or without control. That is a message of kind `tell` to `owner`, with a notification. It wakes no agent, and it is neither a question nor an approval. The
 director gets the first 300 characters at its next turn.
 
-**AGENTS.md** ends its marked part with `Version of this file:` and eight characters that stand for the whole file. The first message still tells every agent to read the file. Claude and Codex may skip that, but only if their instructions already
-hold that exact line and the end of the file. Without a version, after a change from outside, above 24,000 bytes, with other HTML comments in the file (Claude Code takes them out), with an end too short or too common to prove anything, and for Gemini there is no such exception.
+**AGENTS.md** ends its marked part with `Version of this file:` and eight characters that stand for the whole file. The first message still tells every agent to read the file. Claude, Codex and Gemini may skip that, but only if their instructions already
+hold that exact line and the end of the file. Without a version, after a change from outside, above 24,000 bytes, with other HTML comments in the file (Claude Code takes them out), and with an end too short or too common to prove anything there is no such exception. For Gemini there is none either if the file begins with a `---` block, which its tool takes out, or includes other files with `@[name](path)`.
 
 ## Removed agents
 

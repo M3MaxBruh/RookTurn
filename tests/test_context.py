@@ -143,8 +143,11 @@ class Context(unittest.TestCase):
     def test_the_rules_are_read_again_unless_they_are_provably_loaded(self):
         self.folder = os.path.realpath(tempfile.mkdtemp(dir=OWN)); f = Path(self.folder, "AGENTS.md"); plain = self.start(); self.assertIn("Read AGENTS.md in this folder first", plain); self.assertNotIn("exception", plain)      # no file yet
         S.write_agents_md(self.folder, "Map it"); text = f.read_text(); line = re.search(r"^Version of this file: [0-9a-f]{8}$", text, re.M)[0]; S.write_agents_md(self.folder, "Map it"); self.assertEqual(f.read_text(), text)
-        for kind in ("claude", "codex"): self.assertIn('with the line "%s", then' % line, self.start(kind)); self.assertIn("Read AGENTS.md in this folder first", self.start(kind))
-        self.assertEqual(self.start("gemini"), self.start("gemini").split(" One exception")[0]); self.assertNotIn("exception", self.start(resume="x"))      # not known for Gemini, and one that picks up has its own words
+        for kind in ("claude", "codex", "gemini"): self.assertIn('with the line "%s", then' % line, self.start(kind)); self.assertIn("Read AGENTS.md in this folder first", self.start(kind))
+        self.assertNotIn("exception", self.start(resume="x")); self.assertNotIn("exception", self.start("gemini", resume="x"))      # one that picks up has its own words
+        for before, after in (("---\ndescription: Harbor\n---\n\n", ""), ("", "\nFollow @[our standards](standards.md) in every chart.\n")):
+            f.write_text(before + text + after); S.write_agents_md(self.folder, "Map it"); self.assertIn("exception", self.start()); self.assertNotIn("exception", self.start("gemini"))      # Gemini's tool takes the first out, and puts another file in for the second
+        f.write_text(text); self.assertIn("exception", self.start("gemini"))
         f.write_text(text + "\n## Mine\n\nNever delete a chart, \"ever\".\n"); self.assertNotIn("exception", self.start())      # changed since: read it
         S.write_agents_md(self.folder, "Map it"); new = re.search(r"^Version of this file: .*$", f.read_text(), re.M)[0]; self.assertNotEqual(new, line); t = self.start(); self.assertIn(new, t); self.assertIn('at its end, "Never delete a chart, "ever"."', t); self.assertIn("## Mine", f.read_text())      # a cut-off copy lacks the end
         S.write_agents_md(self.folder, "Map all of it"); self.assertNotIn(new, f.read_text()); good = f.read_bytes()
