@@ -407,7 +407,8 @@ terminal, or control the screen if macOS lets it. This stops an agent from appro
 | Grok | permission requests | a very long request, and what to do when its plan's limit is reached or its sign-in has ended |
 
 Grok has no hook that can say yes for the owner. It asks over the Agent Client Protocol instead, so `grok_agent.py` runs in its terminal and starts Grok from there. It passes each request on and takes back exactly one answer: allow once, or no. It never
-uses Grok's ways to allow more than that. After a no Grok ends its turn, so it is told why and carries on. Whatever Grok writes on its screen is never read as a question.
+uses Grok's ways to allow more than that. After a no Grok ends its turn, so it is told why and carries on. Whatever Grok writes on its screen is never read as a question. When its limit is
+reached, its sign-in has ended or its maker's server fails, the request has the kind `other` and a title that says so. It goes on when the owner types `continue` in its window.
 
 ## Models and effort
 

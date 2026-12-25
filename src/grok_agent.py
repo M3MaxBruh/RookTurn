@@ -40,7 +40,6 @@ BOARD_TOOL = re.compile(r"board__[a-z]+(_[a-z]+)*")      # how Grok names the bo
 CLIENT = {"protocolVersion": 1, "clientInfo": {"name": "rookturn", "title": "RookTurn", "version": "1"},
           "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}
 REFUSED = "The action you asked for was not allowed. %s Carry on with the rest of your work."
-OUT = "Grok is no longer signed in. Sign in to it in the app's settings, then type continue in this agent's window."
 TYPED = "Grok gets this when its turn ends. To reach it sooner, send it a message on the board."
 
 
@@ -351,19 +350,35 @@ class Agent:
                 self.say("Grok does not take the effort level %s for this model, so it uses its own." % c.effort)
 
     def turn(self, text):
-        """One turn. Returns "" when it ended by itself, or what the owner should know."""
+        """One turn. Returns None when it ended by itself, or (a reason in approvals.PAUSED, what else the owner should know)."""
         self.refused, self.busy = "", True
         try:
             why = self.grok.ask("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}).get("stopReason")
         except Said as e:
-            words = clean(e)[:300]
-            return ("Grok's limit is reached for now. It says: " + words if e.code == -32003 or e.status in (402, 429) else
-                    OUT if e.code == -32000 or e.status == 401 else
-                    "Grok could not go on. It says: " + words)
+            if e.code == -32000 or e.status == 401:
+                return "sign_in", "Sign in to it again in the app's settings."
+            return "limit" if e.code == -32003 or e.status in (402, 429) else "error", "It says: " + clean(e)[:300]
         finally:
             self.busy = False
             self.say("")
-        return "Grok's maker declined this request." if why == "refusal" else ""
+        return ("declined", "It ended its turn without doing the work.") if why == "refusal" else None
+
+    def still(self):
+        """If Grok has died, there is nothing left to wait for."""
+        if self.grok.over:
+            raise Problem("Grok ended unexpectedly.")
+
+    def pause(self):
+        self.still()
+        time.sleep(AGAIN)
+
+    def heard(self):
+        """What the owner types in the window, however long that takes."""
+        while True:
+            try:
+                return self.typed.get(timeout=1)
+            except queue.Empty:
+                self.still()
 
     def next(self):
         """What Grok gets after a turn: what the owner typed, why something was refused, or the board's reminder. None: nothing yet."""
@@ -371,13 +386,13 @@ class Agent:
             return self.typed.get()
         if self.refused:
             while self.refused == permission_hook.CLOSED and self.hook("clear", {}) is None:      # asking again would only be refused again
-                time.sleep(AGAIN)
+                self.pause()
             return REFUSED % self.refused
         while True:
             said = self.hook("stop", {})
             if said is not None:
                 return said.get("reason")
-            time.sleep(AGAIN)      # the app is closed or restarting
+            self.pause()      # the app is closed or restarting
 
     def work(self):
         threading.Thread(target=self.keys, daemon=True).start()
@@ -385,16 +400,15 @@ class Agent:
         text = self.cli.prompt
         while True:
             problem = self.turn(text)
-            if self.grok.over:
-                raise Problem("Grok ended unexpectedly.")
+            self.still()
             if problem:
-                self.say(problem + ("" if problem == OUT else "\nType continue and press Return to try again."))
-                self.hook("needs", {"message": problem})
+                self.say("%s. %s\n%s" % (approvals.PAUSED[problem[0]], problem[1], approvals.GO_ON))
+                self.hook("needs", {"paused": problem[0], "message": problem[1]})
             text = None if problem else self.next()
-            text = text or self.typed.get()
+            text = text or self.heard()
             if problem:
                 self.hook("clear", {})
-            if problem == OUT:      # the one that runs may still hold the old sign-in, so a new one opens the same conversation
+            if problem and problem[0] == "sign_in":      # the one that runs may still hold the old sign-in, so a new one opens the same conversation
                 self.grok.end(self.session)
                 self.cli.resume = self.session
                 self.start()

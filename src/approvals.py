@@ -319,10 +319,10 @@ class Approvals:
                 self.settle(pid, r, "window")
                 break
 
-    def noticed(self, pid, agent, text):
-        """Claude says that it waits for something. Its own hook did not ask, so only its window can answer."""
+    def noticed(self, pid, agent, text, paused=None):
+        """An agent says that it waits for something. Its own hook did not ask, so only its window can answer. paused: a reason in PAUSED."""
         if not self.of(pid, agent):
-            self.add(pid, agent, source="notice", **only_window(plain(text)[0]))
+            self.add(pid, agent, source="notice", **dict(only_window(plain(text)[0]), **({"title": PAUSED[paused], "why": GO_ON} if paused in PAUSED else {})))
 
     # ---------- from the screens ----------
     def screen(self, pid, agent, lines):
@@ -500,6 +500,11 @@ class Approvals:
                         return bool(k)
                     time.sleep(0.05)
         return False
+
+
+# Why a Grok pauses, in words of our own: grok_agent.py only names the reason.
+PAUSED = {"limit": "Grok has reached its limit", "sign_in": "Grok needs you to sign in again", "declined": "Grok declined to go on", "error": "Grok could not go on"}
+GO_ON = "To go on, type continue in its window and press Return."
 
 
 def only_window(text):

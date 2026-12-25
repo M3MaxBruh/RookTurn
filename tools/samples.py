@@ -168,15 +168,15 @@ def take_away(state, name):
         p["why"].pop("restore", None)
 
 
-NONE, READY = ("missing",) * 3, ("ready",) * 3
+NONE, READY = ("missing",) * 4, ("ready",) * 4
 # name -> (what it shows, accounts, connections, something to try)
 SAMPLES = {
     "board": ("The board with everything connected", READY, lambda: [omlx(key="app"), ollama(), studio()], ""),
     "nothing": ("Nothing installed at all", NONE, lambda: [], ""),
-    "signed-out": ("All three tools installed, none signed in", ("signed_out",) * 3, lambda: [], "Sign in: it turns ready after 4 seconds."),
+    "signed-out": ("All four tools installed, none signed in", ("signed_out",) * 4, lambda: [], "Sign in: it turns ready after 4 seconds."),
     "one-ready": ("One account ready", ("ready", "signed_out", "missing"), lambda: [], ""),
     "ready": ("Everything ready", READY, lambda: [omlx(key="app"), ollama(), studio()], ""),
-    "checking": ("Still checking", ("checking",) * 3, lambda: [connection("ollama", "ollama", "Ollama", OLLAMA, "checking", "Checking")], "It stays like this."),
+    "checking": ("Still checking", ("checking",) * 4, lambda: [connection("ollama", "ollama", "Ollama", OLLAMA, "checking", "Checking")], "It stays like this."),
     "signing-in": ("A sign-in is open in Terminal", ("signing_in", "signed_out", "missing"), lambda: [], "It stays like this."),
     "failed": ("A check failed", ("error", "ready", "signed_out"), lambda: [connection("c1", "custom", "My server", "http://127.0.0.1:8080/v1", "error", "Something answered, but not in the format of this kind of server.", found=False)], ""),
     "local-only": ("No account, one local model", NONE, lambda: [ollama()], "Start a project with the same model twice."),

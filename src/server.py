@@ -2636,9 +2636,9 @@ class Handler(BaseHTTPRequestHandler):
         if kind == "start" and not d.get("agent_id"):
             b.forget(pid, agent)
         if kind == "needs" and not b.window_of(b.member(pid, agent)):
-            b.approvals.noticed(pid, agent, str(d.get("message") or "It is waiting for an answer.")[:300])
+            b.approvals.noticed(pid, agent, str(d.get("message") or "It is waiting for an answer.")[:400], str(d.get("paused")))
         elif kind == "needs":
-            f["needs"] = str(d.get("message") or "Needs your approval in its terminal")[:200]
+            f["needs"] = ". ".join(x for x in (approvals.PAUSED.get(str(d.get("paused"))), str(d.get("message") or "Needs your approval in its terminal")) if x)[:200]
             b.changed()
             p = b.one("SELECT name FROM projects WHERE id=?", pid)
             notify("%s needs your approval" % b.name(pid, agent), "%s: answer it in the terminal window" % (p["name"] if p else ""), pid)

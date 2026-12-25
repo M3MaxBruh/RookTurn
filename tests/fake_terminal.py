@@ -65,7 +65,7 @@ elif what == "osascript":
             w = json.loads(f.read_text()); print("%d|/dev/%s|%d|1" % (w["id"], w["tty"], running(w)))
 elif what == "stop":      # by the ids they left here, and only if that id is still a stand-in of this folder
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src")); import terminals
-    ids = [int(f.name[4:]) for f in home.glob("pid-*")]; now = terminals.processes(); mine = [i for i in ids if i in now and str(Path(__file__).resolve().parent) in now[i]["command"] and str(home) in now[i]["command"]]
+    ids = [int(f.name[4:]) for f in home.glob("pid-*")]; now = terminals.processes(ids); mine = [i for i in ids if i in now and str(Path(__file__).resolve().parent) in now[i]["command"] and str(home) in now[i]["command"]]
     mine += [k for i in mine for k in terminals.below(now, i) if k not in mine]      # the shell in between too: zsh can hang for good if its window goes while it prints
     for i in mine:
         try: os.kill(i, signal.SIGKILL)
