@@ -109,6 +109,11 @@ class Sample:
             self.version += 1
             self.cond.notify_all()
 
+    def router(self, status, *rest):
+        self.state["openrouter"] = samples.openrouter(status, *rest)[0] if status else rest[0]
+        samples.refresh(self.state)
+        self.changed()
+
     def account(self, id, status):
         self.state["accounts"] = [samples.account(id, status) if a["id"] == id else a for a in self.state["accounts"]]
         samples.refresh(self.state)
@@ -249,6 +254,18 @@ class Sample:
                 raise Refused("An agent in %s uses it. Remove that agent first." % used if used else c["why"]["remove"])
             s["connections"].remove(c)
             samples.refresh(s)
+        elif path == "/api/openrouter/save":
+            key = str(d.get("key") or "").strip()
+            if key not in samples.fake_openrouter.KEYS:
+                raise Refused("Paste your OpenRouter key." if not key else "OpenRouter does not accept this key. Nothing was saved." if key.startswith("sk-or-") else "An OpenRouter key starts with sk-or-. This is another one, so it was not sent anywhere.")
+            self.router(*samples.ROUTER["openrouter-checking"])
+            self.after(2, lambda: self.router("ready", "Ready", True, key))
+        elif path == "/api/openrouter/check":
+            now = s["openrouter"]
+            self.router(*samples.ROUTER["openrouter-checking"])
+            self.after(1.5, lambda: self.router(None, now))
+        elif path == "/api/openrouter/remove":
+            self.router(*samples.ROUTER["openrouter-none"])
         elif path == "/api/projects" and not s["projects"]:
             s["projects"] = [p for p in samples.build("board")["projects"] if p["mode"] == "pair"]      # any project will do, to see where it leads
             self.changed()
@@ -293,6 +310,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             with s.cond:
                 return self.send(200, s.state)
+        if self.path == "/api/openrouter/models":
+            with s.cond:
+                r = s.state["openrouter"]
+                return self.send(200, {"listed": r["listed"], "note": r["note"], "models": samples.openrouter()[1] if r["models"] else []})
         if self.path != "/api/events":
             return self.send(404, {})
         self.send_response(200)

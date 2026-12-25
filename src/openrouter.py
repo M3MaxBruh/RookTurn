@@ -170,6 +170,19 @@ def give(service, where, env=os.environ):
     return 0
 
 
+def shown(status, detail, has, money, rows, listed):
+    """What the page gets about the key. The models themselves are asked for apart."""
+    can = {"save": True, "remove": has, "check": has and status != "checking"}
+    return dict({"limit": None, "left": None, "resets": None, "spent_today": None, "free": None}, **money, status=status, detail=detail, has_key=has, key_url=KEYS, credit_url=CREDITS, note=NOTE, models=len(rows), free_models=sum(r["free"] for r in rows),
+                listed=listed, can=can, why={k: "There is no key yet." if not has else "It is being checked now." for k in can if not can[k]})
+
+
+def offers(user, known):
+    """What can be chosen: the models of the owner's list that Codex can use, by maker and name."""
+    rows = [choice(m, known[m["id"]]) for m in user if isinstance(m, dict) and m.get("id") in known]
+    return sorted((r for r in rows if r), key=lambda r: (r["maker"].lower(), r["label"].lower(), not r["free"]))
+
+
 class OpenRouter:
     def __init__(self, board, service, config, folder, on_change=lambda: None, no_codex=lambda: False, busy=lambda: False, env=os.environ, keychain=None):
         self.b, self.service, self.config, self.folder, self.on_change, self.no_codex, self.busy, self.env = board, service, config, Path(folder), on_change, no_codex, busy, env
@@ -186,10 +199,7 @@ class OpenRouter:
     # ---------- what the page gets ----------
     def snapshot(self):
         with self.lock:
-            can = {"save": True, "remove": self.has, "check": self.has and self.status != "checking"}
-            return dict({"limit": None, "left": None, "resets": None, "spent_today": None, "free": None}, **self.money, status=self.status, detail=self.detail, has_key=self.has, key_url=KEYS, credit_url=CREDITS, note=NOTE,
-                        models=len(self.rows), free_models=sum(r["free"] for r in self.rows), listed=self.listed, can=can,
-                        why={k: "There is no key yet." if not self.has else "It is being checked now." for k in can if not can[k]})
+            return shown(self.status, self.detail, self.has, self.money, self.rows, self.listed)
 
     def models(self):
         with self.lock:
@@ -242,10 +252,9 @@ class OpenRouter:
         if code != 200 or not isinstance(d, dict) or not isinstance(d.get("data"), list):
             return "OpenRouter did not send its list of models"
         known = self.for_codex(key)
-        rows = [r for r in (choice(m, known[m["id"]]) for m in d["data"] if isinstance(m, dict) and m.get("id") in known) if r]
+        rows = offers(d["data"], known)
         if not rows:
             return NO_CODEX if self.no_codex() else "OpenRouter has no models for the Codex on this Mac. Update Codex, then check again"
-        rows.sort(key=lambda r: (r["maker"].lower(), r["label"].lower()))
         now = time.time()
         with self.lock:
             if turn != self.turn:

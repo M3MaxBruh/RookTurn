@@ -33,7 +33,8 @@ The app's name is in `src/app.json` and nowhere else. The page writes `{{name}}`
 | `codex` | the first Codex chosen, if any | Codex |
 | `gemini` | the first Gemini chosen, if any | Gemini |
 | `grok` | the first Grok chosen, if any | Grok |
-| `claude-2`, `codex-2`, `gemini-2`, `grok-2` ... | another of the same kind | Claude 2 |
+| `openrouter` | the first model through OpenRouter, if any | that model's name, such as Large 5 |
+| `claude-2`, `codex-2`, `gemini-2`, `grok-2`, `openrouter-2` ... | another of the same kind | Claude 2 |
 | `local-1`, `local-2` ... | a model served by oMLX or TensorFold | short model name, such as Example 35B |
 
 Treat ids as opaque: use `kind` for looks and `label` for text. An id is never reused in a
@@ -45,7 +46,7 @@ Repeats on the team get a number, such as Example 35B 2, and lose it when no one
 | field | meaning |
 | --- | --- |
 | `id`, `label` | as above |
-| `kind` | `claude`, `codex`, `gemini`, `grok` or `local` |
+| `kind` | `claude`, `codex`, `gemini`, `grok`, `openrouter` or `local` |
 | `provider` | `omlx` or `tensorfold` for local agents, else `null` |
 | `model` | full model id, or `null` for the usual one of a Claude, Codex, Gemini or Grok |
 | `role` | `peer` in pair mode; `director` or `member` in director mode |
@@ -209,6 +210,45 @@ Always four, in this order: `claude`, `codex`, `gemini`, `grok`. An account's `i
 - An account that is `missing` or `signed_out` is unavailable in `catalog`, with the reason. One in `error` stays available, because the
   tool may still work.
 
+### OpenRouter
+
+Models of many companies, paid by use, with the owner's own key. They are neither an account nor a local model, so they have a part of their own in the state:
+
+    "openrouter": {"status": "ready", "detail": "Ready", "has_key": true, "limit": 5.0, "left": 4.25, "resets": "monthly", "spent_today": 0.38,
+                   "free": {"limit": 1000, "left": 955}, "models": 301, "free_models": 13, "listed": 1798235052.7,
+                   "note": "Your project files go to OpenRouter and to the company that runs the model.",
+                   "key_url": "https://openrouter.ai/keys", "credit_url": "https://openrouter.ai/credits",
+                   "can": {"save": true, "remove": true, "check": true}, "why": {}}
+
+| `status` | meaning | what helps |
+| --- | --- | --- |
+| `none` | no key yet | the link to `key_url`, and a field for the key |
+| `checking` | the key is being checked, or its models read, a few seconds | wait |
+| `ready` | works | |
+| `refused` | OpenRouter does not accept the key, or it is gone from the Keychain; `detail` says which | another key |
+| `offline` | it cannot be reached. Agents can still be added if its models are known | Check again |
+| `error` | something else; `detail` says what | Check again |
+
+- `POST /api/openrouter/save` with `key` tries the key and keeps it only if OpenRouter accepts it. That takes a moment. An error has the reason, and nothing was saved.
+  A saved key is never sent back, so the field is always empty. A new key replaces the old one.
+- `POST /api/openrouter/check` looks again now. `POST /api/openrouter/remove` forgets the key. It is refused while an agent uses it.
+- `limit` and `left` are dollars for this key, `null` when the key has no limit of its own. Then suggest one: OpenRouter lets the owner set it at `key_url`, and nothing else stops
+  an agent from using up their credit. `resets` is `daily`, `weekly`, `monthly` or `null`. What is left on the whole account is only at `credit_url`.
+- `spent_today` counts everything done with this key, in this app or elsewhere. `free` is the number of requests to free models for today, `null` if unknown. Both days begin at midnight UTC.
+- Show `note` before the owner adds such an agent.
+- OpenRouter's models run in the Codex tool. It has to be installed, but not signed in. The owner's own Codex agents are not changed by this.
+
+There are hundreds of models, so they are not in the state. `GET /api/openrouter/models` gives `{"listed": ..., "note": "...", "models": [...]}`, by maker and name. Ask again when `listed` in the state has changed.
+
+    {"id": "example/large", "label": "Large 5", "maker": "Example", "free": false, "price": {"in": 8.0, "out": 40.0}, "small_job": 1.4, "dearer_from": 272000,
+     "context": 262144, "efforts": ["low", "medium", "high"], "effort": "medium", "warning": ""}
+
+- `price` is dollars for a million tokens, read and written. `dearer_from` is the number of tokens in one conversation from which it costs more, or `null`.
+- `small_job` is a rough figure in dollars for one small file, planning included. It comes from one job that was counted, so say "about". A longer job costs many times that.
+- A free model has 0 for all three. `warning` then says what is different about it. A paid one can have a `warning` too, such as a day on which it ends.
+- `efforts` is a list of ids here, with the same words as in `catalog`. Empty means no effort setting.
+- `maker` and `label` were written by others. Show them as text.
+
 ### Local model connections
 
     {"id": "ollama", "type": "ollama", "name": "Ollama", "url": "http://127.0.0.1:11434/v1", "found": true, "network": false,
@@ -300,13 +340,16 @@ Rules the page can rely on:
 
 ### Choosing models
 
-`catalog` has `claude`, `codex`, `gemini` and `grok`, then one entry per connection, with the connection's id as `id` and its `type`. To add a local agent, send that
+`catalog` has `claude`, `codex`, `gemini`, `grok` and `openrouter`, then one entry per connection, with the connection's id as `id` and its `type`. To add a local agent, send that
 id as `kind`. The agent then has `kind: "local"`, `provider` (the connection id) and `provider_type`. So has its entry in `names`.
 
 - Models in a local entry are only the usable ones. Those that are not usable are in `connections`.
 - `usual` is set for Claude, Codex, Gemini and Grok: `{"label": "Your usual model", "hint": "..."}`. Offer it as the first choice. It means sending no `model`
   and no `effort`, so the tool starts on the person's own settings.
 - `model` is what to select first. `null` means `usual`. It is a model's id only when the person's own settings name that model.
+
+- The entry for OpenRouter has `apart: true`, no `models` and no `usual`: its models come from `/api/openrouter/models`, and one has to be chosen. Send `kind: "openrouter"` with that model's id
+  as `model`, and an `effort` if it has any.
 
 ### Later additions
 
@@ -316,7 +359,7 @@ New states, fields and actions can appear. Show an agent, account or connection 
 
 ### Hidden agents
 
-Claude, Codex, Gemini and Grok run in a terminal that nobody sees. Each agent has these fields too:
+Claude, Codex, Gemini, Grok and OpenRouter's models run in a terminal that nobody sees. Each agent has these fields too:
 
 | field | meaning |
 | --- | --- |
@@ -410,6 +453,9 @@ Grok has no hook that can say yes for the owner. It asks over the Agent Client P
 uses Grok's ways to allow more than that. After a no Grok ends its turn, so it is told why and carries on. Whatever Grok writes on its screen is never read as a question. When its limit is
 reached, its sign-in has ended or its maker's server fails, the request has the kind `other` and a title that says so. It goes on when the owner types `continue` in its window.
 
+A model of OpenRouter asks through Codex's hook, as Codex does. When OpenRouter refuses, the agent stops, and For you has a card of kind `other` with the reason: no credit, a key that does not
+work, a limit, or a model that is gone. If its model was only busy, the agent tries again by itself a few times first; until then its state is `working`, with a `detail` that says so.
+
 ## Models and effort
 
 The state has a top-level `catalog`: what the owner can choose, one entry per kind, always in the same order.
@@ -419,7 +465,7 @@ The state has a top-level `catalog`: what the owner can choose, one entry per ki
      "models": [{"id": "opus", "label": "Claude Opus", "hint": "Complex work", "size": 4, "warning": "",
                  "efforts": [{"id": "low", "label": "Low"}, ...], "effort": "medium"}]}
 
-- `id` is the `kind` to send: `claude`, `codex`, `gemini`, `grok`, or a connection's id. See Choosing models.
+- `id` is the `kind` to send: `claude`, `codex`, `gemini`, `grok`, `openrouter`, or a connection's id. See Choosing models.
 - `models` can be empty while `available` is true: Codex keeps its list of models on this Mac, and before its first use there is none. The agent then
   joins with no `model`, on its own usual settings.
 - `available: false` comes with a `reason` to show, and usually no models. For a local entry,

@@ -66,6 +66,8 @@ LEAN = ("Give each To Do to the leanest member that can do it well. The team lis
 
 NEW_RULES = "The owner changed their rules for every project."
 TOLD = "which you were told (status with show [\"%s\"] repeats it)"
+NEEDS = {"done": "message", "add_todos": "items", "start_todo": "number", "finish_todo": "number", "edit_todo": "number", "tell_owner": "message", "ask_owner": "question", "give_owner_todo": "title",
+         "acknowledge": "items", "ask_members": "tasks", "report": "report", "withdraw": "item"}      # what each board tool cannot do without
 LOADS_RULES = ("claude", "codex", "gemini", "openrouter")      # their tools put AGENTS.md into the conversation by themselves, as their makers' documents say
 VERSION_TEXT = "\n\nVersion of this file: %s"
 VERSION_LINE = re.compile(r"^Version of this file: ([0-9a-f]{8})$", re.M)
@@ -1253,6 +1255,9 @@ class Board:
 
     def use(self, tool, pid, agent, a):
         """Every board tool except wait, by name."""
+        need = NEEDS.get(tool)
+        if need and a.get(need) is None:      # smaller models mix the tools up, and go on by themselves once they are told how
+            raise BoardError("%s needs %s. %s Call %s again with %s." % (tool, need, "You sent only %s." % ", ".join(" ".join(str(k).split())[:40] for k in list(a)[:6]) if a else "You sent nothing.", tool, need))
         if tool == "status":
             return {"text": self.status(pid, agent, str(a.get("full")).lower() == "true", a.get("show"))}
         if tool == "take_control":

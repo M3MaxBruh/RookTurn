@@ -199,6 +199,13 @@ class Team(B.Flow):
         self.assertEqual(state()["looks"], []); self.assertIn("YOU HAVE CONTROL", a.do("wait")); self.act("control", to="claude"); c.do("ask_members", tasks=[{"member": "codex", "task": "Review"}])
         self.act("add-agent", kind="omlx", model=MODEL, director="claude"); self.assertEqual(self.act("remove-agent", agent="codex"), {"ok": True}); self.assertIn("It was removed", c.do("status")); self.assertEqual(state()["looks"], [])
 
+    def test_what_a_tool_needs(self):
+        """An agent that mixes the tools up is told what is missing, and what every tool needs is what its description says."""
+        self.new("claude", "codex", "omlx"); c = self.agents["claude"]; self.assertIn("done needs message. You sent only number, result. Call done again with message.", c.do("done", number=1, result="Finished")); self.assertIn("start_todo needs number. You sent nothing.", c.do("start_todo"))
+        S = B.server(self.tmp); import local_agent as L; text = (Path(S.__file__).parent / "board_mcp.py").read_text(); shared = {}; exec(text[text.index("NUM = "):text.index("out_lock")], shared)
+        for tools in ({t["name"]: t["inputSchema"] for t in shared["TOOLS"]}, {t["function"]["name"]: t["function"]["parameters"] for t in L.TOOLS}): self.assertEqual({n: d["required"][0] for n, d in tools.items() if n in S.NEEDS}, {n: k for n, k in S.NEEDS.items() if n in tools})
+        self.assertEqual({t["name"] for t in shared["TOOLS"] if t["inputSchema"]["required"]}, set(S.NEEDS))
+
     def test_gemini_joins_and_is_kept_listening(self):
         f = Path(self.tmp) / "home/.local/bin/agy"; f.write_text("#!/bin/sh\n[ $1 = models ] && echo 'gemini-helium-high  Gemini Helium (High)'\nexit 0\n"); f.chmod(0o755); self.srv.kill(); self.srv.wait(); self.boot(); folder = Path(self.tmp) / "gem"; folder.mkdir()
         for _ in range(200):
@@ -221,7 +228,9 @@ class Team(B.Flow):
         for k in ("setup",): same(sample[k], real[k], k)
         for k in ("accounts", "connections", "connection_types"): same(sample[k][0], real[k][0], k)
         same(sample["connections"][0]["models"][0], real["connections"][0]["models"][0], "model"); self.assertEqual(sample["connection_types"], real["connection_types"])
-        for i in (0, 4): same(sample["catalog"][i], real["catalog"][i], "catalog"); same(sample["catalog"][i]["models"][0], real["catalog"][i]["models"][0], "choice")
+        for i in (0, 4, 5): same(sample["catalog"][i], real["catalog"][i], "catalog")
+        for i in (0, 5): same(sample["catalog"][i]["models"][0], real["catalog"][i]["models"][0], "choice")
+        same(sample["openrouter"], real["openrouter"], "openrouter"); same(real["openrouter"], sample["openrouter"], "the sample of openrouter")
         self.assertEqual(set(w["agents"]["claude"]["can"]), set(g["agents"]["claude"]["can"]))
 
 for n in dir(B.Flow):       # these belong to test_board.py

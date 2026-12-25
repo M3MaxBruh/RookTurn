@@ -34,16 +34,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798227167.5448189,
-     "started": 1798227169.5448189
+     "created": 1798235888.178624,
+     "started": 1798235890.178624
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798227167.5448189,
-     "started": 1798227168.5448189
+     "created": 1798235888.178624,
+     "started": 1798235889.178624
     }
    ],
    "roster": [
@@ -466,7 +466,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798227197.5448189
+     "answered": 1798235918.178624
     }
    ],
    "approvals": [],
@@ -491,7 +491,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798221857.5448189
+     "created": 1798230578.178624
     },
     {
      "id": 2,
@@ -501,7 +501,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798226357.5448189
+     "created": 1798235078.178624
     },
     {
      "id": 3,
@@ -511,7 +511,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798226657.5448189
+     "created": 1798235378.178624
     },
     {
      "id": 4,
@@ -521,7 +521,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798226757.5448189
+     "created": 1798235478.178624
     },
     {
      "id": 5,
@@ -531,7 +531,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798226857.5448189
+     "created": 1798235578.178624
     },
     {
      "id": 6,
@@ -541,7 +541,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798226957.5448189
+     "created": 1798235678.178624
     },
     {
      "id": 9,
@@ -551,7 +551,7 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798227057.5448189
+     "created": 1798235778.178624
     },
     {
      "id": 10,
@@ -561,7 +561,7 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798227107.5448189
+     "created": 1798235828.178624
     },
     {
      "id": 11,
@@ -571,7 +571,7 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798227167.5448189
+     "created": 1798235888.178624
     },
     {
      "id": 12,
@@ -581,7 +581,7 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798227167.5448189
+     "created": 1798235888.178624
     }
    ]
   },
@@ -734,7 +734,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798226957.5448189
+     "created": 1798235678.178624
     },
     {
      "id": 8,
@@ -744,7 +744,7 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798227057.5448189
+     "created": 1798235778.178624
     }
    ]
   }
@@ -1223,6 +1223,18 @@
    }
   },
   {
+   "id": "openrouter",
+   "type": "openrouter",
+   "name": "OpenRouter",
+   "local": false,
+   "available": true,
+   "reason": "",
+   "model": null,
+   "models": [],
+   "apart": true,
+   "usual": null
+  },
+  {
    "id": "omlx",
    "type": "omlx",
    "name": "oMLX",
@@ -1273,6 +1285,31 @@
    "usual": null
   }
  ],
+ "openrouter": {
+  "limit": 5.0,
+  "left": 4.25,
+  "resets": "monthly",
+  "spent_today": 0.38,
+  "free": {
+   "limit": 1000,
+   "left": 955
+  },
+  "status": "ready",
+  "detail": "Ready",
+  "has_key": true,
+  "key_url": "https://openrouter.ai/keys",
+  "credit_url": "https://openrouter.ai/credits",
+  "note": "Your project files go to OpenRouter and to the company that runs the model.",
+  "models": 300,
+  "free_models": 12,
+  "listed": 1766700000.0,
+  "can": {
+   "save": true,
+   "remove": true,
+   "check": true
+  },
+  "why": {}
+ },
  "lean": "Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. Keep the most powerful members, yourself included, for what the others cannot do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.",
  "local_agents": {
   "can": "Read, search and write files in the project folder, and use the board.",

@@ -11,12 +11,14 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 sys.dont_write_bytecode = True
 import accounts as makers  # noqa: E402
 import catalog  # noqa: E402
 import connections as links  # noqa: E402
+import openrouter as router  # noqa: E402
 from approvals import STEPS  # noqa: E402
+import fake_openrouter  # noqa: E402
 
 RULES = "Pictures and page design go to Codex.\nAsk me before adding a new dependency."
 account, TYPES = makers.entry, links.TYPES
@@ -195,6 +197,19 @@ SAMPLES = {
     "local-consent": ("Another computer, waiting for a yes", ("ready", "missing", "missing"), lambda: [], "Add a connection to http://192.168.1.50:8080, and it asks for consent first."),
 }
 EVERYTHING = SAMPLES["board"][1:3]
+# name -> (status, its words, whether there is a key, which key of tests/fake_openrouter.py it is like)
+ROUTER = {
+    "openrouter-none": ("none", "Not set up", False, None), "openrouter-checking": ("checking", "Reading its models", True, None), "openrouter-ready": ("ready", "Ready", True, "sk-or-test"), "openrouter-open": ("ready", "Ready", True, "sk-or-open"),
+    "openrouter-empty": ("ready", "Ready", True, "sk-or-empty"), "openrouter-refused": ("refused", "OpenRouter does not accept this key", True, None), "openrouter-offline": ("offline", "OpenRouter cannot be reached", True, "sk-or-test"),
+    "openrouter-error": ("error", "OpenRouter answered with error 502", True, None), "openrouter-no-codex": ("ready", "Ready", True, "sk-or-test")}
+SAMPLES.update({n: (what, READY if n != "openrouter-no-codex" else ("ready", "missing", "ready", "ready"), EVERYTHING[1], tip) for n, what, tip in (
+    ("openrouter-none", "OpenRouter without a key", "Enter sk-or-test, sk-or-open or sk-or-empty. Every other key is refused."),
+    ("openrouter-checking", "A key was just entered, and its models are being read", "It stays like this."),
+    ("openrouter-ready", "OpenRouter with hundreds of models, and a key with a spending limit", "Add an agent, search for a model, and compare prices."),
+    ("openrouter-open", "A key without a spending limit", "Worth a hint: a limit protects the owner's credit."),
+    ("openrouter-empty", "Nothing left on the key, and no free requests for today", ""),
+    ("openrouter-refused", "The saved key no longer works", ""), ("openrouter-offline", "OpenRouter cannot be reached now, but its models are known", ""),
+    ("openrouter-error", "OpenRouter has a problem of its own", ""), ("openrouter-no-codex", "A key, but no Codex to run its models in", ""))})
 SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("approval", "An agent asks to run a command", "Allow or Deny. It waits for up to a day, so no countdown is shown."),
     ("approval-danger", "Claude's own warning, with its two minute countdown", "Let it run out."),
@@ -219,7 +234,13 @@ def grok_models():
     return catalog.Catalog.grok_models([{"id": "grok-4.6", "name": "Grok 4.6", "efforts": ["low", "medium", "high", "xhigh"], "effort": "high"}, {"id": "example-large", "name": "Example Large", "efforts": [], "effort": None}])
 
 
-def build_catalog(base, accounts, connections):
+def openrouter(status="ready", detail="Ready", has=True, key="sk-or-test"):
+    """(what the state says about it, its models)."""
+    rows = router.offers(*(lambda user, codex: (user, {c["slug"]: c for c in codex}))(*fake_openrouter.lists())) if key else []
+    return router.shown(status, detail, has, router.allowance(fake_openrouter.KEYS.get(key)), rows, 1766700000.0 if rows else 0.0), rows
+
+
+def build_catalog(base, accounts, connections, r=None):
     """What can be chosen, worked out from the accounts and connections the way the server will."""
     out, had = [], {c["id"]: c for c in base}
     for a in accounts:
@@ -227,6 +248,10 @@ def build_catalog(base, accounts, connections):
         models = (gemini_models() if a["id"] == "gemini" else grok_models() if a["id"] == "grok" else had[a["id"]]["models"]) if ok else []
         out.append({"id": a["id"], "type": a["id"], "name": a["name"], "local": False, "available": ok, "reason": "" if ok else a["detail"], "model": None, "models": models,
                     "usual": {"label": "Your usual model", "hint": "Starts on your own %s settings" % a["name"]}})
+    r = r or openrouter()[0]
+    codex = next(a["status"] for a in accounts if a["id"] == "codex")
+    why = "Enter your key under Settings first" if not r["has_key"] else router.NO_CODEX if codex == "missing" else "" if r["models"] else r["detail"]
+    out.append({"id": "openrouter", "type": "openrouter", "name": "OpenRouter", "local": False, "available": not why, "reason": why, "model": None, "models": [], "apart": True, "usual": None})
     for c in connections:
         models = [dict(catalog.option(m["id"], m["label"], "small, clear tasks", 1, ["off", "low", "high", "xhigh"] if "Example-35B" in m["id"] else [], None, m["warning"]), context=m["context"]) for m in c["models"] if m["usable"]]
         for m in models:
@@ -237,7 +262,7 @@ def build_catalog(base, accounts, connections):
 
 def refresh(state):
     """Work the catalog out again after the accounts or connections changed."""
-    state["catalog"] = build_catalog(state["catalog"], state["accounts"], state["connections"])
+    state["catalog"] = build_catalog(state["catalog"], state["accounts"], state["connections"], state["openrouter"])
     return state
 
 
@@ -246,7 +271,7 @@ def build(name, first=None, base=None):
     state = copy.deepcopy(base) if base else json.loads((ROOT / "docs/state.sample.json").read_text(encoding="utf-8"))
     _, who, conns, _ = SAMPLES[name]
     first = name != "board" and name not in WAITING and name not in AWAY if first is None else first
-    state.update(setup={"done": not first, "owner_name": "" if first else "Robin", "rules": "" if first else RULES}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES))
+    state.update(setup={"done": not first, "owner_name": "" if first else "Robin", "rules": "" if first else RULES}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES), openrouter=openrouter(*ROUTER.get(name, ROUTER["openrouter-ready"] if not first else ROUTER["openrouter-none"]))[0])
     if first:
         state["projects"] = []
     add_hidden(state, name)

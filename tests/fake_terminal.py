@@ -71,6 +71,7 @@ elif what == "stop":      # by the ids they left here, and only if that id is st
         try: os.kill(i, signal.SIGKILL)
         except ProcessLookupError: pass
 elif what == "agent" and rest[-1:] in (["status"], ["--status"]): pass      # signed in
+elif what == "agent" and rest == ["--version"]: print("codex-cli 0.179.0")
 elif what == "agent" and rest == ["models"]: print("gemini-helium-high  Gemini Helium (High)")
 elif what == "agent":
     (home / ("pid-%d" % os.getpid())).touch()

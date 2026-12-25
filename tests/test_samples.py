@@ -21,7 +21,7 @@ def statuses(heading):
 
 class Samples(unittest.TestCase):
     def test_every_status_has_a_sample_and_fields_match(self):
-        accounts, connections = {}, {}
+        accounts, connections, router = {}, {}, {}
         for name in samples.SAMPLES:
             for first in (True, False):
                 s = samples.build(name, first)
@@ -29,15 +29,16 @@ class Samples(unittest.TestCase):
                 self.assertEqual([a["id"] for a in s["accounts"]], ["claude", "codex", "gemini", "grok"])
                 accounts.update({a["status"]: a for a in s["accounts"]})
                 connections.update({c["status"]: c for c in s["connections"]})
-                self.assertEqual([c["id"] for c in s["catalog"]], ["claude", "codex", "gemini", "grok"] + [c["id"] for c in s["connections"]])
-                for x in s["accounts"] + s["connections"]:
+                self.assertEqual([c["id"] for c in s["catalog"]], ["claude", "codex", "gemini", "grok", "openrouter"] + [c["id"] for c in s["connections"]])
+                router[s["openrouter"]["status"]] = s["openrouter"]; e = next(c for c in s["catalog"] if c["id"] == "openrouter"); self.assertEqual((e["available"], e["models"], e["apart"]), (not e["reason"], [], True))
+                for x in s["accounts"] + s["connections"] + [dict(s["openrouter"], id="openrouter")]:
                     self.assertEqual(set(x["why"]), {k for k, v in x["can"].items() if not v} - {"use_app_key"}, x["id"])
                 for c in s["connections"]:
                     usable = [m["id"] for m in c["models"] if m["usable"]]
                     self.assertEqual(c["status"] == "ready", bool(usable)); self.assertEqual(c["has_key"], c["key_source"] is not None)
                     self.assertTrue(all(m["usable"] != bool(m["why"]) for m in c["models"])); self.assertEqual([m["id"] for e in s["catalog"] if e["id"] == c["id"] for m in e["models"]], usable)
-        self.assertEqual(set(accounts), statuses("Accounts")); self.assertEqual(set(connections), statuses("Local model connections"))
-        for part, shown in (("Accounts", accounts["ready"]), ("Local model connections", connections["ready"]), ("Local model connections", connections["ready"]["models"][0]), ("Local model connections", samples.TYPES[0])):
+        self.assertEqual(set(accounts), statuses("Accounts")); self.assertEqual(set(connections), statuses("Local model connections")); self.assertEqual(set(router), statuses("OpenRouter"))
+        for part, shown in (("Accounts", accounts["ready"]), ("Local model connections", connections["ready"]), ("Local model connections", connections["ready"]["models"][0]), ("Local model connections", samples.TYPES[0]), ("OpenRouter", router["ready"]), ("OpenRouter", samples.openrouter()[1][0])):
             fields = [set(re.findall(r'"(\w+)":', block)) for block in re.findall(r"(?:^    .*\n)+", CONTRACT.split("### " + part)[1].split("\n### ")[0], re.M)]
             self.assertTrue(any(set(shown) <= f for f in fields), (part, sorted(shown)))
 
