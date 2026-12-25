@@ -206,6 +206,16 @@ class Links(unittest.TestCase):
         f.pages = self.omlx(model(MODEL)); self.c.check(); way = self.c.route("omlx", MODEL); n = len(reads); f.seen.clear(); self.assertTrue(self.c.save({"id": "omlx", "clear_key": True})["ok"]); self.c.check(); self.assertIsNone(way.find_key("mac"))
         self.assertEqual((self.c.snapshot()[0]["status"], self.c.snapshot()[0]["has_key"], len(reads)), ("locked", False, n)); self.assertTrue(all(a is None for _, a, _ in f.seen))
 
+    def test_omlx_says_what_a_model_can_do(self):
+        """Its effort levels and its room, also on another computer, where the model's folder cannot be read."""
+        f = self.fake(); f.pages = self.omlx(model("New-30B", reasoning_levels=["off", "low", "high", "xhigh"], max_context_window=131072), model("Switch-7B", reasoning_levels=["off", "on"], max_context_window=8192), model("Old-3B"),
+                                             model("Odd-1B", reasoning_levels="low", max_context_window="much"), model("None-1B", reasoning_levels=[], max_context_window=None))
+        real = C.where; C.where = lambda ip: "network" if str(ip) == "127.0.0.1" else real(ip); self.addCleanup(setattr, C, "where", real)
+        self.assertEqual(self.c.save({"type": "omlx", "name": "Den", "url": "http://127.0.0.1:%d" % f.port, "allow_network": True})["id"], "c1"); new, switch, *rest = self.c.snapshot()[0]["models"]
+        self.assertEqual((new["context"], new["warning"], switch["context"]), (131072, "", 8192)); self.assertIn("8,192 tokens", switch["warning"]); self.assertTrue(all((m["context"], m["warning"], m["usable"]) == (None, "", True) for m in rest))
+        b = self.board; b.models = b.catalog.models = self.c; offered = {m["id"]: ([e["id"] for e in m["efforts"]], m["effort"]) for m in next(k for k in b.catalog.snapshot() if k["id"] == "c1")["models"]}
+        self.assertEqual(offered, {"New-30B": (["off", "low", "high", "xhigh"], "low"), **{n: ([], None) for n in ("Switch-7B", "Old-3B", "Odd-1B", "None-1B")}}); self.assertEqual(b.catalog.check("c1", "New-30B", "xhigh"), ("New-30B", "xhigh"))
+
     def test_tensorfold(self):
         f = self.fake("tf-key"); f.pages = openai("org/sample-12b-it"); self.c = self.start(tensorfold=[]); self.c.check(); self.assertEqual((self.c.snapshot()[0]["status"], self.c.snapshot()[0]["url"]), ("off", "")); self.assertIn("Enter the server's address", self.refused(self.c.test, {"id": "tensorfold"}))
         url = "http://127.0.0.1:%d/v1" % f.port; self.c = self.start(tensorfold=[url]); self.c.check(); self.assertEqual(self.c.snapshot()[0]["status"], "locked"); self.assertTrue(self.c.save({"id": "tensorfold", "url": url, "key": "tf-key"})["ok"])

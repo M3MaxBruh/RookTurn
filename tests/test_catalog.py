@@ -13,7 +13,8 @@ CACHE = {"models": [dict(slug=s, display_name=n, visibility=v, default_reasoning
 
 class Models:
     folders = {}
-    def details(self, id, m): return {"efforts": [], "folder": self.folders.get(m), "near": True}
+    says = ()
+    def details(self, id, m): return {"efforts": list(self.says), "folder": self.folders.get(m), "near": True}
     def snapshot(self): return [{"id": "omlx", "type": "omlx", "name": "oMLX", "detail": "1 model loaded", "models": [{"id": MODEL, "label": "Example 35B", "usable": True, "warning": "", "context": 32768}, {"id": "Off-7B", "label": "Off 7B", "usable": False}]},
                                 {"id": "c1", "type": "tensorfold", "name": "Fold", "detail": "It has no model loaded.", "models": []}]
 class Who:
@@ -34,6 +35,7 @@ class Choose(unittest.TestCase):
         self.assertEqual(self.efforts("omlx"), ["off", "low", "high", "xhigh"]); self.assertEqual([m["id"] for m in self.kind("omlx")["models"]], [MODEL]); self.assertIn("usage credits", self.kind("claude")["models"][0]["warning"])
         self.assertEqual((self.kind("c1")["available"], self.kind("c1")["reason"]), (False, "It has no model loaded.")); self.assertFalse(self.kind("gemini")["available"])
         (self.home / ".codex/models_cache.json").write_text("broken"); os.utime(self.home / ".codex/models_cache.json", (1, 1)); self.assertEqual((self.kind("codex")["model"], self.kind("codex")["available"]), (None, True)); self.assertEqual(self.c.check("codex", None, None), (None, None))
+        self.m.says = ["low", "medium"]; self.assertEqual(self.efforts("omlx"), ["low", "medium"]); self.m.says = ()      # what oMLX says itself comes first
         (self.home / "chat_template.jinja").unlink(); self.assertEqual(self.efforts("omlx"), []); self.assertEqual(self.c.check("omlx", MODEL, ""), (MODEL, None))
 
     def test_check(self):

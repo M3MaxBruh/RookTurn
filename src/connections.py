@@ -352,7 +352,11 @@ def ask_omlx(ask, known):
         raise Odd(*(("off", "oMLX is not running.") if code == 0 else ("error", "Something answered, but it is not oMLX.")))
     if health.get("status") == "loading":
         raise Odd("error", "oMLX is still starting.")
-    return [model(m["id"], loaded=bool(m.get("loaded")), usable=bool(m.get("loaded")), why="Load it in oMLX first.", folder=m.get("model_path"))
+    def levels(m):      # newer versions say this. "on" is a switch and not an effort, and next to it "off" would be the only choice
+        said = m.get("reasoning_levels")
+        return [e for e in said if isinstance(e, str)] if isinstance(said, list) and "on" not in said else []
+    return [model(m["id"], loaded=bool(m.get("loaded")), usable=bool(m.get("loaded")), why="Load it in oMLX first.", folder=m.get("model_path"), efforts=levels(m),
+                  context=m.get("max_context_window"), warning=small(m.get("max_context_window"), "oMLX"))
             for m in answer(ask(ask.at.root + "/v1/models/status"), "models")["models"]
             if m.get("engine_type") in ("llm", "vlm", None) and not m.get("is_hidden") and not m.get("is_helper")]
 

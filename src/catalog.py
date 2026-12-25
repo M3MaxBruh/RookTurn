@@ -154,7 +154,7 @@ class Catalog:
         return out
 
     def local_efforts(self, type, d):
-        if type == "omlx":      # it does not say, but the model's folder on this Mac does
+        if type == "omlx" and not d["efforts"]:      # an older oMLX does not say, but the model's folder on this Mac does
             return (self.read(Path(d["folder"]) / "chat_template.jinja", template_efforts) or []) if d["near"] and isinstance(d["folder"], str) else []
         return [e for e in d["efforts"] if re.match(r"^[\w-]{1,20}$", e)]
 
