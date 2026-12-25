@@ -99,7 +99,26 @@ A pair waits for a closed terminal.
 ### What an agent is sent
 
 In a pair both see the last 12 messages. In a team a member gets the last 6 that are to it, from it or to everyone, and only its own To Dos when its turn begins. The director gets the last 12 of all that is
-sent to it, by it or to everyone, and what the owner writes to a member. If others wrote in between, one line says how many. `status` shows an agent every To Do. The page itself always shows everything.
+sent to it, by it or to everyone, and what the owner writes to a member or a member to the owner. If others wrote in between, one line says how many. `status` shows an agent every To Do. The page itself always shows everything.
+
+**Status.** An agent's first `status` is complete. It is complete again after the agent has reconnected, started another conversation or, for Claude, had its conversation compacted (the `SessionStart` hook). Otherwise older messages between
+agents keep 300 characters and the results of finished To Dos 160, but only those that the agent wrote itself or was given in full earlier in the same conversation. Each says that it is shortened and where the rest is. Never shortened: the
+goal, all open To Dos, everything from the owner, open questions, the latest three messages, the latest handover and the latest other message to this agent, and every message or result that names something open, such as #12, D3, Y4 or R5.
+The latest handover and the owner's latest six notes to the agent are always among the messages, however old they are. News for the owner takes no other message's place. If earlier messages were meant for the agent, a line says how many.
+
+`full` shortens nothing. `show` gives single items, such as `["D4", "#41", "R2", "M231"]`, or the lists `messages`, `todos` and `owner`. `M` and a number is a message's `id`. A list of messages has 100; `messages before M231` goes on from
+there. The director can look up every message, other agents those that were meant for them and any news for the owner.
+
+**The owner's answers** go in full, once, to the agent that asked, the director, and every agent with an open To Do that waited for the answer or names it. An agent that gets such a To Do later gets the answer with it, unless it already has
+all of it. In a pair both get answers in full. The others of a team get answers of up to 600 characters in full, and of longer ones the beginning, which says so; the agent that asked and the director are told who got only that. Only the
+agent that asked and the director are woken. Until an answer is acknowledged, reminders name it and say how to see it again. A local model has no memory between turns, so it is told everything at each one, and again when a text was too long
+for it.
+
+**News for the owner.** With `tell_owner` any agent can write to the owner, with or without control. That is a message of kind `tell` to `owner`, with a notification. It wakes no agent, and it is neither a question nor an approval. The
+director gets the first 300 characters at its next turn.
+
+**AGENTS.md** ends its marked part with `Version of this file:` and eight characters that stand for the whole file. The first message still tells every agent to read the file. Claude and Codex may skip that, but only if their instructions already
+hold that exact line and the end of the file. Without a version, after a change from outside, above 24,000 bytes, with other HTML comments in the file (Claude Code takes them out), with an end too short or too common to prove anything, and for Gemini there is no such exception.
 
 ## Removed agents
 
@@ -413,8 +432,8 @@ director also gets the model, effort and size of every member, and the team's or
 - `decisions[]`, shown as D1, D2 and so on: `num`, `asker`, `question`, `context`, `options[]`, `todo`, `answer`, `answered`.
 - `errands[]`, shown as Y1, Y2 and so on: `num`, `asker`, `title`, `details`, `todo`, `result`, `finished`.
 - `messages[]`: `id`, `sender`, `recipient`, `body`, `kind` (`plan`, `work`, `note`, `system`, `ask`,
-  `report`), `round` (the plan number, or the R number for `ask` and `report`), `pick`, `created`. `sender` is an agent id, `owner` or `system`. `recipient` is an
-  agent id, `all`, or `""`.
+  `report`, `tell`), `round` (the plan number, or the R number for `ask` and `report`), `pick`, `created`. `sender` is an agent id, `owner` or `system`. `recipient` is an
+  agent id, `all`, `owner` for `tell`, or `""`.
 
 ## What the page can send
 

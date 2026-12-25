@@ -150,7 +150,7 @@ class Flow(unittest.TestCase):
         t = a.text(aw); self.assertIn("Y1 Test on your phone (from Claude, not done yet)", t); self.assertNotIn("ACKNOWLEDGE", t)   # the other agent sees them too
         post("/api/act/complete", project=self.pid, num=1, result="Crashed on launch"); post("/api/act/decide", project=self.pid, num=1, answer="Blue")
         self.assertTrue(c.pending(cw)); self.assertEqual(state()["todos"][0]["status"], "open")
-        t = a.do("status"); self.assertIn("completed: Crashed on launch", t); self.assertIn("decided: Blue", t)
+        t = a.do("status"); self.assertEqual((t.count("Crashed on launch"), t.count("Blue")), (1, 1), t)      # both answers, and each only once
         self.assertIn("from Claude", a.do("acknowledge", items=["Y1"]))
         self.assertEqual((len(state()["errands"]), len(state()["decisions"])), (2, 1))                 # stays until Claude acknowledges
         aw = a.start("done", message="back"); t = c.text(cw); self.assertIn("Crashed on launch", t); self.assertIn('acknowledge with ["D1", "Y1"]', t)
@@ -165,6 +165,16 @@ class Flow(unittest.TestCase):
         post("/api/act/complete", project=self.pid, num=3); self.assertIn("Y3", c.text(a_only)); self.assertTrue(a.pending(aw))
         self.assertIn("ACKNOWLEDGE", c.do("wait")); cw = c.start("wait"); self.assertTrue(c.pending(cw)); c.cancel(cw)
         post("/api/act/complete", project=self.pid, num=3, done=False); self.assertIn("not done yet", c.do("status")); self.assertIsNone(state()["errands"][0]["finished"])
+
+    def test_news_answers_and_a_lost_conversation(self):
+        """Through the real tools: news wakes nobody, an answer comes once, and an agent that comes back is told everything again."""
+        cw, aw = self.plan(); c, a = self.c, self.a; self.assertIn("YOU HAVE CONTROL", c.text(cw)); self.assertTrue(a.pending(aw)); long = "Red rope. " * 90 + "Then blue."
+        tools = {t["name"]: t for t in c.ask("tools/list", {})["result"]["tools"]}; self.assertEqual(set(tools["status"]["inputSchema"]["properties"]), {"full", "show"}); self.assertEqual(tools["status"]["inputSchema"]["required"], [])
+        self.assertIn("no agent was woken", c.do("tell_owner", message=long)); self.assertTrue(a.pending(aw)); m = state()["messages"][-1]; self.assertEqual((m["sender"], m["recipient"], m["kind"], m["body"]), ("claude", "owner", "tell", long)); self.assertEqual((state()["turn"], state()["decisions"], state()["errands"]), ("claude", [], []))
+        self.assertIn("Write what the owner should know", c.do("tell_owner", message=" ")); c.do("status"); c.do("ask_owner", question="Which rope?"); post("/api/act/decide", project=self.pid, num=1, answer=long); t = c.do("add_todos", items=[{"title": "Tie it"}]); self.assertEqual(t.count(long), 1); self.assertIn('acknowledge with ["D1"]', t)
+        t = c.do("edit_todo", number=1, title="C first"); self.assertNotIn("Red rope", t); self.assertIn("D1 (Which rope?), which you were told", t); self.assertIn(long, c.do("status")); self.assertIn(long, c.do("status", show=["D1"]))
+        c.p.kill(); c.p.wait(); self.srv.kill(); self.srv.wait(); self.boot(); self.c = c = Agent(self.pid, "claude"); t = c.do("take_control"); self.assertEqual(t.count(long), 1); self.assertNotIn("shortened", c.do("status")); c.do("acknowledge", items=["D1"]); self.assertIn(long, c.do("status"))      # it no longer remembers, and neither does the board
+        post("/api/hook/start?project=%d&agent=claude" % self.pid, source="compact"); self.assertNotIn("shortened here", c.do("status"))
 
     def test_long_text_is_refused_not_cut(self):
         c, a = self.c, self.a; cw, aw = self.plan("claude"); c.text(cw); before = len(state()["messages"]); todos = [t["title"] for t in state()["todos"]]

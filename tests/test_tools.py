@@ -59,7 +59,8 @@ unittest.main()
         """Starts the test copy without its window: (its process, its address, its folder)."""
         before = set(Path("/tmp").resolve().glob("rookturn-try-*")); p = subprocess.Popen([sys.executable, str(TOOLS / "try.py"), "--no-window", *args], env=dict(self.env, BOARD_DATA="/nowhere", BOARD_SECURITY="/usr/bin/false", BOARD_FIND="{}"), stdout=subprocess.PIPE, text=True); self.addCleanup(lambda: (p.terminate(), p.wait(30), p.stdout.close()))
         line = p.stdout.readline(); port = int(re.search(r"127\.0\.0\.1:(\d+)", line)[1]); self.assertGreaterEqual(port, 49152); self.assertIn("RookTurn TEST is open", line)
-        folder = next(d for d in set(Path("/tmp").resolve().glob("rookturn-try-*")) - before if any("127.0.0.1:%d" % port in f.read_text() for f in (d / "data/launch").glob("*.command"))) if until(lambda: any((d / "data/launch/1-codex.command").exists() for d in set(Path("/tmp").resolve().glob("rookturn-try-*")) - before)) else None
+        own = lambda: [d for d in set(Path("/tmp").resolve().glob("rookturn-try-*")) - before if (d / "data/launch/1-codex.command").exists() and "127.0.0.1:%d" % port in (d / "data/launch/1-codex.command").read_text()]; found = []      # another test can have a copy open at the same time
+        self.assertTrue(until(lambda: found.extend(own()) or found)); folder = found[0]
         return p, "http://127.0.0.1:%d" % port, folder
     def gone(self, folder): return until(lambda: not folder.exists() and str(folder) not in subprocess.run(["/bin/ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout, 15)
 

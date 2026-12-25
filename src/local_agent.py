@@ -191,6 +191,7 @@ TOOLS = [
          items={"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}, "owner": {"type": "string"}}, "required": ["title"]}}),
     tool("edit_todo", "Reword a To Do, give it to another agent, set it back to open, or drop it.", ["number"], number=int, title=str, owner=str,
          status={"type": "string", "enum": ["open", "dropped"]}),
+    tool("tell_owner", "Tell the project's owner something they should know. It is no question and wakes no other agent.", ["message"], message=str),
     tool("ask_owner", "Ask the project's owner, a person, for a choice that is really theirs. It does not stop you.", ["question"], question=str, options=list, context=str, todo_number=int),
     tool("give_owner_todo", "Give the project's owner something only they can do, with exact steps. It does not stop you.", ["title"], title=str, details=str, todo_number=int),
     tool("acknowledge", "Confirm you have read what the owner decided or did, such as D1 or Y2.", ["items"], items=list),
@@ -198,7 +199,7 @@ TOOLS = [
     tool("ask_members", "Ask other agents to look into things for you, all at the same time. They only read, and you keep control. In a team only the director can.", ["tasks"],
          tasks={"type": "array", "items": {"type": "object", "properties": {"member": {"type": "string"}, "task": {"type": "string"}}, "required": ["member", "task"]}}),
     tool("get_reports", "Wait for every report you asked for, then read them."),
-    tool("status", "Read the whole board again."),
+    tool("status", "Read the whole board again. Older texts can be shortened: full gives all of them, and show only the items you name, such as D4, #41, R2 or M231.", full={"type": "boolean"}, show=list),
     tool("done", "End your turn: hand control over with a message saying what you did, how you checked it and what comes next. If you direct the team, to is the id of who goes next. In a pair's planning, first_control is the id of who should start.",
          ["message"], message=str, to=str, first_control=str),
     tool("open_board", "End your turn without a message, when nobody has anything left to do."),
@@ -343,7 +344,8 @@ class LocalAgent:
                 self.carry = (self.carry + [text])[-3:]      # nothing to do now; it may matter on its next turn
                 return
             earlier, self.carry = self.carry, []
-            background = self.b.background(self.pid, self.id, said="\n".join(earlier + [text]))
+            background = self.b.background(self.pid, self.id, said="\n".join(earlier + [text]), knows=self.b.facts(self.pid, self.id)["knows"])
+            self.b.facts(self.pid, self.id)["fresh"] = False      # it has all of it now, for this turn
         try:
             self.turn("\n\n".join([background] + (["Earlier:\n" + "\n".join(earlier)] if earlier else []) + [text]), look)
         finally:
@@ -395,7 +397,8 @@ class LocalAgent:
             if not self.mine(look):
                 return
             self.show("Thinking")
-            self.trim(talk)
+            if self.trim(talk):
+                self.forget()
             try:
                 text, calls = chat(self.models.route(self.row["provider"], self.row["model"]), self.row["model"], talk, tools, self.going, effort=self.row["effort"])
                 errors = 0
@@ -469,12 +472,12 @@ class LocalAgent:
                     return "", True
                 text = self.b.get_reports(self.pid, self.id, 5, lambda: not self.stopped)
             if text:
-                return self.short(text), False
+                return self.told(text), False
             with self.b.cond:
                 if self.stopped or (look and not self.mine(look)):
                     return "", True
                 text = self.b.use(name, self.pid, self.id, a)["text"]
-            return self.short(text), name in ENDS
+            return self.told(text), name in ENDS
         except TypeError:
             return "Those arguments do not fit %s. Check its description and call it again." % name, False
         except OSError as e:
@@ -482,25 +485,38 @@ class LocalAgent:
         except Exception as e:        # board rules and refusals are written for the model to read
             return str(e) or type(e).__name__, False
 
+    def told(self, text):
+        """A board answer. If it is too long for the model, the board must not count on the rest."""
+        if self.short(text) != text:
+            self.forget()
+        return self.short(text)
+
     @staticmethod
     def short(text):
         return text if len(text) <= RESULT_CHARS else text[:RESULT_CHARS] + "\n... cut off here. Ask for a smaller part."
 
     @staticmethod
     def trim(talk):
-        """Forget the oldest tool answers when the conversation grows too long."""
+        """Forget the oldest tool answers when the conversation grows too long. True if any went."""
+        gone = False
         size = sum(len(m.get("content") or "") + len(json.dumps(m.get("tool_calls") or "")) for m in talk)
         for m in talk[2:-6]:
             if size <= MEMORY_CHARS:
-                return
+                break
             if m["role"] == "tool" and len(m["content"]) > 200:
                 size -= len(m["content"]) - 60
-                m["content"] = "(An older answer, removed to save room. Ask again if needed.)"
+                m["content"], gone = "(An older answer, removed to save room. Ask again if needed.)", True
             for t in m.get("tool_calls") or []:
                 f = t["function"]
                 if len(f["arguments"]) > 1000:
                     size -= len(f["arguments"])
-                    f["arguments"] = "{}"
+                    f["arguments"], gone = "{}", True
+        return gone
+
+    def forget(self):
+        """The model no longer has all that the board told it, so the board must not count on it."""
+        with self.b.cond:
+            self.b.forget(self.pid, self.id)
 
     def give_up(self, message, worked=False, look=None):
         """Hand over on the model's behalf, so one stuck model never stops the others."""

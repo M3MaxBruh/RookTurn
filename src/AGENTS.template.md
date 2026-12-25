@@ -54,6 +54,7 @@ Local models can read and write files in this folder but cannot run commands or 
 
 ## The owner
 
+- Use `tell_owner` for what they should read: an answer, a result, news. It goes straight to them and wakes no other agent, so do not hand over just to pass something on. In a team the director sees it on the board. It never replaces a handover, a question or the owner's yes.
 - Use `ask_owner` for choices that are really theirs: money, accounts, deleting things, what the product should be. Give the options with your recommendation first, in plain words. Make technical calls yourselves.
 - Use `give_owner_todo` for things only they can do: a test on their own device, a sign-in, a purchase. One action per item. Give the exact steps in order, what they need first, and what they should see if it worked. Do everything you can do yourselves before asking them.
 - Neither one stops you. Carry on with another To Do; what they finish arrives through the board.

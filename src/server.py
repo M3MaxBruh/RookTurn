@@ -53,12 +53,22 @@ RETURN_AFTER = float(os.environ.get("BOARD_RETURN_AFTER", "60"))      # seconds 
 SETTLE = float(os.environ.get("BOARD_SETTLE", "10"))      # seconds after opening in which terminals left open reconnect by themselves
 CONVERSATION = re.compile("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")      # how all three tools name one. It goes into a command, so nothing else will do
 LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not connected"
+SHORT = 300          # characters an older message between agents keeps in a status that is not full
+SHORT_NOTE = 160     # the same for how a finished To Do went
+NEWS = 600           # characters of the owner's answer for agents of a team that neither asked for it nor wait on it
+ANSWER = re.compile(r"[DY]\d+(?:: | completed: | is not done after all: )")      # how the owner's answers stand in the conversation
+NEWS_OF = re.compile(r"The owner (?:decided|completed) ([DY]\d+) \(")
 LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and use the board.",
                 "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}
 LEAN = ("Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. Keep the most powerful members, yourself included, "
         "for what the others cannot do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.")
 
 NEW_RULES = "The owner changed their rules for every project."
+TOLD = "which you were told (status with show [\"%s\"] repeats it)"
+LOADS_RULES = ("claude", "codex")      # their tools put AGENTS.md into the conversation at the start. Not known for Gemini, so it always reads the file
+VERSION_TEXT = "\n\nVersion of this file: %s"
+VERSION_LINE = re.compile(r"^Version of this file: ([0-9a-f]{8})$", re.M)
+PROOF_BYTES = 24000                    # Codex stops at 32 KiB for all such files together
 RULES_LIMIT = 1000      # characters in the owner's own rules for every project
 
 DEFAULT_CONFIG = {
@@ -86,6 +96,15 @@ def fits(text, what):
         raise BoardError("That %s is too long: %s characters, and the limit is %s. Nothing was saved or sent. Shorten it and try again%s." % (
             what, format(len(text), ","), format(LIMITS[what], ","), ", or put the details in a file in the project folder and name the file" if what in ("message", "task", "report", "context", "details") else ""))
     return text
+
+
+def clip(text, most, key):
+    """The beginning of a long text, and how to get the rest. Nothing is ever shortened without saying so."""
+    if len(text) <= most + 80:      # what the hint would take
+        return text
+    start = text[:most]
+    start = (start.rsplit(None, 1) or [start])[0] if len(start.split()) > 1 else start
+    return "%s ... (shortened; status with show [\"%s\"] has all %s characters)" % (start, key, format(len(text), ","))
 
 
 SCHEMA = """
@@ -300,7 +319,12 @@ class Board:
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
             "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
-            "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False})
+            "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
+            "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
+
+    def forget(self, pid, agent):
+        """Its conversation is new, was cleared or was shortened, so it may no longer have what the board told it."""
+        self.facts(pid, agent).update(fresh=True, knows=set(), had=set())
 
     def settling(self, pid, agent):
         """The board has just opened and this agent has not been heard from: its terminal may still be open. Not after a proper quit, which ended it."""
@@ -322,8 +346,11 @@ class Board:
         return time.time() - f["seen"] < LOST_AFTER and not f["down"]
 
     def say(self, pid, sender, body, recipient="", kind="system", rnd=None, pick=None):
-        self.run("INSERT INTO messages(project,sender,recipient,body,kind,round,pick,created) VALUES(?,?,?,?,?,?,?,?)",
-                 pid, sender, recipient, body, kind, rnd, pick, time.time())
+        num = self.run("INSERT INTO messages(project,sender,recipient,body,kind,round,pick,created) VALUES(?,?,?,?,?,?,?,?)",
+                       pid, sender, recipient, body, kind, rnd, pick, time.time())
+        if sender in self.ids(pid):
+            self.facts(pid, sender)["had"].add("M%d" % num)
+        return num
 
     def post(self, pid, agent, body, wakes=True):
         self.run("INSERT INTO inbox(project,agent,body,created,wakes) VALUES(?,?,?,?,?)", pid, agent, body, time.time(), int(wakes))
@@ -528,6 +555,8 @@ class Board:
                                 self.close_look(look, "It gave no report.")
                                 continue
                             self.run("UPDATE looks SET started=COALESCE(started,?) WHERE id=?", time.time(), look["id"])
+                        if self.member(pid, agent)["kind"] == "local":      # it starts every turn without a memory
+                            self.forget(pid, agent)
                         return self.brief(pid, agent, why)
                     left = end - time.time()
                     if left <= 0 or f["cancels"] != cancels or not alive():
@@ -550,26 +579,90 @@ class Board:
                  self.q("SELECT * FROM errands WHERE project=? AND asker=? AND finished IS NOT NULL AND acked IS NULL ORDER BY num", pid, agent)]
         return [r for r in rows if r[5] or not shown_only]
 
-    def ack_line(self, pid, agent):
-        """Tell the agent what to acknowledge. Marks those items as read by it."""
+    def ack_line(self, pid, agent, knows=None):
+        """Tell the agent what to acknowledge. Marks those items as read by it. knows: the answers it already has, which are not repeated."""
         rows = self.pending(pid, agent)
         if not rows:
             return ""
         for _, _, _, table, rid, _ in rows:
             self.run("UPDATE %s SET shown=1 WHERE id=?" % table, rid)
+        about = []
+        for key, what, text, table, rid, _ in rows:
+            has = knows is not None and (key, self.answer(table, rid)) in knows
+            about.append("%s (%s), %s" % (key, what[:100], TOLD % key) if has else "%s (%s) %s" % (key, what, text))
+            if knows is not None:
+                knows.add((key, self.answer(table, rid)))
         return "ACKNOWLEDGE: The owner has finished what you asked of them. %s. Take it in, then call acknowledge with %s so it leaves their board." % (
-            "; ".join("%s (%s) %s" % r[:3] for r in rows), json.dumps([r[0] for r in rows]))
+            "; ".join(about), json.dumps([r[0] for r in rows]))
 
-    def owner_lines(self, pid):
+    def answer(self, table, rid):
+        r = self.one("SELECT * FROM %s WHERE id=?" % table, rid)
+        return (r["answer"] if table == "decisions" else r["result"]) or ""
+
+    def owner_lines(self, pid, agent, knows, full):
+        """What the owner has to decide and do, and what they answered until that is acknowledged. An answer in knows is not repeated."""
+        d = self.director(pid)
+
+        def answered(key, row, result, begin):
+            if d and not full and (key, result) not in knows and agent not in self.concerned(pid, key, row):      # it can become concerned later, and then gets all of it
+                result = clip(result, NEWS, key)
+            if (key, result) in knows:
+                return begin + (", " + TOLD % key if result else "")
+            knows.add((key, result))
+            return begin + (": " + result if result else "")
         out = []
         ds = self.q("SELECT * FROM decisions WHERE project=? AND acked IS NULL ORDER BY num", pid)
         es = self.q("SELECT * FROM errands WHERE project=? AND acked IS NULL ORDER BY num", pid)
         if ds:
-            out.append("The owner's decisions: " + "; ".join("D%d %s (%s)" % (d["num"], d["question"], "decided: " + d["answer"] if d["answered"] else "not decided yet") for d in ds))
+            out.append("The owner's decisions: " + "; ".join("D%d %s (%s)" % (x["num"], x["question"], answered("D%d" % x["num"], x, x["answer"], "decided") if x["answered"] else "not decided yet") for x in ds))
         if es:
-            out.append("The owner's To Dos: " + "; ".join("Y%d %s (from %s, %s)" % (e["num"], e["title"], self.name(pid, e["asker"]),
-                       "completed" + (": " + e["result"] if e["result"] else "") if e["finished"] else "not done yet") for e in es))
-        return out
+            out.append("The owner's To Dos: " + "; ".join("Y%d %s (from %s, %s)" % (x["num"], x["title"], self.name(pid, x["asker"]),
+                       answered("Y%d" % x["num"], x, x["result"], "completed") if x["finished"] else "not done yet") for x in es))
+        # Answers that were acknowledged before this agent got the To Do that rests on them. It may have only the beginning, or nothing.
+        jobs, rest = self.todos(pid, agent, "open", "doing", "blocked"), []
+        for letter, table, what, res in (("D", "decisions", "question", "answer"), ("Y", "errands", "title", "result")):
+            for x in self.q("SELECT * FROM %s WHERE project=? AND acked IS NOT NULL ORDER BY num" % table, pid):
+                key = "%s%d" % (letter, x["num"])
+                if x[res] and (key, x[res]) not in knows and any(t["id"] == x["todo"] or re.search(r"\b%s\b" % key, t["title"]) for t in jobs):
+                    knows.add((key, x[res]))
+                    rest.append("%s %s The owner's answer: %s" % (key, x[what], x[res]))
+        return out + (["Your To Dos rest on this: " + "; ".join(rest)] if rest else [])
+
+    @staticmethod
+    def as_message(key, row):
+        """How the owner's answer stands in the conversation."""
+        return "%s: %s" % (key, row["answer"]) if key[0] == "D" else "%s completed: %s%s" % (key, row["title"], "\n" + row["result"] if row["result"] else "")
+
+    def concerned(self, pid, key, row):
+        """Who gets the owner's answer in full: whoever asked, the director, and everyone with an open To Do that waited for it or names it. In a pair, both."""
+        d = self.director(pid)
+        if not d:
+            return set(self.ids(pid))
+        named = re.compile(r"\b%s\b" % key)
+        return {row["asker"], d} | {t["owner"] for t in self.todos(pid, None, "open", "doing", "blocked") if t["id"] == row["todo"] or named.search(t["title"])}
+
+    def pass_on(self, pid, key, news, result, row):
+        """Tell the team what the owner answered. Only whoever asked and the director are woken. The others hear of it at their next turn, a long answer shortened."""
+        d, whole = self.director(pid), self.concerned(pid, key, row)
+        cut = [a for a in self.ids(pid) if a not in whole and clip(result, NEWS, key) != result]
+        for a in self.ids(pid):
+            text = news + (clip(result, NEWS, key) if a in cut else result)
+            if cut and a in (row["asker"], d):
+                text += "\n(%s got only the beginning of this. Pass on whatever changes their work.)" % ", ".join(self.name(pid, x) for x in cut)
+            self.post(pid, a, text, wakes=a in (row["asker"], d))
+
+    def learn(self, pid, agent, mail, knows):
+        """Note which messages and which of the owner's answers stand in what an agent is given now. Of an answer also whether it is shortened."""
+        if mail:
+            rows = self.q("SELECT id, body FROM messages WHERE project=? AND kind!='system' AND recipient IN (?,'all') ORDER BY id DESC LIMIT 200", pid, agent)
+            self.facts(pid, agent)["had"] |= {"M%d" % m["id"] for m in rows if any(m["body"] in text for text in mail)}
+        for text in mail:
+            m = NEWS_OF.match(text)
+            table = {"D": "decisions", "Y": "errands"}[m[1][0]] if m else ""
+            row = self.one("SELECT id FROM %s WHERE project=? AND num=?" % table, pid, int(m[1][1:])) if m else None
+            if row:
+                key, result = m[1], self.answer(table, row["id"])
+                knows |= {(key, r) for r in (result, clip(result, NEWS, key)) if r in text}
 
     def item(self, pid, key):
         key = str(key).strip().upper()
@@ -654,9 +747,10 @@ class Board:
             lean = "\nLeanest first: %s." % ", ".join(a["id"] for a in order)
         return "Team, by id: " + "; ".join(out) + "." + lean
 
-    def brief(self, pid, agent, why=None, full=False):
-        """What to do now. full: the whole board, for an agent that asked to see it."""
+    def brief(self, pid, agent, why=None, full=False, knows=None):
+        """What to do now. full: the whole board, for an agent that asked to see it. knows: the owner's answers that need no repeating."""
         p, d = self.project(pid), self.director(pid)
+        knows = self.facts(pid, agent)["knows"] if knows is None else knows
         lines = []
         if p["stop"]:
             lines.append("STOP WORK: The owner has stopped this project. Finish only the To Do you have in progress, then call wait to stand by. Do not start anything new.")
@@ -694,6 +788,7 @@ class Board:
         else:
             lines.append("%s has control. Call wait; you will be woken the moment that changes." % self.name(pid, p["turn"]))
         mail = self.drain(pid, agent)
+        self.learn(pid, agent, mail, knows)
         if mail:
             lines += ["", "New for you:"] + ["- " + m for m in mail]
         short = bool(d) and d != agent and not full      # the director hands out the work, so a member needs only its own
@@ -706,15 +801,16 @@ class Board:
         out = [x for x in self.looks(pid) if x["asker"] == agent]
         if out:
             lines.append("Reports still out: " + "; ".join("R%d from %s" % (x["num"], self.name(pid, x["agent"])) for x in out) + ". Call get_reports to wait for them.")
-        lines += self.owner_lines(pid)
-        ack = self.ack_line(pid, agent)
+        lines += self.owner_lines(pid, agent, knows, full)
+        ack = self.ack_line(pid, agent, knows)
         return "\n".join(lines + (["", ack] if ack else []))
 
     def reply(self, pid, agent, text):
         """A tool answer, plus anything that arrived since the agent last checked in."""
-        p, out = self.project(pid), [text]
-        out += ["New for you: " + m for m in self.drain(pid, agent)]
-        ack = self.ack_line(pid, agent)
+        p, out, mail, knows = self.project(pid), [text], self.drain(pid, agent), self.facts(pid, agent)["knows"]
+        self.learn(pid, agent, mail, knows)
+        out += ["New for you: " + m for m in mail]
+        ack = self.ack_line(pid, agent, knows)
         if ack:
             out.append(ack)
         if p["stop"]:
@@ -732,47 +828,147 @@ class Board:
             raise BoardError("The board is open. Call take_control first.")
         raise BoardError("%s has control right now. Call wait." % self.name(p["id"], p["turn"]))
 
-    def status(self, pid, agent):
-        return self.background(pid, agent, self.brief(pid, agent, full=True))
+    def status(self, pid, agent, full=False, show=None):
+        """The whole board. What is open, undecided or from the owner is always complete. Older messages between agents and how finished
+        To Dos went are shortened once the agent has had them in full in this conversation, unless it asks for everything. show: only these items, complete."""
+        if show:
+            return self.reply(pid, agent, self.look_up(pid, agent, show))
+        f, knows = self.facts(pid, agent), set()      # nothing counts as known here: whoever asks may have lost track
+        full = bool(full or f["fresh"])
+        board = self.brief(pid, agent, full=True, knows=knows)
+        f["fresh"], f["knows"] = False, f["knows"] | knows
+        return self.background(pid, agent, board, said=board, full=full, knows=knows)
 
-    def recent(self, pid, agent, said=""):
-        """(the latest messages meant for this agent, how many others were sent since the first of them)
+    def meant_for(self, d, agent, m):
+        """In a pair both see everything. In a team a member gets what is to it, from it and to everyone, and the director also what the
+        owner said to a member and what a member told the owner."""
+        return not d or agent in (m["sender"], m["recipient"]) or m["recipient"] in ("all", "") or (agent == d and "owner" in (m["sender"], m["recipient"]))
 
-        In a pair both see everything. In a team a member gets what is to it, from it and to everyone, and the director also what the
-        owner said to a member. What said already holds is not repeated. A member gets 6 and the others 12, because every one of them costs tokens.
+    def recent(self, pid, agent, said="", hide=()):
+        """(the latest messages meant for this agent, how many others were sent since the first of them, how many earlier ones were meant for it)
+
+        What said already holds is not repeated, and neither are the owner's answers in hide. A member gets 6 and the others 12, because every one
+        of them costs tokens. News for the owner comes on top, so it pushes nothing out. The latest handover to this agent and the owner's
+        latest 6 notes to it are always among them, however long ago that was.
         """
-        rows, d = self.q("SELECT * FROM messages WHERE project=? AND kind!='system' ORDER BY id DESC LIMIT 400", pid), self.director(pid)
+        rows, d = self.q("SELECT * FROM messages WHERE project=? AND kind!='system' ORDER BY id DESC", pid), self.director(pid)
         most = 6 if d and d != agent else 12
-        mine = [m for m in rows if not d or agent in (m["sender"], m["recipient"]) or m["recipient"] in ("all", "") or (agent == d and m["sender"] == "owner")]
-        ids, mine = {m["id"] for m in mine}, [m for m in mine if len(m["body"]) < 40 or m["body"] not in said][:most]
-        others = [m for m in rows if m["id"] not in ids and (not mine or m["id"] > mine[-1]["id"])]
-        return mine[::-1], len(others)
+        ids = {m["id"] for m in rows if self.meant_for(d, agent, m)}
+        mine = [m for m in rows if m["id"] in ids and (len(m["body"]) < 40 or m["body"] not in said)]
+        pick = [m for m in mine if m["kind"] != "tell"][:most]
+        pick += [m for m in mine if m["kind"] == "tell" and (not pick or m["id"] > pick[-1]["id"])][:most // 2]
+        pick += [m for m in mine if m["sender"] == "owner" and m["recipient"] in (agent, "all") and not ANSWER.match(m["body"])][:6] + [m for m in mine if self.handed(agent, m)][:1]
+        known = {m["id"] for m in mine if m["sender"] == "owner" and m["body"] in hide}      # each still takes a place, or older messages would come in for them
+        mine, pick = len(mine) - len(known), sorted({m["id"]: m for m in pick if m["id"] not in known}.values(), key=lambda m: m["id"])
+        others = [m for m in rows if m["id"] not in ids and (not pick or m["id"] > pick[0]["id"])]
+        return pick, len(others), mine - len(pick)
 
-    def background(self, pid, agent, *middle, said=""):
+    @staticmethod
+    def handed(agent, m):
+        """Whether this message gave the agent its work."""
+        return m["kind"] == "work" and m["recipient"] == agent
+
+    def going(self, pid):
+        """The names of everything that is still open: To Dos, requests, and what the owner has to decide, to do, or has just answered."""
+        out = {"#%d" % t["num"] for t in self.todos(pid, None, "open", "doing", "blocked")} | {"R%d" % x["num"] for x in self.looks(pid)}
+        for letter, table in (("D", "decisions"), ("Y", "errands")):
+            out |= {"%s%d" % (letter, x["num"]) for x in self.q("SELECT num FROM %s WHERE project=? AND acked IS NULL" % table, pid)}
+        return out
+
+    def matters(self, agent, mine, names):
+        """The ids of messages that a status never shortens: the owner's, the latest three, the latest handover and the latest message to this agent, and all that name something still open."""
+        to_me = [m["id"] for m in mine if m["sender"] not in (agent, "owner") and m["recipient"] in (agent, "all")]
+        return ({m["id"] for m in mine if m["sender"] == "owner" or names(m["body"])} | {m["id"] for m in mine[-3:]} | set(to_me[-1:])
+                | set([m["id"] for m in mine if self.handed(agent, m)][-1:]))
+
+    def background(self, pid, agent, *middle, said="", full=True, knows=()):
         """What the project is and what has happened so far, as far as this agent needs it."""
         p, d = self.project(pid), self.director(pid)
         member = bool(d) and d != agent
-        parts = ["Project: %s\nFolder: %s\nGoal from the owner: %s" % (p["name"], p["path"], p["goal"] or "none given"), *middle]
+        parts, short = ["Project: %s\nFolder: %s\nGoal from the owner: %s" % (p["name"], p["path"], p["goal"] or "none given"), *middle], []
 
-        def last(what, rows, most, text):
+        had, going = self.facts(pid, agent)["had"], self.going(pid)
+        names = lambda text: going & set(re.findall(r"#\d+|\b[DYR]\d+", text))
+
+        def cut(text, most, key, keep=False):
+            """Shortened only if it was given to this agent in full before, in this conversation, and names nothing that is still open."""
+            out = text if full or keep or key not in had or names(text) else clip(text, most, key)
+            had.add(key)
+            if out != text:
+                short.append(key)
+            return out
+
+        def last(what, rows, most, text, all_of):
             if rows:
                 early = len(rows) - most
-                parts.append(what + ": " + "; ".join(text(r) for r in rows[-most:]) + (". Before that: %d more" % early if early > 0 else ""))
+                parts.append(what + ": " + "; ".join(text(r) for r in rows[-most:]) + (". Before that: %d more (status with show [\"%s\"])" % (early, all_of) if early > 0 else ""))
         done = sorted(self.todos(pid, None, "done"), key=lambda t: t["finished"] or 0)
-        note = lambda t: "#%d %s (%s)%s" % (t["num"], t["title"], self.name(pid, t["owner"]), ": " + t["note"] if t["note"] else "")
+        note = lambda t: "#%d %s (%s)%s" % (t["num"], t["title"], self.name(pid, t["owner"]), ": " + cut(t["note"], SHORT_NOTE, "#%d" % t["num"]) if t["note"] else "")
         if member:      # how the others did theirs is the director's to know
-            last("You finished", [t for t in done if t["owner"] == agent], 6, note)
-            last("The others finished", [t for t in done if t["owner"] != agent], 6, lambda t: "#%d %s" % (t["num"], t["title"]))
+            last("You finished", [t for t in done if t["owner"] == agent], 6, note, "todos")
+            last("The others finished", [t for t in done if t["owner"] != agent], 6, lambda t: "#%d %s" % (t["num"], t["title"]), "todos")
         else:
-            last("Finished", done, 12, note)
-        last("The owner did earlier", self.q("SELECT * FROM errands WHERE project=? AND acked IS NOT NULL ORDER BY num", pid), 6, lambda e: "Y%d %s%s" % (e["num"], e["title"], ": " + e["result"] if e["result"] else ""))
-        last("The owner decided", self.q("SELECT * FROM decisions WHERE project=? AND acked IS NOT NULL ORDER BY num", pid), 12, lambda e: "D%d %s Answer: %s" % (e["num"], e["question"], e["answer"]))
-        mine, others = self.recent(pid, agent, said)
+            last("Finished", done, 12, note, "todos")
+        errands = self.q("SELECT * FROM errands WHERE project=? AND acked IS NOT NULL ORDER BY num", pid)
+        decisions = self.q("SELECT * FROM decisions WHERE project=? AND acked IS NOT NULL ORDER BY num", pid)
+        above = lambda key, result: result if (key, result) not in knows or len(result) < 40 else "(it stands in full elsewhere in this text)"
+        last("The owner did earlier", errands, 6, lambda e: "Y%d %s%s" % (e["num"], e["title"], ": " + above("Y%d" % e["num"], e["result"]) if e["result"] else ""), "owner")
+        last("The owner decided", decisions, 12, lambda e: "D%d %s Answer: %s" % (e["num"], e["question"], above("D%d" % e["num"], e["answer"])), "owner")
+        # The owner's answers are also messages. Those that already stand with their question are left out here, and only those: a note the owner wrote stays.
+        # Where the owner took a tick back, all of it stays, in its order: otherwise the last word would seem to be the old one.
+        back = {m["body"].split()[0] for m in self.q("SELECT body FROM messages WHERE project=? AND sender='owner' AND body LIKE 'Y% is not done after all: %'", pid)}
+        here = {self.as_message(k, self.item(pid, k)[2]) for k in ({k for k, _ in knows} | {"Y%d" % e["num"] for e in errands[-6:]} | {"D%d" % e["num"] for e in decisions[-12:]}) - back}
+        mine, others, earlier = self.recent(pid, agent, said, here)
+        whole = self.matters(agent, mine, names)
         if mine:
-            parts.append("Recent messages:\n" + "\n".join("%s: %s" % (self.name(pid, m["sender"]), m["body"]) for m in mine))
+            parts.append("Recent messages:\n" + "\n".join("%s: %s" % (self.name(pid, m["sender"]), cut(m["body"], SHORT, "M%d" % m["id"], m["id"] in whole)) for m in mine))
+        if earlier:
+            parts.append("%d earlier message%s for you %s not shown (status with show [\"messages\"] lists them)." % (earlier, "" if earlier == 1 else "s", "is" if earlier == 1 else "are"))
         if others:
             parts.append("%d message%s between others %s not shown." % (others, "" if others == 1 else "s", "is" if others == 1 else "are"))
+        if short:
+            parts.append("%d older text%s shortened here, which you had in full before. Nothing that is open or from the owner is shortened. If your conversation was compacted or you miss something, call status with full." % (len(short), " is" if len(short) == 1 else "s are"))
         return "\n\n".join(parts)
+
+    def look_up(self, pid, agent, show):
+        """Single items in full, or a list of what there is. The director can see every message, also those from before it directed."""
+        d, out = self.director(pid), []
+        show = [str(k).strip() for k in (show if isinstance(show, list) else re.findall(r"[^\[\]\"',]*\w[^\[\]\"',]*", str(show)))]      # a small model may send the list as text
+        if len(show) > 10:
+            raise BoardError("Name ten items at most.")
+        line = lambda text: " ".join(text.split())[:80]
+        for key in show:
+            k = key.upper()
+            if re.fullmatch(r"MESSAGES( BEFORE M\d+)?", k):
+                before = int(k.split("BEFORE M")[1]) if "BEFORE" in k else 2 ** 62
+                rows = [m for m in self.q("SELECT * FROM messages WHERE project=? AND kind!='system' AND id<? ORDER BY id DESC", pid, before) if agent == d or self.meant_for(d, agent, m)]
+                text = "All messages" if agent == d else "Messages meant for you"
+                text += ", newest first:\n" + "\n".join("M%d %s: %s" % (m["id"], self.name(pid, m["sender"]), line(m["body"])) for m in rows[:100])
+                out.append(text + ("\n%d more: \"messages before M%d\"" % (len(rows) - 100, rows[99]["id"]) if len(rows) > 100 else ""))
+            elif k == "TODOS":
+                out.append("Finished To Dos:\n" + "\n".join("#%d %s (%s)" % (t["num"], line(t["title"]), self.name(pid, t["owner"])) for t in self.todos(pid, None, "done")))
+            elif k == "OWNER":
+                rows = [("D%d" % x["num"], x["question"], x["answer"] or "not decided yet") for x in self.q("SELECT * FROM decisions WHERE project=? ORDER BY num", pid)]
+                rows += [("Y%d" % x["num"], x["title"], x["result"] or ("completed" if x["finished"] else "not done yet")) for x in self.q("SELECT * FROM errands WHERE project=? ORDER BY num", pid)]
+                out.append("What the owner decided and did:\n" + "\n".join("%s %s: %s" % (a, line(b), line(c)) for a, b, c in rows))
+            elif re.fullmatch(r"#?\d+", k):
+                t = self.todo(pid, int(k.lstrip("#")))
+                out.append("#%d %s (%s, %s)%s" % (t["num"], t["title"], self.name(pid, t["owner"]), t["status"], ": " + t["note"] if t["note"] else ""))
+            elif re.fullmatch(r"D\d+", k):
+                x = self.item(pid, k)[2]
+                out.append("%s %s\n%sOptions: %s\nAnswer: %s" % (k, x["question"], x["context"] + "\n" if x["context"] else "", ", ".join(json.loads(x["options"] or "[]")) or "none", x["answer"] or "not decided yet"))
+            elif re.fullmatch(r"Y\d+", k):
+                x = self.item(pid, k)[2]
+                out.append("%s %s\n%sResult: %s" % (k, x["title"], x["details"] + "\n" if x["details"] else "", x["result"] or ("completed" if x["finished"] else "not done yet")))
+            elif re.fullmatch(r"[RM]\d+", k):
+                rows = self.q("SELECT * FROM messages WHERE project=? AND kind IN ('ask','report') AND round=? ORDER BY id" if k[0] == "R" else "SELECT * FROM messages WHERE project=? AND kind!='system' AND id=?", pid, int(k[1:]))
+                rows = [m for m in rows if agent == d or self.meant_for(d, agent, m) or m["kind"] == "tell"]      # news for the owner is no secret, and a former director can still have the beginning of it
+                if not rows:
+                    raise BoardError("There is no %s here that was meant for you." % k)
+                out += ["%s %s to %s: %s" % (k, self.name(pid, m["sender"]), self.name(pid, m["recipient"]) if m["recipient"] not in ("", "all") else "everyone", m["body"]) for m in rows]
+            else:
+                raise BoardError("status cannot show %s. Name items such as \"#41\", \"D4\", \"Y2\", \"R3\" or \"M231\", or a list: \"messages\", \"todos\" or \"owner\"." % key[:40])
+        return "\n\n".join(out)
 
     def add_todos(self, pid, by, items):
         p = self.project(pid)
@@ -833,6 +1029,7 @@ class Board:
         if t["status"] != "doing":
             raise BoardError("#%d is not in progress. Start it with start_todo first." % num)
         self.run("UPDATE todos SET status='done', note=?, finished=? WHERE id=?", fits(note, "result"), time.time(), t["id"])
+        self.facts(pid, agent)["had"].add("#%d" % num)
         self.changed()
         left = self.todos(pid, agent, "open")
         return "Finished #%d. " % num + ("Next for you: #%d %s." % (left[0]["num"], left[0]["title"]) if left else "You have no open To Dos left.")
@@ -862,6 +1059,18 @@ class Board:
                     self.post(pid, a, "The owner removed To Do #%d: %s. Leave it." % (num, t["title"]))
         self.changed()
         return "Updated #%d." % num
+
+    def tell_owner(self, pid, agent, message):
+        """News for the owner, straight from any agent. Nobody is woken: the director reads the beginning at its next turn, and the board keeps all of it."""
+        p, message, d = self.project(pid), fits(message, "message"), self.director(pid)
+        if not message:
+            raise BoardError("Write what the owner should know.")
+        num = self.say(pid, agent, message, "owner", "tell")
+        if d and d != agent:
+            self.post(pid, d, "%s told the owner: %s" % (self.name(pid, agent), clip(message, SHORT, "M%d" % num)), wakes=False)
+        self.changed()
+        notify("%s wrote to you" % self.name(pid, agent), "%s: %s" % (p["name"], message), pid)
+        return "The owner can read it now, and no agent was woken. It is news, not a question and not their yes: for those use ask_owner. Carry on."
 
     def ask_owner(self, pid, agent, question, options=None, context="", todo=None):
         p = self.project(pid)
@@ -1041,7 +1250,7 @@ class Board:
     def use(self, tool, pid, agent, a):
         """Every board tool except wait, by name."""
         if tool == "status":
-            return {"text": self.status(pid, agent)}
+            return {"text": self.status(pid, agent, str(a.get("full")).lower() == "true", a.get("show"))}
         if tool == "take_control":
             return {"text": self.take_control(pid, agent)}
         if tool == "done":
@@ -1056,6 +1265,8 @@ class Board:
             text = self.finish_todo(pid, agent, int(a["number"]), a.get("result"))
         elif tool == "edit_todo":
             text = self.edit_todo(pid, agent, int(a["number"]), a.get("title"), a.get("owner"), a.get("status"))
+        elif tool == "tell_owner":
+            text = self.tell_owner(pid, agent, a.get("message"))
         elif tool == "ask_owner":
             text = self.ask_owner(pid, agent, a.get("question"), a.get("options"), a.get("context"), a.get("todo_number"))
         elif tool == "give_owner_todo":
@@ -1130,10 +1341,9 @@ class Board:
         if not answer:
             raise BoardError("Choose an option or write an answer.")
         self.run("UPDATE decisions SET answer=?, answered=? WHERE id=?", answer, time.time(), d["id"])
-        text = "The owner decided D%d (%s): %s" % (num, d["question"], answer)
+        self.pass_on(pid, "D%d" % num, "The owner decided D%d (%s): " % (num, d["question"]), answer, d)      # before the To Do that waited for it is freed
         self.unblock(d["todo"])
-        self.tell(pid, text, d["asker"], self.director(pid))
-        self.say(p["id"], "owner", "D%d: %s" % (num, answer), d["asker"], "note")
+        self.say(p["id"], "owner", self.as_message("D%d" % num, dict(d, answer=answer)), d["asker"], "note")
         self.ring_open_board(pid)
         self.changed()
 
@@ -1148,16 +1358,15 @@ class Board:
         result = fits(result, "result")
         if done:
             self.run("UPDATE errands SET finished=?, result=?, shown=0 WHERE id=?", time.time(), result, e["id"])
+            self.pass_on(pid, "Y%d" % num, "The owner completed Y%d (%s)%s" % (num, e["title"], ". They wrote: " if result else ""), result, e)
             self.unblock(e["todo"])
-            text = "The owner completed Y%d (%s)%s" % (num, e["title"], ". They wrote: " + result if result else "")
-            self.say(pid, "owner", "Y%d completed: %s%s" % (num, e["title"], "\n" + result if result else ""), e["asker"], "note")
+            self.say(pid, "owner", self.as_message("Y%d" % num, dict(e, result=result)), e["asker"], "note")
         else:
             self.run("UPDATE errands SET finished=NULL, result='', shown=0 WHERE id=?", e["id"])
             if e["todo"]:
                 self.run("UPDATE todos SET status='blocked' WHERE id=? AND status='open'", e["todo"])
-            text = "The owner took back their tick on Y%d (%s). It is not done yet." % (num, e["title"])
+            self.tell(pid, "The owner took back their tick on Y%d (%s). It is not done yet." % (num, e["title"]), e["asker"], self.director(pid))
             self.say(pid, "owner", "Y%d is not done after all: %s" % (num, e["title"]), e["asker"], "note")
-        self.tell(pid, text, e["asker"], self.director(pid))
         self.ring_open_board(pid)
         self.changed()
 
@@ -1167,6 +1376,7 @@ class Board:
         was = self.connected(pid, agent) if was is None else was
         f["seen"], f["launched"], f["met"], f["reached"], f["failed"] = time.time(), 0.0, True, True, ""
         if not was:
+            self.forget(pid, agent)
             if self.director(pid) and self.todos(pid, agent, "open"):
                 self.ring_open_board(pid)       # its work can be given out again
             self.start_clock(pid)
@@ -1185,6 +1395,7 @@ class Board:
         f["resuming"] = ""
         if new != a["conversation"]:
             self.run("UPDATE agents SET conversation=? WHERE seq=?", new, a["seq"])
+            self.forget(pid, agent)
             self.changed()
 
     def conversation(self, a):
@@ -1234,6 +1445,7 @@ class Board:
             for i in f["last_mail"]:
                 self.run("UPDATE inbox SET delivered=0 WHERE id=?", i)
             f["epoch_seen"] = f["stop_seen"] = -1
+            self.forget(pid, agent)
         self.changed()
 
     def left_early(self, pid, agent):
@@ -1582,6 +1794,35 @@ def rules_text(goal, owner="", rules=""):
     return text
 
 
+def rules_version(text):
+    """Eight characters that stand for exactly this AGENTS.md. text is the whole file without its version line."""
+    return hashlib.sha256(text).hexdigest()[:8]
+
+
+def already_loaded(folder):
+    """How an agent can tell that its own tool has loaded the AGENTS.md of this folder, all of it and as it is now. "" when that cannot be told for sure: then it reads the file, as always."""
+    f, root = os.path.realpath(os.path.join(folder, "AGENTS.md")), os.path.realpath(folder)
+    try:
+        if not local_agent.inside(f, root) or not stat.S_ISREG(os.lstat(f).st_mode) or os.path.getsize(f) > PROOF_BYTES:
+            return ""
+        have = Path(f).read_bytes()
+        text = have.decode("utf-8")
+    except (OSError, ValueError):
+        return ""
+    start, end = local_agent.MARKS
+    found = VERSION_LINE.findall(text)
+    if len(found) != 1 or text.count("<!--") != 2 or text.count(start) != 1 or text.count(end) != 1 or not text.index(start) < text.index(VERSION_TEXT % found[0]) < text.index(end):
+        return ""
+    if rules_version(have.replace((VERSION_TEXT % found[0]).encode(), b"", 1)) != found[0]:      # someone changed the file since
+        return ""
+    lines = [line.strip() for line in text.replace(end, "").splitlines() if line.strip()]      # Claude Code takes comments out. With others than the two marks its copy would not be complete
+    tail = lines[-1][-60:].strip()
+    if not tail.isprintable() or not VERSION_LINE.match(lines[-1] + "\n") and (len(tail) < 20 or text.count(tail) != 1):      # an end that proves nothing
+        return ""
+    return (" One exception: if your instructions already hold that file, with the line \"%s\"%s, then you have all of it as it is now and need not read it again. That goes for this one file only."
+            % ((VERSION_TEXT % found[0]).strip(), "" if VERSION_LINE.match(lines[-1] + "\n") else " and, at its end, \"%s\"" % tail))
+
+
 def write_agents_md(folder, goal, owner="", rules=""):
     """Put the board's rules in the marked part of AGENTS.md. Every byte outside it stays as it was. Returns a function that undoes it."""
     f, root = os.path.realpath(os.path.join(folder, "AGENTS.md")), os.path.realpath(folder)
@@ -1594,7 +1835,7 @@ def write_agents_md(folder, goal, owner="", rules=""):
         if now.st_nlink > 1:      # the same file has another name somewhere, which would change with it
             raise BoardError("AGENTS.md in this folder is shared with another place through a hard link, so nothing was changed. Replace it with a copy of its own, then try again.")
     start, end = (m.encode() for m in local_agent.MARKS)
-    block = b"%s\n%s\n%s" % (start, rules_text(goal, owner, rules).encode(), end)
+    block = b"%s\n%s\n%s" % (start, VERSION_LINE.sub("", rules_text(goal, owner, rules) + "\n").rstrip("\n").encode(), end)
     old = Path(f).read_bytes() if os.path.exists(f) else None
     have = old or b""
     a, b = have.find(start), have.find(end)
@@ -1604,6 +1845,7 @@ def write_agents_md(folder, goal, owner="", rules=""):
         new = have[:a] + block + have[b + len(end):]
     else:
         raise BoardError("The part of AGENTS.md that %s looks after is damaged: it needs one line %s and, below it, one line %s. Repair or delete those lines in %s, then try again. Nothing was changed." % (ABOUT["name"], *local_agent.MARKS, f))
+    new = new.replace(b"\n" + end, (VERSION_TEXT % rules_version(new)).encode() + b"\n" + end, 1)
 
     def undo():
         if new != old:
@@ -1648,22 +1890,23 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
     mcp_args = [str(APP / "board_mcp.py"), "--url", base, "--project", str(pid), "--agent", agent]
     prompt = ("You are %s, working with %s and %s of this project. Your id on the board is %s. Read AGENTS.md in this folder first, "
               "then call the board tool wait. It returns when it is your turn and tells you what to do next."
-              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent))
+              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent)) + (already_loaded(p["path"]) if a["kind"] in LOADS_RULES else "")
     if resume:
         prompt = ("You are back on the board as %s, id %s. The app was closed in between, so things may have changed and a To Do may be half done. Call the board tool wait now and go by what it says. "
                   "If you do not remember this project, read AGENTS.md in this folder first." % (label, agent))
     files, link = {}, {"BOARD_HOOK_URL": "%s/api/hook/ask?project=%d&agent=%s" % (base, pid, agent)} if asks else {}
     if a["kind"] == "claude":
-        def hook(kind):
+        def hook(kind, quiet=""):
             url = "%s/api/hook/%s?project=%d&agent=%s" % (base, kind, pid, agent)
             return {"type": "command", "timeout": 30, "command":
-                    "/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' --data-binary @- %s || true" % shlex.quote(url)}
+                    "/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' --data-binary @- %s%s || true" % (shlex.quote(url), quiet)}
         settings = folder / ("%d-%s-settings.json" % (pid, agent))
         mcp = folder / ("%d-%s-mcp.json" % (pid, agent))
         env = {"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", "MCP_TOOL_TIMEOUT": "2000000000"}
         hooks = {"Stop": [{"hooks": [hook("stop")]}],
                  "Notification": [{"matcher": "permission_prompt", "hooks": [hook("needs")]}],
                  "UserPromptSubmit": [{"hooks": [hook("seen")]}],      # which conversation it is in, also after /clear
+                 "SessionStart": [{"hooks": [hook("start", " >/dev/null")]}],      # also after its conversation was compacted. What such a hook prints would go into the conversation
                  "PostToolUse": [{"matcher": "*", "hooks": [hook("clear")]}], "PostToolUseFailure": [{"matcher": "*", "hooks": [hook("clear")]}]}
         if asks:      # a hook that fails or runs out of time counts as no
             hooks["PermissionRequest"] = [{"matcher": "*", "hooks": [{"type": "command", "command": asks, "timeout": approvals.HOOK_LIMIT, "onFailure": "block"}]}]
@@ -1754,6 +1997,7 @@ def launch(board, p, ids, cfg, pick_up=False):
                         threading.Thread(target=start_hidden, args=(board, p["id"], a["id"], script), daemon=True).start()
                 # only once it has opened, so one that failed can be tried again at once
                 board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, needs="", resuming=resume, pick_up=pick_up)
+                board.forget(p["id"], a["id"])
                 if not resume:      # it starts another one, so the old one is not offered again
                     board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
     finally:
@@ -2378,8 +2622,10 @@ class Handler(BaseHTTPRequestHandler):
             b.not_resumed(pid, agent)
             f.update(launched=time.time(), reached=False)
             return {"start": "fresh"}
-        if kind != "turn-ended" and not d.get("agent_id"):      # not from a helper the agent started, which can have a conversation of its own
+        if kind not in ("turn-ended", "start") and not d.get("agent_id"):      # not from a helper the agent started, which can have a conversation of its own
             b.heard(pid, agent, d.get("rootConversationId") or d.get("conversationId") or d.get("session_id"), d.get("transcript_path"))
+        if kind == "start" and not d.get("agent_id"):
+            b.forget(pid, agent)
         if kind == "needs" and not b.window_of(b.member(pid, agent)):
             b.approvals.noticed(pid, agent, str(d.get("message") or "It is waiting for an answer.")[:300])
         elif kind == "needs":

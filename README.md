@@ -72,7 +72,7 @@ Settings shows which ones are ready. Its Sign in button opens the right command 
 
 This is a summary, not legal advice, and it does not promise that your use is allowed. If you are unsure, ask the maker, or sign in to its tool with an API key.
 
-Long sessions can use a lot of your plan or credit. In a project with a director, the message box starts on the director. Choose Everyone to send a note to the whole team. After you send it, the box switches back to the director. With a director, each member is sent only the messages meant for it. This saves tokens. Treat notes as shared project information because agents on your Mac can still read the board.
+Long sessions can use a lot of your plan or credit. In a project with a director, the message box starts on the director. Choose Everyone to send a note to the whole team. After you send it, the box switches back to the director. With a director, each member is sent only the messages meant for it. Agents can write to you directly, without waking another agent, and the board does not repeat what an agent was already told. This saves tokens. Most of an agent's use is still its own work and rereading its conversation, above all after a long break. Treat notes as shared project information because agents on your Mac can still read the board.
 
 ## Add local models
 
