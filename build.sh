@@ -13,7 +13,7 @@ if [[ -e .git && "$(git rev-parse --is-shallow-repository 2>/dev/null)" == false
 /usr/bin/xcrun --find swiftc >/dev/null 2>&1 || { echo "Apple's command line tools are missing. Type xcode-select --install, then run this again."; exit 1 }
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist/.build
 sed -e "s|{{name}}|$NAME|g" -e "s|{{id}}|$ID|g" -e "s|{{version}}|$(about version)|g" -e "s|{{build}}|$BUILD|g" src/Info.plist > "$APP/Contents/Info.plist"
-cp src/{app.json,server.py,board_mcp.py,accounts.py,approvals.py,catalog.py,connections.py,hidden.py,keeper.py,local_agent.py,local_server.py,permission_hook.py,screen.py,shell.py,terminals.py,codex_notify.py,index.html,AGENTS.template.md,start.sh} "$APP/Contents/Resources/"
+cp src/{app.json,server.py,board_mcp.py,accounts.py,approvals.py,catalog.py,connections.py,grok_agent.py,hidden.py,keeper.py,local_agent.py,local_server.py,permission_hook.py,screen.py,shell.py,terminals.py,codex_notify.py,index.html,AGENTS.template.md,start.sh} "$APP/Contents/Resources/"
 /usr/bin/plutil -replace build -integer $BUILD -r "$APP/Contents/Resources/app.json"
 [[ -f src/icon.icns ]] && cp src/icon.icns "$APP/Contents/Resources/"
 # Relative names and a private work folder, and no symbol table, so nothing about this Mac ends up in the program.

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Runs the real server for trying the page: spare port, throwaway data and home folder, no Terminal windows. Ctrl-C ends it and clears up.
-# Everything outside the server is a stand-in: Claude, Codex and Gemini look installed and signed in, and no local model is found.
+# Everything outside the server is a stand-in: Claude, Codex, Gemini and Grok look installed and signed in, and no local model is found.
 # Agents stay "starting", then "offline", because nothing really opens.
 # With --agents, stand-ins for the agents connect from invisible windows, so closing them can be tried too.
 cd "${0:A:h}/../src" || exit 1

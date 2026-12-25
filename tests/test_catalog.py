@@ -74,7 +74,7 @@ class Choose(unittest.TestCase):
         self.assertNotIn("leanest member that can do it", t)      # that rule is in AGENTS.md, which a local model does not get
         for x in ("claude (Claude): not connected, Claude Fable on max effort, suited to long and difficult work", "local-1 (Example 35B): not connected, Example 35B on high effort, suited to small, clear tasks", "Leanest first: local-1, claude-2, codex, claude."): self.assertIn(x, t)
         b.appoint(pid, "local-1"); self.assertNotIn("leanest member", b.brief(pid, "codex")); b.run("UPDATE projects SET turn='local-1'"); self.assertIn("leanest member", b.brief(pid, "local-1"))       # any kind can direct, and a new director is told too
-        v = b.snapshot(); a = v["projects"][0]["agents"]; self.assertEqual((a["claude"]["model_label"], a["claude"]["effort"], a["claude"]["effort_label"], a["codex"]["model_label"], a["codex"]["effort"]), ("Claude Fable", "max", "Max", "Codex, usual model", None)); self.assertEqual(len(v["catalog"]), 5); self.assertEqual(self.kind("claude")["usual"]["label"], "Your usual model")
+        v = b.snapshot(); a = v["projects"][0]["agents"]; self.assertEqual((a["claude"]["model_label"], a["claude"]["effort"], a["claude"]["effort_label"], a["codex"]["model_label"], a["codex"]["effort"]), ("Claude Fable", "max", "Max", "Codex, usual model", None)); self.assertEqual(len(v["catalog"]), 6); self.assertEqual(self.kind("claude")["usual"]["label"], "Your usual model")
 
     def test_own_model_is_offered_first(self):
         self.assertIsNone(self.kind("claude")["model"]); f = self.home / ".claude/settings.json"; f.parent.mkdir()

@@ -1,6 +1,6 @@
 """Which models and effort levels can be chosen for each kind of agent, and what each one suits.
 
-Claude: the names Claude Code accepts. Codex: the list Codex itself keeps on this Mac. Gemini: Google's agy tool.
+Claude: the names Claude Code accepts. Codex: the list Codex itself keeps on this Mac. Gemini: Google's agy tool. Grok: Grok itself.
 Local: the usable models of each connection, with the effort levels the server or the model's own template names.
 
 Nothing here signs in, spends money or changes a setting.
@@ -8,6 +8,7 @@ Nothing here signs in, spends money or changes a setting.
 import json
 import os
 import re
+import sys
 import threading
 from pathlib import Path
 
@@ -29,7 +30,9 @@ CLAUDE = (
 CODEX = (("astra", 4, "complex work"), ("terra", 3, "everyday work"), ("sol", 3, "everyday work"), ("luna", 2, "quick, simple tasks"))      # by a word in the model's name; others are "general work"
 LOCAL = (1, "small, clear tasks and file edits. Runs on hardware you choose, but cannot run commands or go online")
 GEMINI = (("hydrogen", 2, "quick, simple tasks"), ("helium", 3, "everyday work"), ("", 4, "complex work"))
-GEMINI_EVERY = 1800         # seconds between looks at what Google offers this account
+GROK = (("mini", 2, "quick, simple tasks"), ("fast", 2, "quick, simple tasks"), ("grok-", 4, "complex work"), ("", 3, "general work"))
+OTHERS = "This is not a Grok model. Grok may bill it separately."
+EVERY = 1800                # seconds between looks at what Google and Grok offer this account
 
 
 class ChoiceError(Exception):
@@ -60,7 +63,8 @@ class Catalog:
         self.home = Path(env.get("BOARD_HOME") or Path.home())
         self.env = env
         self.gemini = (None, "Gemini is being checked")      # (models, why not), filled in by check_gemini
-        self.wake = threading.Event()      # set when the Gemini account changes
+        self.grok = (None, "Grok is being checked")          # the same, filled in by check_grok
+        self.wakes = {"gemini": threading.Event(), "grok": threading.Event()}
         self.seen = {}           # file -> (when it changed, what it said)
 
     def read(self, f, parse):
@@ -120,12 +124,46 @@ class Catalog:
             self.gemini = before[0], "" if before[0] else "Google's agy command did not answer"      # offline for a moment: keep what was known
         return self.gemini != before
 
-    def watch_gemini(self, on_change):
+    def check_grok(self):
+        """The same for Grok. It names its models when it starts, before anyone asks it for work."""
+        before = self.grok
+        try:
+            if self.who and self.who.problem("grok"):
+                self.grok = None, ""
+            else:
+                found, code, said = shell.run([sys.executable or "/usr/bin/python3", accounts.GO_BETWEEN, "models", self.config().get("grok_command") or "grok"], 40, keep=True, env=self.env)
+                if not found or code:
+                    raise OSError
+                self.grok = self.grok_models(json.loads(said)), ""
+        except (OSError, ValueError):
+            self.grok = before[0], "" if before[0] else "Grok did not answer"
+        return self.grok != before
+
+    def wake(self):
+        """An account changed: look again now."""
+        for w in self.wakes.values():
+            w.set()
+
+    def watch(self, kind, on_change):
+        """Keep an eye on what Gemini or Grok offers."""
         while True:
-            if self.check_gemini():
+            if getattr(self, "check_" + kind)():
                 on_change()
-            self.wake.wait(GEMINI_EVERY if self.gemini[0] or self.who and self.who.problem("gemini") else 30)
-            self.wake.clear()
+            self.wakes[kind].wait(EVERY if getattr(self, kind)[0] is not None or self.who and self.who.problem(kind) else 30)
+            self.wakes[kind].clear()
+
+    @staticmethod
+    def grok_models(rows):
+        """What grok_agent.py read from Grok, as choices. An empty list is fine: the person's usual model is always there."""
+        out = []
+        for m in rows:
+            id, own = str(m.get("id") or ""), str(m.get("id") or "").startswith("grok")
+            if not re.match(r"^[\w][\w.:/-]*$", id) or id == "default":      # default is what "Your usual model" means
+                continue
+            size, hint = next((s, h) for w, s, h in GROK if w in id)
+            has = [e for e in ORDER if e in (m.get("efforts") or [])]
+            out.append(option(id, str(m.get("name") or id), hint, size, has, m.get("effort") if m.get("effort") in has else "medium" if "medium" in has else has[0] if has else None, "" if own else OTHERS))
+        return out
 
     @staticmethod
     def gemini_models(text):
@@ -163,8 +201,9 @@ class Catalog:
         out = []
         for kind, name in NAMES.items():
             reason = self.who.problem(kind) if self.who else ""
-            first, models = (self.claude() if kind == "claude" else self.codex()) if kind != "gemini" else (None, self.gemini[0] or [])
-            reason = reason or (self.gemini[1] if kind == "gemini" else "")
+            asked = getattr(self, kind) if kind in self.wakes else None      # (models, why not)
+            first, models = (None, asked[0] or []) if asked else self.claude() if kind == "claude" else self.codex()
+            reason = reason or (asked[1] if asked else "")
             out.append({"id": kind, "type": kind, "name": name, "local": False, "available": not reason, "reason": reason, "model": None if reason else first, "models": [] if reason else models,
                         "usual": {"label": "Your usual model", "hint": "Starts on your own %s settings" % name}})
         for c in self.models.snapshot() if self.models else []:
@@ -181,6 +220,10 @@ class Catalog:
             size, hint = next((s, h) for w, s, h in GEMINI if w in (model or "helium"))
             known = next((m["label"] for m in self.gemini[0] or [] if m["id"] == model), None)
             return {"size": size, "model": known or " ".join(p.capitalize() for p in model.split("-")) if model else "Gemini, usual model", "hint": hint}
+        if kind == "grok":
+            size, hint = next((s, h) for w, s, h in GROK if w in (model or "grok-"))
+            known = next((m["label"] for m in self.grok[0] or [] if m["id"] == model), None)
+            return {"size": size, "model": known or model or "Grok, usual model", "hint": hint}
         usual, models = self.claude() if kind == "claude" else self.codex()
         m = next((m for m in models if m["id"] == (model or usual)), None)
         name = m["label"] if model and m else model or "%s, usual model" % NAMES[kind]
@@ -190,7 +233,7 @@ class Catalog:
         """A model and effort the owner picked, checked. Left out means the usual one, chosen by the program itself."""
         k = next((k for k in self.snapshot() if k["id"] == kind), None)
         if not k:
-            raise ChoiceError("Choose Claude, Codex, Gemini or a local model.")
+            raise ChoiceError("Choose Claude, Codex, Gemini, Grok or a local model.")
         if not k["available"]:
             raise ChoiceError("%s cannot join: %s." % (k["name"], k["reason"].rstrip(".")))
         model, effort = str(model or "") or None, str(effort or "") or None

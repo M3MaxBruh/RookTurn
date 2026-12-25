@@ -51,7 +51,7 @@ unittest.main()
             try: pid = B.get("/api/health")["pid"]
             except OSError: return False
             up = terminals.processes([pid]).get(pid, {}).get("ppid"); self.assertEqual(up, p.pid, "Another program answers on this test's port."); return not any(a["status"] == "checking" for a in B.everything()["accounts"])
-        self.assertTrue(until(ready)); s = B.everything(); self.assertEqual({a["id"]: a["status"] for a in s["accounts"]}, {"claude": "ready", "codex": "ready", "gemini": "ready"}); self.assertEqual((s["connections"], s["app"]["name"]), ([], "RookTurn TEST"))
+        self.assertTrue(until(ready)); s = B.everything(); self.assertEqual({a["id"]: a["status"] for a in s["accounts"]}, {"claude": "ready", "codex": "ready", "gemini": "ready", "grok": "ready"}); self.assertEqual((s["connections"], s["app"]["name"]), ([], "RookTurn TEST"))
         here = next(d for d in Path(self.tmp).resolve().iterdir() if (d / "Example One").exists()); (here / "term/stubborn-codex").touch(); pid = post("/api/projects", path=str(here / "Example One"), agents=[{"kind": "claude"}, {"kind": "codex"}])["id"]; self.assertTrue(until(lambda: all(a["state"] in ("listening", "working") for a in every()[pid]["agents"].values())), every()[pid]["agents"])
         p.send_signal(signal.SIGTERM); self.assertEqual(p.wait(20), 0); self.assertFalse(here.exists()); self.assertIsNone(near.poll()); time.sleep(0.5); left = subprocess.run(["/bin/ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout; self.assertNotIn(str(here), left)
 

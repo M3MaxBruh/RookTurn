@@ -19,7 +19,7 @@ def until(test, seconds=20):
 def sweep(tmp):
     """End every stand-in of one test. By ps, which has the whole command of those that outlived their window, too."""
     for p in terminals.listed_by_ps().values():
-        if FAKE in p["command"] and tmp in p["command"]:
+        if str(Path(FAKE).parent / "fake_") in p["command"] and tmp in p["command"]:
             try: os.kill(p["pid"], signal.SIGKILL)
             except OSError: pass
 

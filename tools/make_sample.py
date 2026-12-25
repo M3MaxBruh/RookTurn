@@ -73,6 +73,7 @@ class Models:
 
 CATALOG = catalog.Catalog(Models(), lambda: server.DEFAULT_CONFIG, {"BOARD_HOME": "/nowhere"})
 CATALOG.gemini = samples.gemini_models(), ""
+CATALOG.grok = samples.grok_models(), ""
 CATALOG.codex = lambda: ("gpt-6.3-astra", [catalog.option("gpt-6.3-astra", "GPT-6.3 Astra", "complex work", 4, ["low", "medium", "high", "xhigh", "max", "ultra"], "medium"),
                                            catalog.option("gpt-6-luna", "GPT-6 Luna", "quick, simple tasks", 2, ["low", "medium", "high"], "low")])
 CATALOG.local_efforts = lambda *a: ["off", "low", "high", "xhigh"]
@@ -133,7 +134,7 @@ small = {
     "messages": [msg(7, "system", "Project started. Claude sends the first plan.", "system", ago=300), msg(8, "claude", "I take the data feed, you take the chart. OK?", "plan", "codex", 200, round=1, pick="codex")],
 }
 state = {"version": 1, "app": {"name": server.ABOUT["name"], "version": server.ABOUT["version"]}, "projects": [big, small],
-    "setup": {"done": True, "owner_name": "Robin", "rules": samples.RULES}, "accounts": samples.accounts("ready", "ready", "ready"), "connections": CONNECTIONS, "connection_types": samples.TYPES,
+    "setup": {"done": True, "owner_name": "Robin", "rules": samples.RULES}, "accounts": samples.accounts("ready", "ready", "ready", "ready"), "connections": CONNECTIONS, "connection_types": samples.TYPES,
     "catalog": CATALOG.snapshot(), "lean": server.LEAN,
     "local_agents": {"can": "Read, search and write files in the project folder, and use the board.",
                      "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}}

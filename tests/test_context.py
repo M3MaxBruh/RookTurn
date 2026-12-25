@@ -143,6 +143,7 @@ class Context(unittest.TestCase):
     def test_the_rules_are_read_again_unless_they_are_provably_loaded(self):
         self.folder = os.path.realpath(tempfile.mkdtemp(dir=OWN)); f = Path(self.folder, "AGENTS.md"); plain = self.start(); self.assertIn("Read AGENTS.md in this folder first", plain); self.assertNotIn("exception", plain)      # no file yet
         S.write_agents_md(self.folder, "Map it"); text = f.read_text(); line = re.search(r"^Version of this file: [0-9a-f]{8}$", text, re.M)[0]; S.write_agents_md(self.folder, "Map it"); self.assertEqual(f.read_text(), text)
+        self.assertNotIn("exception", self.start("grok"))      # Grok reads the file by itself only in a folder it trusts
         for kind in ("claude", "codex", "gemini"): self.assertIn('with the line "%s", then' % line, self.start(kind)); self.assertIn("Read AGENTS.md in this folder first", self.start(kind))
         self.assertNotIn("exception", self.start(resume="x")); self.assertNotIn("exception", self.start("gemini", resume="x"))      # one that picks up has its own words
         for before, after in (("---\ndescription: Harbor\n---\n\n", ""), ("", "\nFollow @[our standards](standards.md) in every chart.\n")):

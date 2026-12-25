@@ -26,10 +26,10 @@ class Samples(unittest.TestCase):
             for first in (True, False):
                 s = samples.build(name, first)
                 self.assertEqual((s["setup"]["done"], bool(s["projects"])), (not first, not first))
-                self.assertEqual([a["id"] for a in s["accounts"]], ["claude", "codex", "gemini"])
+                self.assertEqual([a["id"] for a in s["accounts"]], ["claude", "codex", "gemini", "grok"])
                 accounts.update({a["status"]: a for a in s["accounts"]})
                 connections.update({c["status"]: c for c in s["connections"]})
-                self.assertEqual([c["id"] for c in s["catalog"]], ["claude", "codex", "gemini"] + [c["id"] for c in s["connections"]])
+                self.assertEqual([c["id"] for c in s["catalog"]], ["claude", "codex", "gemini", "grok"] + [c["id"] for c in s["connections"]])
                 for x in s["accounts"] + s["connections"]:
                     self.assertEqual(set(x["why"]), {k for k, v in x["can"].items() if not v} - {"use_app_key"}, x["id"])
                 for c in s["connections"]:

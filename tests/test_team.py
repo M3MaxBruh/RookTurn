@@ -221,7 +221,7 @@ class Team(B.Flow):
         for k in ("setup",): same(sample[k], real[k], k)
         for k in ("accounts", "connections", "connection_types"): same(sample[k][0], real[k][0], k)
         same(sample["connections"][0]["models"][0], real["connections"][0]["models"][0], "model"); self.assertEqual(sample["connection_types"], real["connection_types"])
-        for i in (0, 3): same(sample["catalog"][i], real["catalog"][i], "catalog"); same(sample["catalog"][i]["models"][0], real["catalog"][i]["models"][0], "choice")
+        for i in (0, 4): same(sample["catalog"][i], real["catalog"][i], "catalog"); same(sample["catalog"][i]["models"][0], real["catalog"][i]["models"][0], "choice")
         self.assertEqual(set(w["agents"]["claude"]["can"]), set(g["agents"]["claude"]["can"]))
 
 for n in dir(B.Flow):       # these belong to test_board.py

@@ -39,7 +39,7 @@ VERSION = ABOUT["build"]      # the launcher restarts a running board that is an
 APP_NAME = ABOUT["name"] + (" TEST" if os.environ.get("BOARD_DATA") or os.environ.get("BOARD_HOME") else "")      # a test copy says so wherever its name is shown
 PORT = int(os.environ.get("BOARD_PORT") or ABOUT["port"])
 DATA = Path(os.environ.get("BOARD_DATA") or Path.home() / "Library/Application Support" / ABOUT["data_folder"])
-NAME = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "owner": "Owner", "system": "Board"}
+NAME = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "grok": "Grok", "owner": "Owner", "system": "Board"}
 PLAN_TURNS = 3
 PLAN_CHARS = 200
 OPEN_GRACE = 30      # seconds the other agent gets first pick of an open board
@@ -51,7 +51,7 @@ RESERVED = {"owner", "board", "you", "everyone"}      # names the page and the m
 STARTING = 90        # seconds a new terminal gets to connect before it counts as offline
 RETURN_AFTER = float(os.environ.get("BOARD_RETURN_AFTER", "60"))      # seconds before a lost agent's control goes back
 SETTLE = float(os.environ.get("BOARD_SETTLE", "10"))      # seconds after opening in which terminals left open reconnect by themselves
-CONVERSATION = re.compile("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")      # how all three tools name one. It goes into a command, so nothing else will do
+CONVERSATION = re.compile("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")      # how all four tools name one. It goes into a command, so nothing else will do
 LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not connected"
 SHORT = 300          # characters an older message between agents keeps in a status that is not full
 SHORT_NOTE = 160     # the same for how a finished To Do went
@@ -78,6 +78,8 @@ DEFAULT_CONFIG = {
     "codex_args": [],
     "gemini_command": "agy",
     "gemini_args": [],
+    "grok_command": "grok",
+    "grok_args": [],
 }
 
 
@@ -164,7 +166,7 @@ class Board:
         self.hidden = None    # agents without windows, set by main
         self.hook_command = shlex.join([sys.executable or "/usr/bin/python3", str(APP / "permission_hook.py")])      # the same for every agent
         self.approvals = approvals.Approvals(self, notify, STARTING)
-        self.accounts = None  # Claude, Codex and Gemini on this Mac, set by main
+        self.accounts = None  # Claude, Codex, Gemini and Grok on this Mac, set by main
         self.catalog = catalog.Catalog(None, load_config)      # models and effort levels; main gives it the connections and accounts
         self.on_team = lambda: None      # called when a team changes, so local agents start and stop
 
@@ -1880,7 +1882,7 @@ def usual_args(args, *drop):
 
 
 def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
-    """The exact command for one Claude, Codex or Gemini. Returns (argv, env, files to write).
+    """The exact command for one Claude, Codex, Gemini or Grok. Returns (argv, env, files to write).
 
     asks: the command that asks the owner through the app, for an agent without a window. In a window the tool asks there.
     resume: the conversation to pick up. The agent knows the project from it, so it gets a few words only.
@@ -1932,6 +1934,11 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
         argv = [cfg["gemini_command"], "--no-server", "--add-dir", str(side.parent), "--settings", json.dumps(rules)] + usual_args(cfg["gemini_args"], *(["--model", "--effort"] if a["model"] else []))
         argv += ["--model", a["model"] + ("-" + a["effort"] if a["effort"] else "")] if a["model"] else []
         return argv + (["--conversation", resume] if resume else []) + ["-i", prompt], {}, files
+    if a["kind"] == "grok":      # through the program that speaks Grok's protocol and asks the owner on its behalf
+        more = usual_args(cfg["grok_args"], *(["-m", "--model", "--effort", "--reasoning-effort"] if a["model"] else []))
+        argv = [py, str(APP / "grok_agent.py"), "work", "--command", cfg["grok_command"], "--board", mcp_args[0], "--url", base, "--project", str(pid), "--agent", agent]
+        argv += (["--model", a["model"]] if a["model"] else []) + (["--effort", a["effort"]] if a["effort"] else []) + (["--resume", resume] if resume else []) + ["--prompt", prompt]
+        return argv + (["--", *more] if more else []), link, files
     over = {"mcp_servers.board.command": py, "mcp_servers.board.args": mcp_args,
             "mcp_servers.board.tool_timeout_sec": 2000000, "mcp_servers.board.startup_timeout_sec": 30,
             "mcp_servers.board.required": True, "mcp_servers.board.default_tools_approval_mode": "approve",
@@ -1972,7 +1979,7 @@ def hidden_ended(board, pid, agent, code, expected):
                 board.bye(pid, agent)
             elif not f["reached"] and not expected and pid not in board.closing and not board.quitting:
                 name = catalog.NAMES[board.member(pid, agent)["kind"]]
-                f.update(launched=0.0, failed="It could not start: %s." % {127: "the %s command was not found" % name, 126: "its project folder could not be opened"}.get(code, "%s closed before it reached the board. A window shows why" % name))
+                f.update(launched=0.0, failed="It could not start: %s." % {127: "the %s command was not found" % name, 126: "its project folder could not be opened", 121: "%s is not signed in. Sign in under Settings, then reconnect it" % name}.get(code, "%s closed before it reached the board. A window shows why" % name))
         board.changed()
 
 
@@ -2076,7 +2083,7 @@ def write_script(p, a, others, cfg, owner, window, asks=None, resume=""):
     for f, text in files.items():
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text, encoding="utf-8")
-    cmd, label = argv[0], "%s: %s" % (name, p["name"])
+    cmd, label = cfg[accounts.MAKERS[a["kind"]][4]], "%s: %s" % (name, p["name"])
     install = accounts.MAKERS[a["kind"]][2]
     script = ["#!/bin/zsh -il", "cd %s || exit 126" % shlex.quote(p["path"])]
     script += ["printf '\\e]0;%%s\\a' %s" % shlex.quote(label), "clear"] if window else []
@@ -2084,8 +2091,8 @@ def write_script(p, a, others, cfg, owner, window, asks=None, resume=""):
     script += ["  echo %s" % shlex.quote("%s could not start: the '%s' command is not installed on this Mac. Install it from %s, then click Reconnect agents in %s." % (name, cmd, install, APP_NAME))] if window else ["  exit 127"]
     script += ["else"] + ["  export %s=%s" % (k, shlex.quote(v)) for k, v in env.items()] + ([
         line(launch_plan(p, a, others, cfg, owner, asks, resume)[0]), "  code=$?",
-        # Only an error from the tool itself, and only if the board never heard from it: then the app forgets that conversation and says so.
-        "  if (( code > 0 && code < 126 )) && [[ $(/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' -d '{}' %s) == *fresh* ]]; then"
+        # Only an error from the tool itself (121 and up mean something else, see grok_agent.py and hidden_ended), and only if the board never heard from it: then the app forgets that conversation and says so.
+        "  if (( code > 0 && code < 121 )) && [[ $(/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' -d '{}' %s) == *fresh* ]]; then"
         % shlex.quote("http://127.0.0.1:%d/api/hook/not-resumed?project=%d&agent=%s" % (PORT, p["id"], agent)),
         "  " + line(argv), "  else", "    (exit $code)", "  fi"] if resume else [line(argv)])
     script += ["  echo", "  echo %s" % shlex.quote("%s has left the board. Click Reconnect agents in %s to bring it back." % (name, APP_NAME)),
@@ -2137,7 +2144,7 @@ def start_project(board, folder, goal, choices, boss=None):
     if any(same_folder(p["path"], folder) for p in board.q("SELECT path FROM projects WHERE archived=0")):
         raise BoardError("That folder is already on the board. Open it in Projects and click Reconnect agents.")
     if not isinstance(choices, list) or len(choices) < 2:
-        raise BoardError("Choose at least two agents. They can be any mix of Claude, Codex, Gemini and local models, including two of the same.")
+        raise BoardError("Choose at least two agents. They can be any mix of Claude, Codex, Gemini, Grok and local models, including two of the same.")
     if len(choices) > MAX_AGENTS:
         raise BoardError("A project can have %d agents at most." % MAX_AGENTS)
     if len(choices) > 2 and (not isinstance(boss, int) or isinstance(boss, bool) or not 0 <= boss < len(choices)):
@@ -2711,13 +2718,14 @@ def main():
             b.changed()
 
     def account_changed():
-        b.catalog.wake.set()
+        b.catalog.wake()
         models_changed()
     b.models = connections.Connections(b, keychain_name())
     b.accounts = accounts.Accounts(load_config, account_changed, open_script=open_script, folder=DATA / "launch")
     b.catalog.models, b.catalog.who = b.models, b.accounts
     threading.Thread(target=b.accounts.watch, daemon=True).start()
-    threading.Thread(target=b.catalog.watch_gemini, args=(models_changed,), daemon=True).start()
+    for kind in b.catalog.wakes:
+        threading.Thread(target=b.catalog.watch, args=(kind, models_changed), daemon=True).start()
     b.always_windows = load_config().get("windows") is True
     b.hidden = hidden.Hidden(DATA, PORT, open_script, models_changed, b.approvals.screen, lambda *a: hidden_ended(b, *a))
 

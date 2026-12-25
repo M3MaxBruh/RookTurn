@@ -26,12 +26,13 @@ def running(w):      # not by device: macOS soon gives a finished window's devic
 
 if what == "setup":      # then start the server with BOARD_OPEN=DIR/open and BOARD_OSASCRIPT=DIR/osascript, without BOARD_NO_TERMINAL
     data = Path(rest[0]); data.mkdir(parents=True, exist_ok=True)
-    tools = home / "home/.local/bin"; tools.mkdir(parents=True, exist_ok=True)      # a home with all three tools in it, so nobody's own are used
+    tools = home / "home/.local/bin"; tools.mkdir(parents=True, exist_ok=True)      # a home with all four tools in it, so nobody's own are used
     for name in ("open", "osascript", "agent"):
         f = home / name
         f.write_text("#!/bin/zsh -f\nexec %s %s %s %s \"$@\"\n" % tuple(shlex.quote(str(x)) for x in (sys.executable, Path(__file__).resolve(), name, home))); f.chmod(0o755)
+    f = home / "grok"; f.write_text("#!/bin/zsh -f\nexec %s %s %s \"$@\"\n" % tuple(shlex.quote(str(x)) for x in (sys.executable, Path(__file__).resolve().with_name("fake_grok.py"), home))); f.chmod(0o755); (tools / "grok").unlink(missing_ok=True); (tools / "grok").symlink_to(f)
     for name in ("claude", "codex", "agy"): (tools / name).unlink(missing_ok=True); (tools / name).symlink_to(home / "agent")
-    (data / "config.json").write_text(json.dumps(dict({k: str(home / "agent") for k in ("claude_command", "codex_command", "gemini_command")}, windows=os.environ.get("FAKE_HIDDEN") != "1")))
+    (data / "config.json").write_text(json.dumps(dict({k: str(home / "agent") for k in ("claude_command", "codex_command", "gemini_command")}, grok_command=str(home / "grok"), windows=os.environ.get("FAKE_HIDDEN") != "1")))
 elif what == "open":
     if os.fork(): time.sleep(0.3); sys.exit()
     os.setsid(); (home / ("pid-%d" % os.getpid())).touch(); null = os.open(os.devnull, os.O_RDWR)
@@ -64,7 +65,7 @@ elif what == "osascript":
             w = json.loads(f.read_text()); print("%d|/dev/%s|%d|1" % (w["id"], w["tty"], running(w)))
 elif what == "stop":      # by the ids they left here, and only if that id is still a stand-in of this folder
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src")); import terminals
-    ids = [int(f.name[4:]) for f in home.glob("pid-*")]; now = terminals.processes(); mine = [i for i in ids if i in now and str(Path(__file__).resolve()) in now[i]["command"] and str(home) in now[i]["command"]]
+    ids = [int(f.name[4:]) for f in home.glob("pid-*")]; now = terminals.processes(); mine = [i for i in ids if i in now and str(Path(__file__).resolve().parent) in now[i]["command"] and str(home) in now[i]["command"]]
     mine += [k for i in mine for k in terminals.below(now, i) if k not in mine]      # the shell in between too: zsh can hang for good if its window goes while it prints
     for i in mine:
         try: os.kill(i, signal.SIGKILL)

@@ -1,4 +1,4 @@
-"""Whether Claude, Codex and Gemini are installed and signed in, and opening each one's own sign-in.
+"""Whether Claude, Codex, Gemini and Grok are installed and signed in, and opening each one's own sign-in.
 
 Every person signs in with the maker's own command. This module runs that command's status check and looks at
 its exit code only. What it prints can hold an email address, so it is thrown away unread. No password, key or
@@ -6,6 +6,7 @@ account detail ever reaches this app.
 """
 import os
 import shlex
+import sys
 import threading
 import time
 from pathlib import Path
@@ -17,9 +18,11 @@ MAKERS = {
     "claude": ("Claude", "Anthropic", "https://code.claude.com/docs/en/setup", "curl -fsSL https://claude.ai/install.sh | bash", "claude_command", ("auth", "status"), ("auth", "login"), "claude"),
     "codex": ("Codex", "OpenAI", "https://github.com/openai/codex", "curl -fsSL https://chatgpt.com/codex/install.sh | sh", "codex_command", ("login", "status"), ("login",), "codex"),
     "gemini": ("Gemini", "Google", "https://antigravity.google/docs/getting-started/?tab=cli", "curl -fsSL https://antigravity.google/cli/install.sh | bash", "gemini_command", ("login", "--status"), ("login",), "agy"),
+    "grok": ("Grok", "SpaceXSI", "https://docs.grok.com/build/overview", "curl -fsSL https://x.ai/cli/unified/install.sh | bash", "grok_command", None, ("login",), "grok"),      # it has no status check
 }
 SAYS = {"checking": "Checking", "missing": "Not installed on this Mac", "signed_out": "Installed, not signed in", "signing_in": "Finish signing in in the Terminal window",
         "ready": "Signed in", "error": "It did not answer in time"}
+GO_BETWEEN = str(Path(__file__).resolve().parent / "grok_agent.py")
 ANSWER = 20              # seconds a status check may take
 SIGN_IN = 600            # seconds a sign-in is watched
 EVERY = {"ready": 1800, "signing_in": float(os.environ.get("BOARD_SIGN_IN_EVERY", "3"))}      # seconds between checks; 120 for the rest
@@ -51,10 +54,13 @@ class Accounts:
 
     def look(self, kind):
         """Ask the tool itself, in the shell that agents start in. Only the exit code is used; its output is never read."""
+        ask = [self.command(kind), *MAKERS[kind][5]] if MAKERS[kind][5] else [sys.executable or "/usr/bin/python3", GO_BETWEEN, "signed-in", self.command(kind)]
         try:
-            found, code, _ = shell.run([self.command(kind), *MAKERS[kind][5]], ANSWER, env=self.env)
+            found, code, _ = shell.run(ask, ANSWER, env=self.env)
         except OSError:
             return "error"
+        if not MAKERS[kind][5] and code in (2, 127):      # what grok_agent.py says beside yes and no
+            found, code = code != 127, None
         return "missing" if found is False else "error" if code is None else "signed_out" if code else "ready"
 
     def check(self, kind):

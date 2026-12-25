@@ -328,6 +328,8 @@ class Approvals:
     def screen(self, pid, agent, lines):
         m, page = menu(lines), reviewing(lines)
         with self.board.cond:
+            if agent in self.board.ids(pid) and self.board.member(pid, agent)["kind"] == "grok":      # it asks through grok_agent.py. A menu on its screen is only something it wrote
+                m, page = None, False
             had = self.screens.get((pid, agent))
             if had and m and had[0] and had[0].id == m.id:
                 had[0] = m

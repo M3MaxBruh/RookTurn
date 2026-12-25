@@ -22,8 +22,8 @@ RULES = "Pictures and page design go to Codex.\nAsk me before adding a new depen
 account, TYPES = makers.entry, links.TYPES
 
 
-def accounts(claude, codex, gemini):
-    return [account("claude", claude), account("codex", codex), account("gemini", gemini)]
+def accounts(claude, codex, gemini, grok="missing"):
+    return [account("claude", claude), account("codex", codex), account("gemini", gemini), account("grok", grok)]
 
 
 def model(id, label, loaded=True, usable=True, why="", warning="", context=32768):
@@ -215,12 +215,16 @@ def gemini_models():
     return catalog.Catalog.gemini_models("gemini-helium-high  Gemini Helium (High)\ngemini-helium-low  Gemini Helium (Low)\n")[0]
 
 
+def grok_models():
+    return catalog.Catalog.grok_models([{"id": "grok-4.6", "name": "Grok 4.6", "efforts": ["low", "medium", "high", "xhigh"], "effort": "high"}, {"id": "example-large", "name": "Example Large", "efforts": [], "effort": None}])
+
+
 def build_catalog(base, accounts, connections):
     """What can be chosen, worked out from the accounts and connections the way the server will."""
     out, had = [], {c["id"]: c for c in base}
     for a in accounts:
         ok = a["status"] in ("ready", "error")
-        models = (gemini_models() if a["id"] == "gemini" else had[a["id"]]["models"]) if ok else []
+        models = (gemini_models() if a["id"] == "gemini" else grok_models() if a["id"] == "grok" else had[a["id"]]["models"]) if ok else []
         out.append({"id": a["id"], "type": a["id"], "name": a["name"], "local": False, "available": ok, "reason": "" if ok else a["detail"], "model": None, "models": models,
                     "usual": {"label": "Your usual model", "hint": "Starts on your own %s settings" % a["name"]}})
     for c in connections:
