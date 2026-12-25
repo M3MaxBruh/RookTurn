@@ -235,6 +235,7 @@ class Approvals:
         self.waiting, self.settled = collections.defaultdict(list), collections.defaultdict(lambda: collections.deque(maxlen=10))
         self.screens = {}      # (project, agent) -> [menu, since when]
         self.refused = {}      # (project, agent) -> [what OpenRouter answered or None, since when]
+        self.tries = collections.Counter()      # (project, agent) -> how often it was let try again
 
     # ---------- keeping the list ----------
     def of(self, pid, agent, source=None):
@@ -314,6 +315,7 @@ class Approvals:
 
     def went_ahead(self, pid, agent, d=None):
         """The agent used a tool or called the board, so what it was asked in its window is answered."""
+        self.tries.pop((pid, agent), None)
         for r in self.of(pid, agent, "notice"):
             self.settle(pid, r)
         for r in self.of(pid, agent, "hook") if d else ():
@@ -334,6 +336,9 @@ class Approvals:
                 no = refusal(lines)
                 if no != self.refused.get((pid, agent), (None,))[0]:
                     self.refused[(pid, agent)] = [no, time.time()]
+                    if no:
+                        self.board.asks_openrouter()
+                    self.board.changed()
             if agent in self.board.ids(pid) and self.board.member(pid, agent)["kind"] == "grok":      # it asks through grok_agent.py. A menu on its screen is only something it wrote
                 m, page = None, False
             had = self.screens.get((pid, agent))
@@ -380,10 +385,19 @@ class Approvals:
         had = next((r for r in self.of(pid, agent, "notice") if r.key), None)
         if had and had.key != no:
             self.settle(pid, had)
+        elif self.resting(pid, agent):
+            if now - since >= AGAIN[self.tries[(pid, agent)]]:
+                self.refused[(pid, agent)][1] = now
+                self.tries[(pid, agent)] += 1
+                self.board.try_again(pid, agent, TRY_AGAIN)
         elif no and not had and now - since >= GONE and not self.of(pid, agent):
-            title, text = ROUTER.get(no, ROUTER[""])
+            title, text = ROUTER.get("day" if no == "429" and self.board.no_free_requests() else no, ROUTER[""])
             self.add(pid, agent, source="notice", key=no, **dict(only_window(text), title=title, why=GO_ON))
-            self.board.asks_openrouter()
+
+    def resting(self, pid, agent):
+        """Whether its model could only not answer for a moment, so that it tries again by itself."""
+        no = self.refused.get((pid, agent), (None,))[0]
+        return bool(no and BUSY.fullmatch(no) and self.tries[(pid, agent)] < len(AGAIN) and not (no == "429" and self.board.no_free_requests()))
 
     def belongs(self, r, m):
         return bool(m and r.key) and (r.key[-60:] in m.text or r.kind == "edit" and squeeze(os.path.basename(r.key)) in m.text)
@@ -528,10 +542,14 @@ ROUTER = {
     "401": ("OpenRouter does not accept your key", "Enter a key that works under Settings."),
     "402": ("Your OpenRouter credit is not enough", "Add credit at openrouter.ai/credits, or give this work to another agent."),
     "403": ("OpenRouter refused this", "Often the spending limit of your key is reached. You can raise it at openrouter.ai/keys."),
-    "404": ("OpenRouter cannot offer this model now", "Your privacy settings there can be the reason, or nobody offers the model at the moment."),
-    "429": ("OpenRouter's request limit is reached", "Free models have a limit for each minute and each day. The one for the day starts again at midnight UTC."),
+    "404": ("OpenRouter cannot offer this model now", "The company behind it may have stopped, or your privacy settings at OpenRouter leave it out. Remove this agent and choose another model."),
+    "429": ("This model is too busy", "It was tried again several times. Free models are shared by many people, so this can last. Wait a while, or choose another model."),
+    "day": ("Your free requests for today are used up", "They start again at midnight UTC. Until then, use a model that is paid for, or another agent."),
     "": ("Could not go on", "Its window says why. The company behind the model may have a problem, or this Mac is offline."),
 }
+BUSY = re.compile("429|408|5..")      # what often passes by itself
+AGAIN = tuple(float(x) for x in os.environ.get("BOARD_AGAIN", "20,60,120,300").split(","))      # seconds before each new try, with no call to the board in between
+TRY_AGAIN = "The model could not answer for a moment. Go on where you stopped."
 # Why a Grok pauses, in words of our own: grok_agent.py only names the reason.
 PAUSED = {"limit": "Grok has reached its limit", "sign_in": "Grok needs you to sign in again", "declined": "Grok declined to go on", "error": "Grok could not go on"}
 GO_ON = "To go on, type continue in its window and press Return."
@@ -542,7 +560,11 @@ def refusal(lines):
     rules = [i for i, x in enumerate(lines) if ruled(x)]
     said = [x for x in (lines[:rules[-2]] if len(rules) > 1 else []) if x[:1] in "■•◦›✗⚠" and x.strip()]
     m = REFUSED.match(said[-1]) if said else None
-    return ("401" if "provider auth command" in said[-1] else m[1] or "0") if m else None      # without a key, Codex says that its command for it failed
+    if not m:
+        return None
+    if "provider auth command" in said[-1]:      # its command for the key found none
+        return "401"
+    return m[1] or ("500" if re.search("disconnected|sending request|timed out", said[-1]) else "0")
 
 
 def only_window(text):

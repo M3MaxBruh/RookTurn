@@ -8,6 +8,7 @@ The rules, all kept here:
   part of a command, a file, a log, an error, the page's state or the board's database. Codex asks this file for it: see give().
 - Looking costs nothing. This reads what the key may spend and which models there are, and never asks a model anything.
 - The owner's own Codex stays as it is. Its list of models, which it keeps in a file, is never replaced by OpenRouter's.
+- Its instructions for a model come from OpenRouter, as its guide for Codex has it.
 """
 import functools
 import http.client
@@ -17,9 +18,9 @@ import re
 import shutil
 import ssl
 import sys
-import tempfile
 import threading
 import time
+import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -31,13 +32,14 @@ ID = "openrouter"                    # what its key is filed under
 PROVIDER = "rookturn_openrouter"     # what Codex calls it. A name of our own, so it never mixes with one from the owner's Codex settings
 KEYS, CREDITS = "https://openrouter.ai/keys", "https://openrouter.ai/credits"
 WAIT = 20                # seconds an answer may take
-MOST = 30_000_000        # bytes. The list of models is about 1 MB
+MOST = 40_000_000        # bytes. The longest answer has about 8 million
 LISTED = 12 * 3600       # seconds a list of models is good for
 EVERY, SOON = 1800, 120  # seconds between looks at the key: usually, and while an agent uses it
 AGAIN = 60               # seconds until the next try after one that failed
 NO_CODEX = "Its models work through the Codex tool, which is not installed on this Mac"
 NOTE = "Your project files go to OpenRouter and to the company that runs the model."
 FREE = "Free, within a daily number of requests, and an agent makes many. The company behind it may learn from what it is sent."
+SMALL_JOB = 0.16, 0.003  # million tokens read and written for one small file, planning included, as counted once with a free model. Every step reads the whole conversation again
 ORDER = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
 
@@ -54,17 +56,17 @@ def certificates():
     return c
 
 
-def fetch(base, path, key):
+def fetch(base, path, key, more=None):
     """(status, json or None). Status 0: it could not be reached. Follows no redirect and uses no proxy."""
     u, c = urlsplit(base), None
     try:
         c = http.client.HTTPSConnection(u.hostname, u.port, timeout=WAIT, context=certificates()) if u.scheme == "https" else http.client.HTTPConnection(u.hostname, u.port, timeout=WAIT)
-        c.request("GET", u.path + path, headers={"Authorization": "Bearer " + key, "Accept": "application/json"})
+        c.request("GET", u.path + path, headers=dict({"Authorization": "Bearer " + key, "Accept": "application/json", "Accept-Encoding": "gzip", "User-Agent": "RookTurn"}, **more or {}))
         r = c.getresponse()
         raw = r.read(MOST)
         try:
-            return r.status, json.loads(raw)
-        except ValueError:
+            return r.status, json.loads(zlib.decompressobj(31).decompress(raw, MOST) if r.getheader("Content-Encoding") == "gzip" else raw)
+        except (ValueError, zlib.error):
             return r.status, None
     except (OSError, http.client.HTTPException, UnicodeError):
         return 0, None
@@ -114,11 +116,11 @@ def choice(m, raw):
         usual = "high" if "high" in efforts else efforts[0] if efforts else None
     dearer = [x["min_prompt_tokens"] for x in price.get("overrides") or [] if isinstance(x, dict) and isinstance(x.get("min_prompt_tokens"), int)]
     ends = str(m.get("expiration_date") or "")[:10]
-    return {"id": id, "label": label.replace(" (free)", ""), "maker": maker, "free": free, "price": cost, "dearer_from": min(dearer) if dearer else None, "context": room, "efforts": efforts, "effort": usual,
+    return {"id": id, "label": label.replace(" (free)", ""), "maker": maker, "free": free, "price": cost, "small_job": round(cost["in"] * SMALL_JOB[0] + cost["out"] * SMALL_JOB[1], 2), "dearer_from": min(dearer) if dearer else None, "context": room, "efforts": efforts, "effort": usual,
             "warning": " ".join(([FREE] if free else []) + (["OpenRouter stops offering it on %s." % ends] if re.fullmatch(r"\d{4}-\d\d-\d\d", ends) else []))}
 
 
-def for_codex(raw):
+def tidy(raw):
     """OpenRouter's description of a model for Codex, without what could cost extra or ask something at the start."""
     return dict(raw, **{k: v for k, v in {"upgrade": None, "availability_nux": None, "service_tiers": [], "additional_speed_tiers": [], "default_service_tier": None}.items() if k in raw})
 
@@ -130,16 +132,14 @@ def size(m):
 
 
 # ---------- Codex ----------
-def settings(base, service, python, listed=None):
+def settings(base, service, python, about):
     """What Codex is told, for -c. Each part is there because of something the real Codex did in a trial."""
     at = "model_providers.%s." % PROVIDER
-    out = {"model_provider": PROVIDER, at + "name": "OpenRouter", at + "base_url": base, at + "wire_api": "responses",
-           at + "auth.command": python, at + "auth.args": [str(Path(__file__).resolve()), "key", service, origin(base)], at + "auth.timeout_ms": 20000,
-           "web_search": "disabled",      # OpenRouter bills each search
-           "features.memories": False}      # it can read the owner's other conversations, and they are not OpenRouter's business
-    if listed:
-        out["model_catalog_json"] = str(listed)      # without it Codex would fetch all models at every start, and keep them where its own list belongs
-    return out
+    return {"model_provider": PROVIDER, at + "name": "OpenRouter", at + "base_url": base, at + "wire_api": "responses",
+            at + "auth.command": python, at + "auth.args": [str(Path(__file__).resolve()), "key", service, origin(base)], at + "auth.timeout_ms": 20000,
+            "web_search": "disabled",      # OpenRouter bills each search
+            "features.memories": False,      # it can read the owner's other conversations, and they are not OpenRouter's business
+            "model_catalog_json": str(about)}      # this one model. Without it Codex would look for a list at every start, and keep it where its own belongs
 
 
 def origin(base):
@@ -223,27 +223,28 @@ class OpenRouter:
             return "refused", "OpenRouter does not accept this key", {}
         return ("offline", "OpenRouter cannot be reached", {}) if not code else ("error", "OpenRouter answered with error %d" % code if code != 200 else "OpenRouter gave an answer this app does not know", {})
 
-    def ask_codex(self):
-        """OpenRouter describes its models for Codex in Codex's own form, so Codex asks for them: in a folder of its own, which is then deleted."""
-        home = tempfile.mkdtemp(prefix="openrouter-")
+    def for_codex(self, key):
+        """What Codex has to know about each model: {model: description}. OpenRouter writes that in Codex's own form, for one version of it.
+
+        Codex could fetch this itself, but it takes only 1 MB, and this is 8.
+        """
+        found, code, said = shell.run([self.config().get("codex_command") or "codex", "--version"], 20, keep=True, env=self.env)
+        version = re.search(r"\d+\.\d+\.\d+", said) if found and code == 0 else None
+        code, d = fetch(self.base, "/models?client_version=" + version[0], key, {"originator": "codex_cli_rs"}) if version else (0, None)
         try:
-            args = [x for k, v in settings(self.base, self.service, sys.executable or "/usr/bin/python3").items() for x in ("-c", "%s=%s" % (k, json.dumps(v)))]
-            found, code, said = shell.run([self.config().get("codex_command") or "codex", "debug", "models", *args], 90, keep=True, env=self.env, own={"CODEX_HOME": home})
-            return {m["slug"]: for_codex(m) for m in json.loads(said)["models"]} if found and code == 0 else {}
-        except (OSError, ValueError, KeyError, TypeError):
+            return {m["slug"]: tidy(m) for m in d["models"]} if code == 200 else {}
+        except (KeyError, TypeError):
             return {}
-        finally:
-            shutil.rmtree(home, ignore_errors=True)
 
     def read_models(self, key, turn):
         """Read the models again. Returns what went wrong, or ""."""
         code, d = fetch(self.base, "/models/user", key)      # only those that the owner's own settings at OpenRouter allow
         if code != 200 or not isinstance(d, dict) or not isinstance(d.get("data"), list):
             return "OpenRouter did not send its list of models"
-        known = self.ask_codex()
+        known = self.for_codex(key)
         rows = [r for r in (choice(m, known[m["id"]]) for m in d["data"] if isinstance(m, dict) and m.get("id") in known) if r]
         if not rows:
-            return NO_CODEX if self.no_codex() else "Codex could not read OpenRouter's models. Update Codex, then check again"
+            return NO_CODEX if self.no_codex() else "OpenRouter has no models for the Codex on this Mac. Update Codex, then check again"
         rows.sort(key=lambda r: (r["maker"].lower(), r["label"].lower()))
         now = time.time()
         with self.lock:

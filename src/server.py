@@ -1646,6 +1646,8 @@ class Board:
             if self.runs_hidden(pid, a["id"]) and not f["reached"]:
                 return "starting", "It is taking long to start"
             return "offline", "Checking whether it is still running" if self.settling(pid, a["id"]) else "Not connected"
+        if self.approvals.resting(pid, a["id"]):
+            return "working", "Its model is busy. It tries again by itself"
         if f["needs"]:
             return "approve", "Needs your approval" + (" in its Terminal window" if near else "")
         look = self.look_for(pid, a["id"])
@@ -1667,6 +1669,14 @@ class Board:
         """Whether an agent is working with it, so that what the owner sees about their key stays fresh."""
         with self.cond:
             return any(self.connected(a["project"], a["id"]) for a in self.q("SELECT a.project, a.id FROM agents a JOIN projects p ON p.id=a.project WHERE a.kind=? AND a.removed IS NULL AND p.archived=0", openrouter.ID))
+
+    def no_free_requests(self):
+        return bool(self.router and (self.router.money.get("free") or {}).get("left") == 0)
+
+    def try_again(self, pid, agent, text):
+        """A model was busy, and Codex gave up. Give it a message, as the owner would type one."""
+        thread = self.conversation(self.member(pid, agent))[0]
+        threading.Thread(target=nudge_codex, args=(pid, thread, text), daemon=True).start()
 
     def asks_openrouter(self):
         """Something went wrong there, so look at the key now."""
