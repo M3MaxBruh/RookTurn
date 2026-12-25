@@ -2,6 +2,13 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.5.0
+
+- **Models through OpenRouter can join a project**, with your own key. About 300 models of many companies, some of them free. You search by name or maker and see about what a small job costs before you add one. They run in the Codex tool, and ask in For you like Codex.
+- OpenRouter in Settings shows what is left on your key, what was spent today and how many free requests are left. If a model is busy, its agent tries again by itself. If the credit, the key or a limit stops it, a card in For you says which.
+- Tried with the real OpenRouter and free models. Paid models have not been tried yet.
+- An agent that leaves out part of a board request is told what is missing. Smaller models often get this wrong at first.
+
 ## 0.4.0
 
 - **Grok can join a project**, through SpaceXSI's Grok Build. It takes turns on the board like the others. What needs your permission appears in For you, and your Allow counts for that one action. It can pick up its earlier conversation, and you choose its model and effort.

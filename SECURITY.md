@@ -18,12 +18,13 @@ RookTurn starts AI agents that run as you, on your Mac. What they may do is deci
 - **What you see.** The whole command is shown, with invisible and misleading characters spelled out. The page runs only its own script, so text from an agent cannot press a button.
 - **Accounts.** You sign in with each maker's own tool. RookTurn only looks at whether its status command succeeds, and throws away what it prints. Grok has no such command, so RookTurn starts it for a moment and takes from it only whether you are signed in and which models it offers.
 - **Saved keys.** They are in your Mac's Keychain. A key is sent only to the scheme, host and port it was saved for. It is not put in commands, logs, errors or the board's data.
+- **Your OpenRouter key.** It goes only to openrouter.ai. The Codex tool gets it from the Keychain when it needs it, through a command that does not contain it. Neither your OpenAI sign-in nor any other key is sent to OpenRouter.
 - **Local models.** Public internet addresses are refused, redirects are not followed, and another computer on your network needs your consent. Local agents cannot run commands or reach outside the project folder.
 - **The board's address.** It listens on this Mac only, not on the network, and refuses requests from other websites.
 
 ## What is not protected
 
-- **Saved keys, from programs that run as you.** Any of them can ask the Keychain for a key that RookTurn saved, and macOS will not ask you first. That includes agents that can run commands.
+- **Saved keys, from programs that run as you.** Any of them can ask the Keychain for a key that RookTurn saved, and macOS will not ask you first. That includes agents that can run commands. Give an OpenRouter key a spending limit, so that nobody can spend more than that with it.
 - **The board, from programs on this Mac.** Its web address (`127.0.0.1`, port 47715) has no password. An agent that can run commands could use it to read any project's board, write as you, end other agents, change or add a local connection, or agree to another computer on your network. Other people who are signed in to the same Mac can reach it too. Only the answers to approvals are kept from them.
 - **A program that takes the board's place.** Approval requests go to whatever holds that port. If the app crashes, agents keep running, and another program could take the port and answer in its place.
 - **Unencrypted connections.** With an `http://` address on your network, others there could read the files and the key you send. The app says so before you agree.

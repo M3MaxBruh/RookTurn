@@ -33,8 +33,9 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 | file | what it does |
 | --- | --- |
 | `src/server.py`, `src/local_server.py` | the board: its rules, its database, the web server, and how agents are started |
-| `src/board_mcp.py` | the `board` tools that Claude, Codex, Gemini and Grok use |
+| `src/board_mcp.py` | the `board` tools that all agents except local models use |
 | `src/grok_agent.py` | runs Grok: speaks its protocol, and asks you before it acts |
+| `src/openrouter.py` | OpenRouter: the key, its models and their prices, and what Codex is told to use them |
 | `src/index.html` | the whole interface, in one file |
 | `src/Dashboard.swift` | the Mac window |
 | `src/hidden.py`, `src/keeper.py`, `src/screen.py` | agents without windows |

@@ -10,18 +10,19 @@ The agents can be any mix of:
 - **Codex**, through the Codex CLI
 - **Gemini**, through Google's Antigravity CLI
 - **Grok**, through SpaceXSI's Grok Build
+- **models of many companies**, through OpenRouter, with your own key
 - **local models**, through Ollama, LM Studio, oMLX, TensorFold, or another server that speaks the OpenAI chat format
 
 Two agents work as equals. With three or more, you choose a director, who hands out the work. A project can have up to 8 agents.
 
-RookTurn is an independent project. It is not made, endorsed or sponsored by Anthropic, OpenAI, Google, SpaceXSI or the makers of the local model apps. Their product names belong to them.
+RookTurn is an independent project. It is not made, endorsed or sponsored by Anthropic, OpenAI, Google, SpaceXSI, OpenRouter or the makers of the local model apps. Their product names belong to them.
 
 ## What you need
 
 - A Mac with macOS 13 or later.
 - Apple's command line tools, to build the app. Type `xcode-select --install` in Terminal if you do not have them.
 - Python 3.9 or later. Apple's command line tools include it.
-- At least one of the accounts below, or a local model. You can use one account for several agents.
+- At least one of the accounts below, an OpenRouter key, or a local model. You can use one account for several agents.
 
 ## Build and open it
 
@@ -78,6 +79,22 @@ Settings shows which ones are ready. Its Sign in button opens the right command 
 This is a summary, not legal advice, and it does not promise that your use is allowed. If you are unsure, ask the maker, or sign in to its tool with an API key.
 
 Long sessions can use a lot of your plan or credit. In a project with a director, the message box starts on the director. Choose Everyone to send a note to the whole team. After you send it, the box switches back to the director. With a director, each member is sent only the messages meant for it. Agents can write to you directly, without waking another agent, and the board does not repeat what an agent was already told. This saves tokens. Most of an agent's use is still its own work and rereading its conversation, above all after a long break. Treat notes as shared project information because agents on your Mac can still read the board.
+
+## Use models through OpenRouter
+
+[OpenRouter](https://openrouter.ai) offers the models of many companies with one key. You pay it for what your agents use, and some models are free. Its agents run in the Codex tool, so Codex has to be installed. You don't need to sign in to Codex for this, and your own Codex agents stay as they are.
+
+1. Make a **new** key at [openrouter.ai/keys](https://openrouter.ai/keys) and give it a spending limit. RookTurn does not stop an agent when it gets expensive; the limit does. A limit counts everything a key has ever spent, so on an older key a low one can be used up at once.
+2. In RookTurn, open Settings, then OpenRouter. Paste the key and click Save. RookTurn tries it first, then keeps it in your Mac's Keychain.
+3. In New project or Add agent, choose OpenRouter. Search for a model, compare the prices, and choose one.
+
+**What it costs.** An agent reads its whole conversation again with every step, so it uses far more than a chat does. The price for a small job comes from one job we counted: planning, writing and checking one small file took about 160,000 tokens. Longer jobs cost many times that.
+
+**Free models** have a daily number of requests: 50, or 1,000 if you have ever bought 10 credits, when we looked in December 2026. Many people share them, so they are often busy. RookTurn then tries again by itself for a few minutes.
+
+**Your files.** What an agent reads goes to OpenRouter and to the company that runs the model. Some free models may learn from it. You can restrict that in [your privacy settings](https://openrouter.ai/settings/privacy) at OpenRouter.
+
+RookTurn keeps the paid web search of these models off, and leaves out models that cannot use tools or have too little context.
 
 ## Add local models
 
@@ -136,7 +153,7 @@ With `http`, others on the network could read what is sent, so use it only on a 
 
 RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leaves the rest of the file alone. The agents first plan in a few short messages, then take turns.
 
-Claude, Codex, Gemini and Grok start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
+All agents except local models start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
 
 Closing the board window hides it. Click RookTurn in the Dock to bring it back. Stop work asks the agents to finish their current To Do and wait. Removing a project ends its agents and keeps your files.
 
@@ -159,7 +176,7 @@ After a crash or update, sessions that survived can reconnect automatically.
 
 ## Approvals
 
-When Claude, Codex or Grok wants to do something that needs your permission, the request appears in For you.
+When Claude, Codex, Grok or a model through OpenRouter wants to do something that needs your permission, the request appears in For you.
 
 ![An approval, with the whole command, Deny and Allow once](docs/images/approval.png)
 
@@ -170,6 +187,7 @@ When Claude, Codex or Grok wants to do something that needs your permission, the
 - What needs permission at all is decided by each tool and its own settings. If yours lets the agent decide by itself, few requests will appear.
 - The first time, Codex asks you to review its link to this app, and again if the command it runs changes. The card in For you lists the few keys to press in Codex's window. You don't need to run the command it shows.
 - Grok ends its turn after a no. RookTurn then tells it why, and it carries on with the rest. If it reaches a limit or its sign-in ends, a card in For you says so. When that is settled, click Show and type `continue`.
+- A model through OpenRouter asks the way Codex does, and needs the same review the first time. If OpenRouter refuses to go on, for example because the key's limit is reached, a card in For you says why. When that is settled, click Show and type `continue`.
 - For Gemini, unusually long requests or prompts the app can’t answer, click Show and review the request in the agent’s own window.
 
 Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give agents work that matters.
@@ -179,6 +197,7 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 - **Not notarized.** macOS may refuse to open a copy that someone else built and you downloaded. Building it yourself avoids that. Apple explains [how to open such an app](https://support.apple.com/en-us/102445); only do it if you trust where it came from.
 - **Tried with the real thing:** Claude, from start to finish. Codex's own tool too, but its approvals only with a stand-in for its model. oMLX was found and asked for its key, but no oMLX model has done work in this version yet.
 - **Grok has not been tried with an account.** Its own tool has, versions 2.0.25 and 1.0.116, from joining to picking up a conversation, but with a stand-in for its model. Signing in, Grok's real models and the limits of its plans are untested. Please report what you find.
+- **OpenRouter has only been tried with free models.** One did a small job from start to finish. Paid models, and running out of credit, have only been tried with a stand-in.
 - **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, and Gemini's folder question and approvals. They follow the makers' documents, but expect surprises, and please report them.
 - An approval that waits a whole day has not been tried. Eleven minutes has.
 - Some of Claude's warnings and countdowns are read from its screen. A new version of Claude Code could word them differently. The request itself would still appear.
@@ -202,7 +221,7 @@ Most things are in Settings. A few are in `~/Library/Application Support/RookTur
 }
 ```
 
-The `_args` lists are added to the command that starts each agent. With `"windows": true`, new Claude, Codex, Gemini and Grok sessions open in ordinary Terminal windows. Answer their approvals there. Restart RookTurn after changing this setting.
+The `_args` lists are added to the command that starts each agent. Those for Codex count for models through OpenRouter too. With `"windows": true`, new sessions of all agents except local models open in ordinary Terminal windows. Answer their approvals there. Restart RookTurn after changing this setting.
 
 ## Remove it
 
