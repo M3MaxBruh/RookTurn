@@ -151,6 +151,8 @@ class Sample:
         app_key = bool(d.get("use_app_key") and c and c["can"]["use_app_key"])
         has = typed or app_key or bool(c and c["has_key"] and same and not d.get("clear_key"))
         port = at.port
+        if same and c.get("trouble"):      # a sample of a computer that cannot be reached stays that way
+            return dict(no, detail=c["detail"], trouble=c["trouble"]), None
         if port in FAR and not here:
             wrong, why = connections.trouble(at, FAR[port])
             return dict(no, detail=why, trouble=wrong), None
@@ -183,7 +185,7 @@ class Sample:
             self.allowed.add(at.origin)
         id = c["id"] if c else "c%d" % self.next
         self.next += 0 if c else 1
-        new = samples.connection(id, (c or d)["type"], name, r["url"], "ready" if r["ok"] else "off", r["detail"], r.get("models", []), found=bool(c and c["found"]), network=not here, key=source)
+        new = samples.connection(id, (c or d)["type"], name, r["url"], "ready" if r["ok"] else "off", r["detail"], r.get("models", []), found=bool(c and c["found"]), network=not here, key=source, trouble=r.get("trouble", ""))
         self.state["connections"] = [new if x["id"] == id else x for x in self.state["connections"]] + ([] if c else [new])
         return {"ok": True, "id": id, "url": new["url"], "detail": r["detail"]}
 

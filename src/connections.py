@@ -37,7 +37,7 @@ SHARE = {
     "ollama": "On that computer, set OLLAMA_HOST to 0.0.0.0:11434 and restart Ollama. Ollama has no key, so everyone on your network can use it.",
     "lmstudio": "On that computer, turn on Serve on Local Network in LM Studio's server settings.",
     "omlx": "On that computer, set an API key in oMLX's settings, and then set the server's host to 0.0.0.0. Load a model.",
-    "tensorfold": "It has to offer an address that other computers can reach. Each model it loads gets a new address and key.",
+    "tensorfold": "TensorFold has to offer an address that other computers can reach. Each model it loads gets a new address and key.",
     "custom": "On that computer, let the server accept connections from the network, and give it a key if it can have one.",
 }
 TYPES = [dict(t, share=SHARE[t["type"]]) for t in TYPES]
@@ -563,7 +563,7 @@ class Connections:
             rank = ("ready", "locked", "empty", "error", "off").index(status)
             if best is None or rank < best:
                 best, e["status"], e["url"], e["trouble"] = rank, status, at.url, wrong
-                e["detail"] = "%s is not running." % row["name"] if status == "off" and row["found"] else detail
+                e["detail"] = "%s is not running." % row["name"] if status == "off" and row["found"] and not wrong else detail
         return e, {k: (row, at, m) for k, (at, m) in ways.items()}
 
     def check(self, only=None):

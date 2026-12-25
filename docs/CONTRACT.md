@@ -165,7 +165,7 @@ Show setup while `setup.done` is false, and let it be opened again later. Every 
 
 1. **Name**, optional. Agents and AGENTS.md use it. Empty means the page says "You" and agents read "the owner".
 2. **Accounts.** One is enough, and none is fine with a local model.
-3. **Local models.** What was found on this Mac, and Add connection.
+3. **Local models.** What was found on this Mac, and two ways to add a connection: to this Mac or to another computer.
 4. **First project.** It needs two agents, and they can be the same kind or the same local model twice.
 
 `POST /api/setup/owner` with `name` (40 characters at most, `""` clears it). `POST /api/setup/done` with `{}`.

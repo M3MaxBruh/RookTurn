@@ -76,7 +76,7 @@ Long sessions can use a lot of your plan or credit. In a project with a director
 
 ## Add local models
 
-Start the server in Ollama, LM Studio or oMLX. RookTurn finds it if it runs on this Mac at its usual address. For anything else, open Settings, then Local models, then Add connection:
+Start the server in Ollama, LM Studio or oMLX. RookTurn finds it if it runs on this Mac at its usual address. For anything else, open Settings, then Local models, and choose This Mac or Another computer:
 
 | | Usual address | Key |
 | --- | --- | --- |
@@ -88,10 +88,40 @@ Start the server in Ollama, LM Studio or oMLX. RookTurn finds it if it runs on t
 
 - The model must support tool calls.
 - Give it plenty of context. Ollama starts with 4k tokens on Macs with less memory, which is too short for this work. See [how to change it](https://docs.ollama.com/context-length).
-- A model on another computer in your own network works too. RookTurn asks first, because your project's files are sent there. Public internet addresses are refused.
 - Local agents can read, search and write files in the project folder. They cannot run commands or go online.
 
 Saved keys go in your Mac's Keychain. TensorFold's keys change with every model, so they are only kept in memory.
+
+### Use a model on another computer
+
+A second Mac or a server at home can run a model for your projects. It joins a team like any other local model: it works on the project folder on this Mac, and RookTurn sends it what it needs.
+
+**1. On the other computer,** load the model and let other computers use it. Most servers only answer their own computer at first:
+
+| | What to switch on there | Usual port |
+| --- | --- | --- |
+| [oMLX](https://github.com/jundot/omlx) | Set an API key in its settings, then set the server's host to `0.0.0.0` | 8000 |
+| [LM Studio](https://lmstudio.ai/docs/developer/core/server/serve-on-network) | Turn on Serve on Local Network in its server settings | 1234 |
+| [Ollama](https://docs.ollama.com/faq#how-can-i-expose-ollama-on-my-network) | Set `OLLAMA_HOST` to `0.0.0.0:11434` and restart it. On a Mac: `launchctl setenv OLLAMA_HOST "0.0.0.0:11434"` | 11434 |
+
+Ollama has no key, so everyone on your network can then use it. On a Mac, the computer's name is at the bottom of System Settings, General, Sharing. It ends in `.local`.
+
+**2. On this Mac,** open Settings, then Local models, and choose Another computer. Add agent offers Connect another computer too. Choose the server, enter an address such as `http://mac-mini.local:8000`, add the key if there is one, and click Test. RookTurn asks before it connects, because your project's files are sent there. When the test works, paste the key again and save.
+
+**3. If macOS asks** whether RookTurn may find devices on your local network, choose Allow and test again.
+
+Then choose the model in Add agent, where each server shows the computer it runs on. If that computer is asleep or off, its agent shows as unavailable and comes back by itself; its open work goes back to the team.
+
+RookTurn needs the address of the model server itself. That you can use the model in another app does not mean this Mac can reach it: some apps log in to the other computer and use the model there.
+
+| It says | Look at |
+| --- | --- |
+| Check network access | System Settings, Privacy & Security, Local Network: RookTurn has to be on. Is the other computer on, and in the same network? |
+| Check the computer name | The spelling, and the same setting. The computer's number, such as `192.168.1.20`, works as well |
+| Check server sharing | The computer answers, the model server does not. Is it running, with the port you entered, and open to other computers? |
+| May be asleep | Wake it. To keep a Mac available, turn off automatic sleep in its settings |
+
+With `http`, others on the network could read what is sent, so use it only on a network you trust, or give the server a certificate and use `https`. Public internet addresses are refused.
 
 ## Start a project
 
