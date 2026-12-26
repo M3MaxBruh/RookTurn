@@ -905,8 +905,8 @@ class Board:
 
     def meant_for(self, d, agent, m):
         """In a pair both see everything. In a team a member gets what is to it, from it and to everyone, and the director also what the
-        owner said to a member and what a member told the owner."""
-        return not d or agent in (m["sender"], m["recipient"]) or m["recipient"] in ("all", "") or (agent == d and "owner" in (m["sender"], m["recipient"]))
+        owner said to a member and what a member told the owner. Also what this agent has to answer for one that was removed."""
+        return not d or agent in (m["sender"], m["recipient"], m["asks"]) or m["recipient"] in ("all", "") or (agent == d and "owner" in (m["sender"], m["recipient"]))
 
     def recent(self, pid, agent, said="", hide=()):
         """(the latest messages meant for this agent, how many others were sent since the first of them, how many earlier ones were meant for it)
@@ -921,7 +921,7 @@ class Board:
         mine = [m for m in rows if m["id"] in ids and (len(m["body"]) < 40 or m["body"] not in said)]
         pick = [m for m in mine if m["kind"] != "tell"][:most]
         pick += [m for m in mine if m["kind"] == "tell" and (not pick or m["id"] > pick[-1]["id"])][:most // 2]
-        pick += [m for m in mine if m["sender"] == "owner" and m["recipient"] in (agent, "all") and not ANSWER.match(m["body"])][:6] + [m for m in mine if self.handed(agent, m)][:1]
+        pick += [m for m in mine if m["sender"] == "owner" and (m["recipient"] in (agent, "all") or m["asks"] == agent) and not ANSWER.match(m["body"])][:6] + [m for m in mine if self.handed(agent, m)][:1]
         known = {m["id"] for m in mine if m["sender"] == "owner" and m["body"] in hide}      # each still takes a place, or older messages would come in for them
         mine, pick = len(mine) - len(known), sorted({m["id"]: m for m in pick if m["id"] not in known}.values(), key=lambda m: m["id"])
         others = [m for m in rows if m["id"] not in ids and (not pick or m["id"] > pick[0]["id"])]

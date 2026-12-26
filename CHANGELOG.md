@@ -7,6 +7,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 - **Create a vault for this project**: a folder of notes inside the project's own folder. Agents look there before they search the internet, and write down what the next one needs, so a fresh agent knows its way soon. Choose it for a new project, or add it later with **Add a vault to this project**: then the agents first fill it with what the project has taught so far.
 - The notes are ordinary Markdown files. **Open vault** shows them in Obsidian if you have it, or in Finder. Git leaves the folder out unless you want it in.
 - Projects without a vault stay as they are, and their agents are told nothing about it.
+- If an agent is removed before it answers you, the one that answers instead can now look up your whole message.
 
 ## 0.7.0
 

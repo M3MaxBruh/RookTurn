@@ -70,6 +70,11 @@ class Answers(B.Flow):
     def test_a_removed_agent_leaves_its_answer_to_the_director(self):
         b, pid = self.board(*TEAM); num = self.write(b, pid, "codex"); b.drain(pid, "codex"); b.drain(pid, "claude"); b.remove_agent(pid, "codex", "claude"); r = self.reply(b, num); self.assertEqual((r["by"], r["state"]), ("claude", "waiting")); self.assertTrue(any("to Codex, who is no longer here: How far are you?" in m for m in b.drain(pid, "claude")))
 
+    def test_who_answers_for_a_removed_agent_can_read_the_message(self):
+        """It was sent to someone else, so the board pointed to it and then refused to show it."""
+        b, pid = self.board("claude", "codex", "claude", "gemini"); long = "Look at the map. " * 40 + "And tell me when."; num = self.write(b, pid, "codex", long); b.remove_agent(pid, "codex", "claude"); b.drain(pid, "claude"); b.appoint(pid, "claude-2"); line = b.owed_line(pid, "claude"); self.assertIn('show ["M%d"]' % num, line); self.assertNotIn("tell me when", line)
+        self.assertIn(long, b.status(pid, "claude", show=["M%d" % num])); [b.say(pid, "claude-2", "note %d" % i, "claude", "work") for i in range(20)]; self.assertIn(long, b.status(pid, "claude", True)); self.assertIn("M%d" % num, b.status(pid, "claude", show=["messages"])); self.assertIn("no M%d here" % num, self.refused(lambda: b.status(pid, "gemini", show=["M%d" % num])))
+
     # ---------- in the middle of its work
     def hook(self, b, kind, pid, agent, **d): return S.Handler.hook(types.SimpleNamespace(board=b), kind, pid, agent, d)
     def test_claude_reads_it_beside_the_result_of_a_step(self):
