@@ -586,14 +586,14 @@ def peer(conn):
 
 
 class Door:
-    """Takes answers from one program only: the app's own window.
+    """Takes answers, and the orders of an update, from one program only: the app's own window.
 
     macOS says which program is at the other end. It is asked again after the answer, so that nobody can connect, answer and
     then turn into the app. The window is told the port, and answers only if that is where its page came from, so that it
     cannot be pointed at a page of someone else's.
     """
-    def __init__(self, path, program, port, answer):
-        self.path, self.program, self.port, self.answer = str(path), program, port, answer
+    def __init__(self, path, program, port, answer, update=None):
+        self.path, self.program, self.port, self.answer, self.update = str(path), program, port, answer, update
         os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
         os.chmod(os.path.dirname(self.path), 0o700)
         if os.path.exists(self.path):
@@ -634,6 +634,8 @@ class Door:
                 d = json.loads(got)
                 if d.get("once") != once or peer(c) != who:
                     return
+                if self.update and "update" in d:      # an update of the app, see updates.py
+                    return c.sendall(json.dumps(self.update(d)).encode() + b"\n")
                 pid, num = int(d["project"]), int(d["num"])
                 ok, error = self.answer(pid, num, d.get("answer"), d.get("mark"))
                 c.sendall(json.dumps({"project": pid, "num": num, "ok": ok, "error": error}).encode() + b"\n")

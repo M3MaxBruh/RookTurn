@@ -17,7 +17,7 @@ class Window(B.Flow):
     file, ask, screen, waits, one, said, settled = (Approvals.__dict__[n] for n in ("file", "ask", "screen", "waits", "one", "said", "settled"))
     def setUp(self):
         os.environ["BOARD_WINDOW"] = "/nowhere"; self.addCleanup(os.environ.pop, "BOARD_WINDOW", None); Hidden.setUp(self); self.srv.kill(); self.srv.wait()
-        self.program = Path(self.tmp) / "window"; root = B.APP.parent; (Path(self.tmp) / "app.json").write_text((B.APP / "app.json").read_text()); subprocess.run(["/usr/bin/xcrun", "swiftc", "-Onone", "-swift-version", "5", "-parse-as-library", "-D", "TESTING", "-o", str(self.program), str(root / "src/Dashboard.swift"), str(root / "tests/window.swift")], check=True, capture_output=True, env=dict(os.environ, TMPDIR=self.tmp)); self.env["BOARD_WINDOW"] = str(self.program); self.boot()
+        self.program = Path(self.tmp) / "window"; root = B.APP.parent; (Path(self.tmp) / "app.json").write_text((B.APP / "app.json").read_text()); subprocess.run(["/usr/bin/xcrun", "swiftc", "-Onone", "-swift-version", "5", "-parse-as-library", "-D", "TESTING", "-o", str(self.program), str(root / "src/Dashboard.swift"), str(root / "src/Updates.swift"), str(root / "tests/window.swift")], check=True, capture_output=True, env=dict(os.environ, TMPDIR=self.tmp)); self.env["BOARD_WINDOW"] = str(self.program); self.boot()
     def stop(self):
         if hasattr(self, "w"): self.w.kill(); self.w.wait(); self.w.stdin.close(); self.w.stdout.close()
         Hidden.stop(self)

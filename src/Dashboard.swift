@@ -40,16 +40,17 @@ func ours(_ said: [String: Any]?) -> Bool {
     return said["app"] as? String == id && said["build"] as? Int == build
 }
 
-/// Where the board takes answers to approvals. Only this program may use it.
-let answersPath = (testing["BOARD_DATA"] ?? NSHomeDirectory() + "/Library/Application Support/" + (about["data_folder"] as? String ?? "Dashboard")) + "/run/answers.sock"
+let dataFolder = testing["BOARD_DATA"] ?? NSHomeDirectory() + "/Library/Application Support/" + (about["data_folder"] as? String ?? "Dashboard")
+/// Where the board takes answers to approvals, and the orders of an update. Only this program may use it.
+let answersPath = dataFolder + "/run/answers.sock"
 
 /// Hands one answer to the board over its private socket, and returns what the board said. Nil if it could not be delivered.
 /// The board says first which port it serves. If the page on show came from another one, it is not the board's page, so nothing is sent.
-func deliver(_ answer: [String: Any]) -> [String: Any]? {
+func deliver(_ answer: [String: Any], wait: Int = 20) -> [String: Any]? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return nil }
     defer { close(fd) }
-    var limit = timeval(tv_sec: 20, tv_usec: 0), one: Int32 = 1
+    var limit = timeval(tv_sec: wait, tv_usec: 0), one: Int32 = 1
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
     var at = sockaddr_un()
@@ -89,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var looking = false
     var leaving = false         // the app is quitting, or asking whether to
     var wait: NSPanel?
+    let updates = Updater()
+    var replaced = false        // a new version is in this app's place, and opens as soon as this one is gone
 
     /// Set this early, so a click that opens the app is delivered too.
     func applicationWillFinishLaunching(_ note: Notification) {
@@ -111,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "dashboard")
         config.userContentController.add(self, name: "approval")
+        config.userContentController.add(self, name: "update")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -134,8 +138,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if !testCopy { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge]) { _, _ in } }
         // Without this, macOS slows the timer while the window is hidden and alerts arrive late.
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Watching for alerts")
-        startBoard()
+        startUpdates()
         timer = Timer.scheduledTimer(timeInterval: 2, target: self, selector: #selector(poll), userInfo: nil, repeats: true)
+    }
+
+    /// Starts the board too, unless a new version that waits is put in place first.
+    func startUpdates() {
+        updates.changed = { view in
+            guard self.web.url != nil, let data = try? JSONSerialization.data(withJSONObject: view), let text = String(data: data, encoding: .utf8) else { return }
+            self.web.evaluateJavaScript("window.updateChanged?.(\(text))", completionHandler: nil)
+        }
+        updates.startBoard = { self.startBoard() }
+        updates.leave = { self.replaced = true; NSApp.terminate(nil) }
+        updates.busy = { self.busy($0) }
+        updates.show = { url in if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { self.openOutside(url) } }
+        updates.alert = { title, body in
+            let content = UNMutableNotificationContent()
+            (content.title, content.body) = (title, body)
+            if !testCopy { UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "update", content: content, trigger: nil)) }
+        }
+        updates.start { self.startBoard() }
     }
 
     // MARK: The board
@@ -166,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             DispatchQueue.main.async {
                 self.starting = false
                 if failure.isEmpty {
-                    if self.web.url == nil { self.load() }
+                    if self.web.url == nil { self.load() } else if !self.web.isLoading { self.updates.shown() }
                 } else {
                     self.tell("The dashboard could not start", failure)
                 }
@@ -259,7 +281,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
     }
 
-    func webView(_ view: WKWebView, didFinish nav: WKNavigation!) { openWanted() }
+    func webView(_ view: WKWebView, didFinish nav: WKNavigation!) {
+        openWanted()
+        updates.changed(updates.view)
+        updates.shown()
+    }
 
     // MARK: Page
 
@@ -267,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let from = message.frameInfo.securityOrigin
         guard message.frameInfo.isMainFrame, from.host == boardURL.host, from.port == boardURL.port else { return }
         if message.name == "approval" { return approve(message.body) }
+        if message.name == "update" { return updates.handle(message.body) }
         guard message.name == "dashboard" else { return }
         if let theme = (message.body as? [String: Any])?["theme"] as? String { return dress(theme) }
         guard message.body as? String == "choose-folder" else { return }
@@ -336,6 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     /// Quitting ends every agent this app started. It asks first, unless nothing runs or the person is logging out.
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        if replaced { return .terminateNow }
         if leaving { return .terminateCancel }
         leaving = true
         let event = NSAppleEventManager.shared().currentAppleEvent
@@ -419,7 +447,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         _ = sent.wait(timeout: .now() + 4)
     }
 
-    func tell(_ title: String, _ text: String) {
+    /// Replaced only in tests.
+    lazy var tell: (String, String) -> Void = { title, text in
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
@@ -483,6 +512,7 @@ enum Main {
     static let delegate = AppDelegate()     // NSApplication only borrows its delegate, so keep it here
 
     static func main() {
+        Updater.withoutWindow()
         let app = NSApplication.shared
         app.delegate = delegate
         app.setActivationPolicy(.regular)

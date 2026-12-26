@@ -34,6 +34,7 @@ import hidden  # noqa: E402
 import local_server  # noqa: E402
 import shell  # noqa: E402
 import terminals  # noqa: E402
+import updates  # noqa: E402
 import vault  # noqa: E402
 
 APP = Path(__file__).resolve().parent
@@ -185,6 +186,7 @@ CREATE TABLE IF NOT EXISTS connections(
 
 class Board:
     def __init__(self, path):
+        self.path = Path(path)
         self.db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
@@ -210,6 +212,7 @@ class Board:
         self.catalog = catalog.Catalog(None, load_config)      # models and effort levels; main gives it the connections and accounts
         self.router = None    # openrouter.py, set by main
         self.usage = None     # usage.py, set by main
+        self.updates = updates.Updates(self, BoardError)
         self.paused_at, self.resuming = {}, set()
         self.on_team = lambda: None      # called when a team changes, so local agents start and stop
 
@@ -387,6 +390,8 @@ class Board:
         """(ids of the agents to bring back, why not)"""
         if pid in self.closing:
             return [], CLOSING
+        if self.updates.stopping():
+            return [], updates.STOPS
         if self.project(pid)["stop"]:
             return [], REFRESHING if self.project(pid)["refresh"] else PAUSED
         return self.gone(pid)
@@ -1633,6 +1638,8 @@ class Board:
         """Why the agents cannot start again with an empty context now, or None."""
         if p["id"] in self.closing:
             return CLOSING
+        if self.updates.stopping():
+            return updates.STOPS
         if p["stop"]:
             return REFRESHING if p["refresh"] else "Work is paused. Resume it and choose a fresh start."
         return None if any(a["kind"] != "local" for a in self.team(p["id"])) else "Local models keep no conversation, so there is nothing to refresh."
@@ -2157,7 +2164,7 @@ class Board:
                         "looks": [{k: x[k] for k in ("num", "asker", "agent", "task", "created", "started")} for x in self.looks(pid)],
                         "todos": todos, "decisions": decisions, "errands": errands, "approvals": waiting, "settled": settled,
                         "messages": [self.message_view(m) for m in self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)]})
-        return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
+        return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "update": self.updates.view(), "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
                 "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "openrouter": self.router.snapshot() if self.router else None, "usage": self.usage.snapshot() if self.usage else {"on": False, "sources": {}}, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
 
 
@@ -2421,6 +2428,7 @@ def launch(board, p, ids, cfg, pick_up=False):
     team = board.team(p["id"])
     if board.quitting:
         raise BoardError(QUITTING)
+    board.updates.refuse()
     check_folder(p)
     try:
         for a in team:
@@ -2466,6 +2474,7 @@ def same_as_seen(board, back, seen):
 
 def restore(board, pid, agent=None, pick_up=False, seen=None, paused=False):
     """Bring back the agents this project had: all that are offline, or just one. paused: also those the owner's pause closed, since it ends now."""
+    board.updates.refuse()
     cfg, p = load_config(), board.project(pid)
     board.until_closed(pid)
     gone, why = (board.gone if paused else board.restorable)(pid) if pid not in board.closing else ([], CLOSING)
@@ -2492,6 +2501,7 @@ def resume(board, pid, choice=None, seen=None, said=None):
     pick_up = picks_up(choice or "pick_up")
     if not board.project(pid)["stop"]:
         return 0
+    board.updates.refuse()
     board.resuming.add(pid)      # those that are still open stay so
     try:
         board.until_closed(pid)
@@ -2621,6 +2631,7 @@ def check_folder(p):
 
 
 def start_project(board, folder, goal, choices, boss=None, notes=False):
+    board.updates.refuse()
     folder = os.path.expanduser(str(folder or "").strip())
     if not os.path.isabs(folder) or "\0" in folder or not os.path.isdir(folder):
         raise BoardError("Choose a folder that exists.")
@@ -3209,6 +3220,7 @@ class Handler(BaseHTTPRequestHandler):
             elif act == "reopen":
                 restore(b, pid, d.get("agent"), picks_up(d.get("conversation")), d.get("seen"))
             elif act == "add-agent":
+                b.updates.refuse()
                 cfg = load_config()
                 check_folder(b.project(pid))
                 aid = b.add_agent(pid, d)
@@ -3332,18 +3344,8 @@ def window_program():
     return os.environ.get("BOARD_WINDOW")      # for the tests
 
 
-def main():
-    DATA.mkdir(parents=True, exist_ok=True)
-    if "--background" in sys.argv:      # outlive the app launcher
-        if os.fork():
-            os._exit(0)
-        os.setsid()
-    try:
-        srv = local_server.LocalServer(("127.0.0.1", PORT), Handler)
-    except OSError:
-        sys.exit("Port %d is in use." % PORT)
-    b = Handler.board = Board(DATA / "board.db")
-
+def parts(b):
+    """Gives the board what it needs beside its file. Nothing starts to work by this. Returns what to call when something of it changed."""
     def models_changed():
         with b.cond:
             b.changed()
@@ -3356,6 +3358,40 @@ def main():
     b.router = openrouter.OpenRouter(b, keychain_name(), load_config, DATA / "openrouter", models_changed, lambda: b.accounts.status["codex"] == "missing", b.uses_openrouter)
     b.catalog.models, b.catalog.who, b.catalog.router = b.models, b.accounts, b.router
     b.usage = usage.Usage(b, load_config, DATA / "usage", b.accounts, b.router, models_changed)
+    b.updates.resume, b.updates.end_all = resume, end_all
+    return models_changed
+
+
+def try_out(source):
+    """Before an update is put in place, the new version has to open a copy of the board and build the page's state from it. It opens no port and starts nothing."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    if Path(source).exists():
+        old, new = sqlite3.connect(str(source)), sqlite3.connect(str(DATA / "board.db"))
+        old.backup(new)
+        old.close()
+        new.close()
+    b = Board(DATA / "board.db")
+    parts(b)
+    with b.cond:
+        json.dumps(b.snapshot())
+    print(json.dumps({"app": ABOUT["id"], "build": VERSION}))
+
+
+def main():
+    if "--try" in sys.argv:
+        return try_out(sys.argv[sys.argv.index("--try") + 1])
+    DATA.mkdir(parents=True, exist_ok=True)
+    if "--background" in sys.argv:      # outlive the app launcher
+        if os.fork():
+            os._exit(0)
+        os.setsid()
+    try:
+        srv = local_server.LocalServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        sys.exit("Port %d is in use." % PORT)
+    b = Handler.board = Board(DATA / "board.db")
+
+    models_changed = parts(b)
     threading.Thread(target=b.usage.watch, daemon=True).start()
     threading.Thread(target=b.router.watch, daemon=True).start()
     threading.Thread(target=b.accounts.watch, daemon=True).start()
@@ -3369,7 +3405,7 @@ def main():
             return bool(b.one("SELECT 1 x FROM projects p JOIN agents a ON a.project=p.id WHERE p.id=? AND p.archived=0 AND a.id=? AND a.removed IS NULL", pid, agent))
     b.hidden.find_again(wanted)
     try:
-        threading.Thread(target=approvals.Door(DATA / "run" / "answers.sock", window_program(), PORT, b.approvals.answer).serve, daemon=True).start()
+        threading.Thread(target=approvals.Door(DATA / "run" / "answers.sock", window_program(), PORT, b.approvals.answer, b.updates.order).serve, daemon=True).start()
     except OSError as e:      # such as a data folder with too long a path: requests show, and are answered in the agents' windows
         print("Approvals cannot be answered in the app: %s" % e, file=sys.stderr)
     if not os.environ.get("BOARD_NO_LOCAL_AGENTS"):
@@ -3402,6 +3438,7 @@ def main():
             try:
                 with b.cond:
                     now, again = b.to_close(), b.to_reopen()
+                    b.updates.tick()
             except Exception as e:      # the others get their own try
                 print("Paused agents could not be looked at: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
                 continue

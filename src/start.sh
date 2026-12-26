@@ -14,8 +14,10 @@ running() { health | grep -qF "\"app\": \"$ID\"" }
 up() { health | grep -qF "\"app\": \"$ID\", \"build\": $BUILD," }
 ready() { [[ $1 == --open ]] && /usr/bin/open "$URL"; exit 0 }
 
-up && ready $1
-if running; then      # another build of this app is running: swap it for this one
+if [[ $1 == --try ]]; then      # only tries a new version on a copy of the board, see Updates.swift
+  [[ -n $BOARD_DATA && -n $2 ]] || exit 1
+elif up; then ready $1
+elif running; then      # another build of this app is running: swap it for this one
   /usr/bin/curl -q --noproxy '*' -s -m 3 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' -d '{}' "$URL/api/quit" >/dev/null
   for i in {1..25}; do running || break; sleep 0.2; done
 fi
@@ -27,6 +29,7 @@ if [[ -z $PY ]]; then
   /usr/bin/xcode-select -p >/dev/null 2>&1 || { echo "It needs Python 3.9 or later. Type xcode-select --install in Terminal to get it from Apple, then try again."; exit 1 }
   PY=/usr/bin/python3
 fi
+[[ $1 == --try ]] && { PYTHONDONTWRITEBYTECODE=1 exec "$PY" "$RES/server.py" --try "$2" }
 PYTHONDONTWRITEBYTECODE=1 "$PY" "$RES/server.py" --background >"$LOG" 2>&1 </dev/null
 for i in {1..50}; do up && ready $1; sleep 0.2; done
 tail -c 400 "$LOG"

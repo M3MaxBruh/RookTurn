@@ -8,7 +8,7 @@ cd "${0:A:h}/../tests" || exit 1
 setopt extended_glob; zmodload zsh/parameter zsh/zselect
 export PYTHONDONTWRITEBYTECODE=1
 OUT="$(mktemp -d)" && [[ -n $OUT && -d $OUT ]] || { echo "No temporary folder could be made, so no test was run."; exit 1 }
-mkdir "$OUT/t" && export TMPDIR="$OUT/t"      # what a test leaves goes with it, also when its server was ended by force
+mkdir "$OUT/t" && export TMPDIR="$OUT/t" BOARD_TEST_SHARED="$OUT/t"      # what a test leaves goes with it, also when its server was ended by force
 port=${TEST_BASE:-48200}; jobs=${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}; began=$SECONDS
 one() {      # file, class and test: runs it and says how it went, in one piece, since others do the same at this moment
   python3 -W ignore limit.py "${TEST_LIMIT:-180}" $1 $2.$3 >"$OUT/$3" 2>&1 && touch "$OUT/$3.ok"
