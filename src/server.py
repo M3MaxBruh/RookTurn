@@ -2806,8 +2806,10 @@ def end_all(board):
 
         def close(pid, group):
             try:
-                for r in terminals.close(DATA / "launch", pid, group, DATA / "run"):
-                    if r["result"] == "still_open":
+                for s, r in zip(group, terminals.close(DATA / "launch", pid, group, DATA / "run")):
+                    if r["detail"] == terminals.CHANGED and not terminals.exists(s["pid"]):
+                        ours.discard((pid, r["agent"]))      # it ended by itself just before it was asked. If it stays connected all the same, that is told below
+                    elif r["result"] == "still_open":
                         errors[(pid, r["agent"])] = r["detail"]
             except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
                 for s in group:
@@ -2836,8 +2838,7 @@ def end_all(board):
                 pid = p["id"]
                 for a in board.team(pid):
                     aid, why = a["id"], ""
-                    here = [s for s in now[pid][0] if s["agent"] == aid]      # one that ended by itself before it was asked is gone too, whatever was said about it then
-                    if here and (pid, aid) in errors or any(s["use"] == "agent" for s in here):
+                    if (pid, aid) in errors or any(s["agent"] == aid and s["use"] == "agent" for s in now[pid][0]):
                         why = errors.get((pid, aid)) or "It was asked to end but is still running."
                     elif board.connected(pid, aid) and a["kind"] != "local" and (pid, aid) not in ours:
                         why = "It is connected, but not from a terminal %s can recognise. Close it yourself." % APP_NAME
