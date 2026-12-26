@@ -651,7 +651,40 @@ function projectControls(p){
     ${p.goal?`<p class="info preserve">${esc(p.goal)}</p>`:""}
     <button data-give="open" ${p.can.open_board?"":"disabled"}>Open the board</button>
     ${!p.can.open_board?`<p class="sub">${esc(p.why.open_board)}</p>`:""}
+    <div class="refreshOption">
+      <button id="refreshAgents" ${p.can.refresh?"":'disabled aria-describedby="refreshWhy"'}>${icon("restore")}Refresh all agents</button>
+      ${p.can.refresh?"":`<p class="sub" id="refreshWhy">${esc(p.why.refresh)}</p>`}
+    </div>
     <button class="danger" id="remove" ${p.closing?"disabled":""}>${p.closing?"Ending sessions…":"Remove from board…"}</button>`);
+}
+function askRefresh(p){
+  if(!p.can.refresh)return;
+  sheet("Refresh all agents?",`<div class="stack" id="refreshPlan">
+    <div class="refreshProject row">${icon("folder")}<strong>${esc(p.name)}</strong></div>
+    <p id="refreshEffect">Each agent finishes its current To Do, closes and comes back automatically with a fresh conversation.</p>
+    <div class="refreshFacts" id="refreshFacts">
+      <p>${icon("check")}<span><strong>Stays on the board</strong>To Dos, messages and decisions.</span></p>
+      <p>${icon("newPage")}<span><strong>Agents forget</strong>Anything they know only from their earlier conversations.</span></p>
+    </div>
+    ${roster(p).some(g=>g.kind==="local")?'<p class="sub">Local models stay open. They already start each turn fresh.</p>':""}
+    <p class="sub" id="refreshChanged" role="status" hidden></p>
+    <div class="actions"><button data-close>Cancel</button>
+      <button id="confirmRefresh" class="primary" aria-describedby="refreshEffect refreshFacts">${icon("restore")}Refresh all agents</button>
+    </div>
+  </div>`);
+  $("#refreshPlan")._roster=JSON.stringify(p.roster);
+  $("#refreshPlan [data-close]").focus({preventScroll:true});
+}
+function refreshReady(p){
+  const plan=$("#refreshPlan");
+  const changed=plan._roster!==JSON.stringify(p.roster);
+  const reason=!p.can.refresh?p.why.refresh:changed?"The team changed. Check the agents before refreshing.":"";
+  const hint=$("#refreshChanged");
+  hint.hidden=!reason;
+  if(hint.textContent!==reason)hint.textContent=reason;
+  const ready=p.can.refresh&&!changed&&!$("#sheet")._busy;
+  $("#confirmRefresh").disabled=!ready;
+  return ready;
 }
 function windowCount(n){
   return n+(n===1?" window":" windows");
@@ -751,7 +784,7 @@ function agentControls(p) {
     <p>${esc(description(p,g))}</p><p class="sub">${esc(agentDescription(g))}</p>${g.provider?`<p class="sub">${esc(server?sourceName(server):providerName(g.provider))} · ${esc(g.model)}</p>`:""}</div></div>
     ${g.role==="director"?guide:""}
     ${review?`<div class="reviewQuestion"><strong>R${review.num} · Read-only review for ${esc(label(p,review.asker))}</strong><p class="preserve">${esc(review.task)}</p></div>`:""}
-    ${!p.closing&&g.can.reopen?(p.stop?openForReply(g):`<button data-reopen="${id}">${icon("restore")} Reconnect agent</button>`):""}
+    ${!p.closing&&!p.refresh&&g.can.reopen?(p.stop?openForReply(g):`<button data-reopen="${id}">${icon("restore")} Reconnect agent</button>`):""}
     ${g.can.show?showAgent(p.id,g.id,g.shown):""}
     ${g.state==="failed"&&g.can.use_window?`<button data-window="${id}">Start in a Terminal window</button>`:""}
     ${g.provider?'<button data-prefs="2">Local model settings</button>':""}
@@ -1061,6 +1094,7 @@ function updateAdd(p){
 }
 function summary(p) {
   if(p.closing)return "Ending sessions…";
+  if(p.refresh)return "Refreshing agents";
   if(p.stopped) return "Paused";
   if(p.stop) return "Pausing";
   const g=active(p);
@@ -1092,10 +1126,10 @@ function restoreButtons(p){
   one.title=p.why.restore||"Reopen and connect "+gone.map(g=>g.label).join(", ");
   $("#addAgent").classList.toggle("primary",one.hidden);
   const stop=$("#stop");
-  put(stop,resuming===p.id?icon("clock")+"Resuming…":p.stop?icon("play")+"Resume work":icon("pause")+"Pause work");
+  put(stop,resuming===p.id?icon("clock")+"Resuming…":p.refresh?icon("x")+"Stop refresh":p.stop?icon("play")+"Resume work":icon("pause")+"Pause work");
   stop.classList.toggle("resume",p.stop);
   stop.disabled=restoring||p.closing;
-  stop.title=p.stop?"Resume this project":"Let agents finish their current work, then close them";
+  stop.title=p.refresh?"Stop refreshing and resume earlier conversations where available":p.stop?"Resume this project":"Let agents finish their current work, then close them";
 }
 // Reconnect one agent, one project or all projects with one decision.
 function openForReply(g){
@@ -1151,7 +1185,7 @@ async function restore(all,agent,resume=false){
   const origin=document.activeElement;
   const project=pick, controls=agent&&$("#agentControls");
   const reply=agent&&cur().stop;
-  if(reply&&!cur().agents[agent]?.can.reopen)return;
+  if(reply&&(cur().refresh||!cur().agents[agent]?.can.reopen))return;
   if(all)$("#sidebar").close();
   const targets=()=>reconnectList(all,project,agent,resume);
   const list=targets();
@@ -1159,11 +1193,18 @@ async function restore(all,agent,resume=false){
   restoring=true;
   restoreButtons(cur());
   try{
+    // Stop refresh applies to the whole team, including agents still closing.
+    // There was no conversation picker, so there is no snapshot to validate.
+    if(resume&&cur().refresh){
+      resuming=project;restoreButtons(cur());
+      await act("stop",{on:false,conversation:"pick_up"},project);
+      return;
+    }
     let conversation=reply||!list.length?"pick_up":"fresh";
     if(!reply&&list.some(a=>a.resume)){
       conversation=await askReconnect(list,resume);
       if(!conversation||!$("#lost").hidden)return;
-      if(pick!==project||resume&&!cur()?.stop||JSON.stringify(targets())!==JSON.stringify(list)){
+      if(pick!==project||resume&&(!cur()?.stop||cur().refresh)||JSON.stringify(targets())!==JSON.stringify(list)){
         toast("The agents or their conversations changed. Choose "+(resume?"Resume work":"Reconnect")+" again to review them.");
         return;
       }
@@ -1237,7 +1278,7 @@ function statusText(p,g) {
   if(g.state==="idle")return "Needs help";
   if(g.state==="offline")return "Offline";
   if(g.state==="starting")return "Starting";
-  if(p.stopped)return "Paused";
+  if(p.stopped)return p.refresh?"Refreshing":"Paused";
   return p.turn===g.id?"In control":g.state==="listening"?"Listening":"Working";
 }
 function description(p,g) {
@@ -1254,7 +1295,7 @@ function description(p,g) {
   if(p.phase==="planning" && p.turn===g.id && p.planners.includes(g.id))return "Writing plan "+Math.min(g.plans+1,3)+" of 3";
   if(p.phase==="planning" && p.planners.includes(g.id))return g.plans+" of 3 plans sent";
   if(p.phase==="planning")return "Waiting for planning to finish";
-  if(p.stop)return "Work paused";
+  if(p.stop)return p.refresh?"Refreshing agents":"Work paused";
   if(p.turn===g.id)return "Has the board";
   if(p.turn==="open")return "Board open";
   return "Waiting for a turn";
@@ -1267,20 +1308,25 @@ function pauseSummary(p){
   if(!p.stop)return;
   const team=roster(p), count=state=>team.filter(g=>g.pause?.state===state).length;
   const here=count("here"), left=count("closed");
-  const text=p.stopped?
+  const progress=[["finishing","finishing"],["opening","opening to reply"],["closing","closing"],["closed","closed"],["here","staying open"]]
+    .map(([state,label])=>count(state)?count(state)+" "+label:"").filter(Boolean).join(" · ");
+  const text=p.refresh?
+    (p.stopped?"Restarting agents with fresh conversations…":"Agents restart automatically.\n"+progress):
+    p.stopped?
     (here?left+" closed · "+here+" staying open. No work is running.":"All agents are closed and use no tokens.")+" Your board is saved.":
-    [["finishing","finishing"],["opening","opening to reply"],["closing","closing"],["closed","closed"],["here","staying open"]]
-      .map(([state,label])=>count(state)?count(state)+" "+label:"").filter(Boolean).join(" · ");
+    progress;
   const status=$("#pauseText");
   if(status.textContent!==text)status.textContent=text;
-  bar.classList.toggle("settled",p.stopped);
+  bar.classList.toggle("settled",p.stopped&&!p.refresh);
+  bar.classList.toggle("refreshing",!!p.refresh);
+  put($("#pauseMark"),icon(p.refresh?"restore":"pause"));
   $("#closeAll").hidden=p.closing||!team.some(canInterrupt);
 }
 function grace(p){
   const hint=$("#grace"), seconds=Math.ceil((p.closes_at||0)-Date.now()/1000);
   hint.hidden=seconds<=0||p.stopped;
   if(!hint.hidden){
-    const text="Resume within "+seconds+"s to keep agents open.";
+    const text=(p.refresh?"Stop":"Resume")+" within "+seconds+"s to keep agents open.";
     if(hint.textContent!==text)hint.textContent=text;
   }
 }
@@ -1354,7 +1400,7 @@ function faces(p) {
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
     const show=g.can.show?showAgent(p.id,g.id,g.shown):"";
     const close=pause&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
-    const answer=pause&&!p.closing&&g.can.reopen?openForReply(g):"";
+    const answer=pause&&!p.refresh&&!p.closing&&g.can.reopen?openForReply(g):"";
     const tools=pause&&(show||close||answer)?`<div class="pauseActions row">${show}${close}${answer}</div>`:show;
     const progress=pause?`<span class="pauseDetail ${g.attention?"attention":""}"><i class="dot"></i><span>${esc(g.state==="failed"?"Start failed · ":"")}${esc(pause.text)}</span></span>`:
       `<span class="row"><span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
@@ -1545,7 +1591,7 @@ function search(show){
 // For Everyone, only the agent responsible for replying may need to open.
 // In a pair with no holder the server picks whoever is connected at delivery.
 function replyTarget(p,to){
-  if(!p.stop||p.closing||!to)return "";
+  if(!p.stop||p.refresh||p.closing||!to)return "";
   const mayOpen=g=>g.kind!=="local"&&(closed(g)||g.pause?.state==="closing");
   const id=to==="all"?p.director||p.turn:to;
   if(p.agents[id])return mayOpen(p.agents[id])?id:"";
@@ -1561,6 +1607,9 @@ function compose(p){
     recipient!=="all"?"":
     p.director?"Everyone gets this note, which uses more tokens. The director replies.":
     p.roster.includes(p.turn)?"Both agents get this note. The agent in control replies.":"Both agents get this note. One replies.";
+  if(p.refresh&&!missing&&(recipient==="all"||closed(p.agents[recipient])||p.agents[recipient].pause?.state==="closing")){
+    notice.textContent+=(notice.textContent?" ":"")+"Closed agents get your note when they restart.";
+  }
   notice.hidden=!notice.textContent;notice.classList.toggle("invalid",missing);
   const target=replyTarget(p,recipient), check=$("#openToReply");
   const key=target?[p.id,recipient,target].join(":"):"";
@@ -1818,6 +1867,7 @@ function render(){
   $("#addAgent").title=p.why.add_agent||"Add an agent to this project";
   if($("#sheet").open){
     if($("#projectControls"))projectControls(p);
+    if($("#refreshPlan"))refreshReady(p);
     agentControls(p);updateAdd(p);
     const form=$("#taskForm");
     if(form){
@@ -1832,11 +1882,12 @@ function render(){
   $("#name").title=$("#name").textContent=p.name;
   $("#path").title=$("#path").textContent=p.path;
   const phase=$("#phase");
-  phase.textContent=p.stopped?"Paused":p.stop?"Pausing":p.phase==="planning"?"Planning":p.turn==="open"?"Board open":"Working";
+  phase.textContent=p.refresh?"Refreshing":p.stopped?"Paused":p.stop?"Pausing":p.phase==="planning"?"Planning":p.turn==="open"?"Board open":"Working";
   if(p.phase!=="planning"&&!p.stop&&active(p))phase.textContent=label(p,p.turn)+" in control";
   if(p.closing)phase.textContent="Ending sessions…";
   phase.title=phase.textContent;
   phase.classList.toggle("paused",p.stop);
+  phase.classList.toggle("refreshing",!!p.refresh);
   if(changed){$("#search").value="";$("#searchBar").hidden=true;$("#find").setAttribute("aria-expanded","false")}
   pauseSummary(p);faces(p);reviews(p);tasks(p);recipients(p,changed);conversation(p);inbox();
   if(changed){fitNote();jump();$("#inboxBody").scrollTop=0;$("#inboxBody .error").hidden=true}
@@ -1921,6 +1972,12 @@ document.addEventListener("click",async e=>{
   else if(d.removeAgent)removeAgent(p,d.removeAgent);
   else if(d.tasks){if($(".cols.focus"))$("#wide").click();filter=d.tasks;$("#sheet").close();tasks(p);$("#taskScroll").scrollTop=0}
   else if(b.id==="more")projectSheet(p);
+  else if(b.id==="refreshAgents")askRefresh(p);
+  else if(b.id==="confirmRefresh"&&refreshReady(p)){
+    b.disabled=true;
+    await sheetAction("refresh");
+    if($("#sheet").open&&$("#refreshPlan")&&cur())refreshReady(cur());
+  }
   else if(b.id==="stop"){
     if(p.stop)return restore(false,null,true);
     const focused=document.activeElement===b;
@@ -2145,6 +2202,12 @@ main{display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:var(--gap);padd
 #pauseBar{gap:12px;min-height:40px;padding:5px 10px 5px 13px;margin-bottom:11px;color:var(--amber);background:var(--cream);border:1px solid var(--goldLine);border-radius:12px;font-size:13px;font-weight:550}
 #pauseBar.settled{color:var(--muted);background:var(--surface);border-color:var(--line)}
 #pauseBar.settled svg{color:var(--accentUI)}
+.turn.refreshing,#pauseBar.refreshing{color:var(--accentUI);background:var(--tint);border-color:var(--line)}
+#pauseBar.refreshing button{border-color:var(--line)}
+@media(max-width:1190px){
+  #pauseBar.refreshing:has(#grace:not([hidden])) #pauseText{white-space:pre-line}
+}
+#pauseMark{display:flex;flex:none}
 #pauseBar svg{width:15px}
 #grace{font-size:12px;font-weight:480;font-variant-numeric:tabular-nums}
 #pauseBar button,.pauseActions button{min-height:28px;font-size:12px;padding:4px 9px;border-radius:8px;color:var(--ink);white-space:nowrap}
@@ -2273,6 +2336,18 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
 .stack .muted{color:var(--muted);font-weight:400}
 .error{padding:10px 12px;border-radius:9px;color:var(--red);background:var(--dangerFill);overflow-wrap:anywhere;font-size:13px;margin-top:12px}
 .info{background:var(--soft);padding:13px;border-radius:11px;max-height:35vh;overflow:auto}
+.refreshOption button{width:100%}
+.refreshOption button:enabled,.refreshProject{color:var(--accentUI)}
+.refreshOption button:enabled:hover{background:var(--tint);border-color:var(--accentUI)}
+#refreshWhy{margin-top:6px}
+.refreshProject{overflow-wrap:anywhere;font-size:13px}
+.refreshFacts{border:1px solid var(--line);background:var(--soft);padding:13px;border-radius:12px}
+.refreshFacts p{display:flex;gap:10px;font-size:13px;color:var(--muted)}
+.refreshFacts strong{display:block;color:var(--ink);margin-bottom:2px}
+.refreshFacts svg{color:var(--accentUI)}
+.refreshFacts p+p{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.refreshFacts p+p svg{color:var(--amber)}
+#refreshChanged{color:var(--amber)}
 /* Conversations belong to individual agents, even when the choice covers several projects. */
 #reconnect{width:min(586px,94vw);max-height:94vh;padding:23px}
 #reconnect header{margin-bottom:16px;align-items:flex-start}
@@ -2984,7 +3059,8 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
     <button class="icon" id="more" title="Project details and controls" aria-label="Project details and controls" data-icon="more"></button>
   </div>
   <section id="team" aria-label="Control and clocks">
-    <div class="row" id="pauseBar" data-icon="pause" hidden>
+    <div class="row" id="pauseBar" hidden>
+      <span id="pauseMark"></span>
       <p class="grow" id="pauseText" role="status"></p>
       <span id="grace" hidden></span>
       <button id="closeAll" aria-haspopup="dialog" hidden>Close all now</button>
