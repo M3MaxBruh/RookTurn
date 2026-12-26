@@ -743,6 +743,151 @@ The app finds a window by the launch script its shell runs, never by title. It n
 
 `tools/try.py` opens the built app with made-up projects and stand-in agents. `tools/dev.sh --agents` runs all of this with invisible stand-in windows and agents.
 
+## Updates
+
+**Planned for 0.10.0. Nothing of this is built yet.** It puts code on other people's Macs, so everything that is not clearly right ends with the app that is there now.
+
+In short: once a day the app reads one small signed file on GitHub. A new version is only named, unless **Autoupdate** is on; then it is also downloaded and checked. Nothing is put in place while an agent runs. The person clicks, work stops as with Pause work, the app
+exchanges itself in one step, opens again, and the agents come back. If the new version does not start, the one before comes back by itself.
+
+**Who does what.** The Mac window does all of it: it looks, downloads, checks and exchanges. `server.py` only stops the work and starts it again, and takes that from the window alone, over the private socket that approvals use. There is no HTTP path for any of it and no board tool.
+
+### Finding a new version
+
+- One address, in `app.json` as `updates`: `https://github.com/ACCOUNT/REPOSITORY/releases`. The window reads `ADDRESS/latest/download/update.json`, GitHub's permanent link to a file of the newest release. That is a web link, not GitHub's API, whose limit is 60 requests an hour for each internet address.
+- One rule for opening, midnight and wake: **if there was no successful look today, look.** It is asked when the app opens, when the Mac wakes, and every few minutes. After midnight it waits 1 to 10 minutes, so that not every Mac asks in the same second. Opening the app twice a day looks once.
+- No network, no release, a limit, or an answer that is not understood: try again in an hour. The corner stays quiet; Settings says when it last worked.
+- The request says `User-Agent: RookTurn` and nothing else about the app or the Mac: no version, no id, no cookies, no language. GitHub sees the internet address, as with any visit. `https` only, also after a redirect, and at most 64 KB. Where GitHub sends a download is not documented, so the host is not checked. The signature protects, not the host.
+
+### What a release is
+
+Two files. `update.json`, one file so that it cannot be half old and half new:
+
+    {"signed": "<base64 of the text below>", "signatures": [{"key": "main", "signature": "<base64>"}]}
+
+    {"format": 1, "app": "local.rookturn.app", "version": "0.10.1", "build": 90, "macos": "13.0", "date": "2027-01-10",
+     "file": "RookTurn-0.10.1.zip", "size": 2600000, "sha256": "...", "notes": [{"version": "0.10.1", "text": "..."}]}
+
+- `RookTurn-0.10.1.zip` holds the app for both processor types. It is read from `ADDRESS/download/v0.10.1/`, never from an address named in the file.
+- `notes` are the parts of CHANGELOG.md for this and earlier versions, as many as fit in 20,000 characters, so someone who skipped two versions can read all three. They are plain text. Show them as text, never as HTML.
+- The signature is ECDSA with P-256 and SHA-256, over the line `RookTurn update 1` followed by the signed text. CryptoKit checks it in the window. P-256, because it is what the Secure Enclave of a Mac can sign with.
+- `app.json` has two public keys, `main` and `reserve`. One valid signature is enough. A release can bring new keys for the ones after it.
+- `app.json` also says `"release": true`, which only the release tool writes. An app without it was built by its user, perhaps from changed source, and is never replaced.
+
+### The private keys
+
+- **main** is made in the Secure Enclave of the maintainer's Mac and cannot be read out, not even by its owner. Each signature asks for Touch ID or the Mac's password. What is on the disk is a block that only that Mac can use.
+- A program can ask for a signature, and only a person can give it. So the maintainer touches only when they have just started a release themselves, and the release tool first shows version, build and SHA-256.
+- **reserve** is for the day the Mac is lost, broken or erased, because main is gone then. It is made once, put into a file with a strong password, kept away from the Mac, and never used otherwise. It signs one release, which brings a new pair.
+- Both lost: nobody can be updated. People download the next version by hand. One key stolen: the thief also needs the GitHub account. The other key then signs a release without the stolen one.
+- GitHub's own lock is used too: immutable releases, whose files and tag cannot be changed after publishing.
+
+### What is accepted
+
+In this order, and the first thing that is wrong ends it:
+
+1. The signature is valid, `format` is known, `app` is our bundle id.
+2. `version` and `build` are both higher than here. An old signed release can never be put in place. The macOS here is new enough.
+3. The download has exactly `size` bytes, else it is stopped, and exactly that SHA-256.
+4. It is unpacked into a new folder that only this person can open. In it is one app and nothing else: plain files and folders, no links. The window program is there for this Mac's processor.
+5. `Info.plist` and `app.json` name the same id, version and build, and `release` is true. `codesign --verify --strict` passes, with the hardened runtime.
+6. **It is tried before anything is touched.** The new app is started twice with `--try`, without a window, a port or an agent: its window program says that it runs here, and its server opens a copy of the board and builds the page's state from it.
+
+Downloaded files wait in the data folder, where any program of this person can write. So what waits there is the zip and `update.json`, and all six steps are done again at the moment of the exchange.
+
+### Putting it in place
+
+1. **The question**, on the page: `Pause all workers and install update?` After the yes it is first downloaded and checked, and only then is anyone stopped, so a bad download costs no work.
+2. **Work stops.** The window tells the server `begin`. It writes down which projects have an agent running and are not paused, and the choice of conversations, in one step with pausing them. Agents finish as with Pause work, and `close-now` does not wait. Projects that were paused stay paused, also afterwards. While a project is being refreshed or removed, the update waits. Resume work and Reconnect are refused meanwhile; `cancel` calls it off, and everything it paused goes on.
+3. **When all are closed**, the window ends what is left with `end-all`. If an agent cannot be closed, nothing is exchanged: the page names it and offers to try again or to call it off. Nothing is forced.
+4. The server saves a copy of the board and stops.
+5. **The exchange** is one step: `renamex_np` with `RENAME_SWAP` puts the new app in place and the old one where the new one was. There is no moment without an app, also if the power goes. Where a disk cannot do that, the app is not replaced.
+6. The old app's program, from where it is now, waits until the window is gone and opens the new app. If that does not say within 90 seconds that its window shows the board, it is asked to quit, the two are exchanged back, and the old app opens.
+7. **The agents come back** once the window has said `started`: exactly the projects that were written down, with the choice from Settings. A conversation that cannot be opened starts fresh, as always. This also holds if the old app came back.
+
+- If the Mac goes down in between, what was written down is in the board. The next opening within an hour carries on. Later nothing starts by itself: the projects are paused, and a message says why. **Resume work** brings them back.
+- The version before stays in the data folder until the next update. There is no button for it. The board's copy is only for help by hand: putting it back would lose what was written since. Every version has to be able to open the board of the one after it, which is tried before each release.
+- A version that did not start is not offered by Autoupdate again. A click can try it once more.
+
+**With Autoupdate on**, steps 1 to 6 of the checks are done quietly in the night. Then the corner says `Restart to update`, and one alert says so once for each version. Nothing opens by itself and nothing is repeated. If the app is quit first, the new version is put in place at the next opening, before any agent runs, and
+without a question: nobody is at work then. If agents are still running, as after a crash, it asks.
+
+**Not replaced, only named, with a link to the release:** an app without `release`; one whose folder this person cannot write to; one that runs from a temporary place, as macOS does with an app that was never moved after its download; another disk format.
+
+### What macOS allows
+
+| | what is known | from |
+| --- | --- | --- |
+| **App Management** (macOS 13 and later) | Apps of the same Team ID may change each other. For anything else macOS "will block the modification and notify the user". Our app is signed ad hoc and has no Team ID. **Whether such an app may replace itself is not documented.** No report either way was found | Apple: WWDC22 session 10096, NSUpdateSecurityPolicy |
+| Quarantine, Gatekeeper | An app that is not sandboxed and does not ask for it gets no quarantine mark on what it downloads, so Gatekeeper does not look at an update. The first download with a browser has the mark, and macOS warns about it, as it does today | reports, not Apple |
+| Permissions | macOS cannot tell that a new build of an ad hoc signed app is the same app. So it may ask again for folders, Terminal and the local network, as after each update by hand. An agent may wait for that | Apple's developer forum, 795739 |
+| Secure Enclave without a certificate | CryptoKit needs no entitlement for it, and a public tool, age-plugin-se, works that way. That the chip itself insists on the finger, whichever program asks, is likely but was not found in writing | age-plugin-se, forum 786171 |
+
+**If App Management refuses the exchange**, nothing has changed: the old app opens the board again, the agents come back, and the page says `macOS did not let RookTurn replace itself`, with **Show in Finder** for the new app, to drag it by hand. Allowing it in System Settings is not suggested as a cure: that permission would probably be gone with the next build.
+
+Two short trials come before anything is built, both with a throwaway app and a yes from the person at the Mac, because macOS may show something: whether an ad hoc signed app in Applications can exchange itself, and what is asked again afterwards; and whether a second program can use a key's file without a finger.
+
+### What the page gets
+
+Only in the app's window. A browser is never told and shows nothing. The window calls `updateChanged(u)` when the page has loaded and at each change:
+
+    {"version": "0.10.0", "state": "available", "new": "0.10.1", "date": "2027-01-10", "text": "Update available", "why": "", "notes": [{"version": "0.10.1", "text": "..."}],
+     "auto": false, "restart": "pick_up", "looked": 1799000000.0, "problem": "", "can": {"install": true, "cancel": false, "close_now": false}}
+
+| `state` | `text`, in the corner above Local models | what a click does |
+| --- | --- | --- |
+| `current` | nothing | |
+| `available` | Update available | asks, then downloads and goes on |
+| `by_hand` | Update available | opens the release in the browser. `why` says why it cannot be installed from here |
+| `downloading` | Downloading update | |
+| `ready` | Restart to update | asks |
+| `stopping` | Waiting for agents | shows who is not done, with Close now and Not now |
+| `stuck` | An agent could not be closed | `why` names it. Try again or Not now |
+| `installing` | Installing update | the app closes in a moment |
+| `failed` | Update could not be installed | `why`, and Try again |
+| `blocked` | macOS stopped the update | `why`, and Show in Finder |
+| `undone` | 0.10.1 did not start, 0.10.0 is back | `why`, and Dismiss |
+| `updated` | Updated to 0.10.1 | the notes, and Dismiss |
+
+- The circled i beside it shows `notes`. The question is `Pause all workers and install update?`, or `Install update?` when nobody runs, with **Not now** beside it.
+- While it is `stopping`, `state.update` of the board says how far it is, for the page and for a browser: `{"projects": [1, 4]}`, else `null`. Each agent's own `pause` has the rest.
+- `looked` is the last look that worked, `problem` why the last one did not. Both are for Settings only.
+
+The page sends one message at a time to `window.webkit.messageHandlers.update`, and the window takes it only from the board's page:
+`{"do": "install"}`, `"cancel"`, `"close_now"`, `"look"`, `"show"` (the release, or the new app in Finder), `"dismiss"`, `{"do": "auto", "on": true}`, `{"do": "restart", "with": "pick_up"}` or `"fresh"`.
+
+**Settings:** **Autoupdate**, off at first. **Updates restart by loading previous conversations** or **Updates restart by loading fresh workers**, the first one at first. The day of the last look, with **Look now**. They are kept by the window, not by the board, because everything in the board can be changed over HTTP.
+`"updates": false` in config.json ends every look, also the daily one. Then the corner stays empty.
+
+**Samples:** one for each state, `update-available` and so on, `update-long` with notes of three versions, and `update-browser`, which gets nothing.
+
+### Agents and updates
+
+- No tool, no HTTP path and no file of the board starts an update, changes a setting of it or names an address. The server takes `begin`, `close-now`, `cancel` and `started` only from the window's program, checked as for approvals. What an agent writes cannot press a button on the page.
+- The address and the keys are part of the app. For tests they can be replaced only in a program that was compiled for tests; no variable or argument does it in a real one.
+- **What this does not stop:** a program that runs as this person can already change the app in Applications, or the window's settings, and could after this. Through the update itself it could at worst bring in a newer version that we signed.
+
+### What the documents have to say
+
+- **README:** what the switch does; that without it the app still looks once a day; what GitHub sees and how to end it; that macOS may ask for permissions again; where the version before is. Installing a finished version, beside building it.
+- **SECURITY.md:** a part about updates: what is signed, what is checked, what happens if a key or the account is stolen, and the limits above.
+- **The welcome screen:** one line, before the first look: "RookTurn looks on GitHub once a day for a new version."
+
+### How it is tested
+
+- A stand-in for GitHub on a port of this Mac, and keys made in memory for each run. The programs are compiled for tests, with an id of their own, in a folder of the test's own as their "Applications". Never the real address, `/Applications`, or the port of an app in use. A test first proves that its program refuses to touch anything outside its folder.
+- Finding: no network, no release, half an answer, too much, a redirect to `http`, midnight, wake, a clock set back, what the request reveals.
+- Accepting: each of the six steps with exactly one thing wrong, an older signed release, the other app's file, a link in the zip, a file changed while it waits.
+- Exchanging: a disk without that step, no right to write, macOS refusing, the power gone at each step (the program is ended there and opened again), a new version that ends at once, one that hangs, and back.
+- Agents: finishing, Close now, one that cannot be closed, paused before, called off, both choices, a conversation that is gone, after more than an hour.
+- Doors: each of the messages over HTTP, from a page elsewhere, from another program on the socket, from a browser.
+- No window opens for these. The whole way with the real window, from one version to the next and back, is tried once before the first release, as a copy marked TEST.
+
+### Left out on purpose
+
+Updates of parts only, choosing older versions, test versions, asking for a password, counting users, installing while the app is quitting (the next opening does it), installing for all users of a Mac, and Sparkle: it would be a framework inside a window that lets no other code in.
+A certificate of Apple's would end the warning at the first download and perhaps the repeated permissions. It costs money each year and shows a person's name to everyone.
+
 ## The window's theme
 
 The page posts `{theme: "dark" | "light" | "auto"}` to `window.webkit.messageHandlers.dashboard` when it loads and when the choice changes. The title bar and
