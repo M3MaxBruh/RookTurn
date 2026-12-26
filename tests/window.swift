@@ -78,6 +78,7 @@ enum Test {
         add("pids", String(getpid()))
         if has("ends-at-once") { exit(3) }
         if has("hangs") { while true { sleep(60) } }
+        if has("mute") { app.updates.told = true }      // its board runs, but it never says that its window shows it
         app.busy = { add("said", $0 ?? "done") }
         app.tell = { add("said", $0 + ": " + $1) }
         app.startUpdates()

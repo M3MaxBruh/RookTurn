@@ -19,7 +19,9 @@ Allow and Deny work as in the app's own window. http://127.0.0.1:47720/?browser 
 """
 # Stands in for the Mac window, which is the only thing that can answer in the real app.
 WINDOW = """<script>window.webkit = {messageHandlers: {approval: {postMessage: async m => {
-  const r = await fetch("/preview/answer", {method: "POST", headers: {"X-Board": "1"}, body: JSON.stringify(m)}); window.approvalAnswered?.(await r.json()) }}}}</script>"""
+  const r = await fetch("/preview/answer", {method: "POST", headers: {"X-Board": "1"}, body: JSON.stringify(m)}); window.approvalAnswered?.(await r.json()) }},
+  update: {postMessage: async m => { await fetch("/preview/update", {method: "POST", headers: {"X-Board": "1"}, body: JSON.stringify(m)}) }}}};
+  addEventListener("load", () => { let last; const look = async () => { try { const t = await (await fetch("/preview/update")).text(); if (t !== last) { last = t; window.updateChanged?.(JSON.parse(t)) } } catch {} setTimeout(look, 300) }; look() })</script>"""
 import errno
 import html
 import json
@@ -67,7 +69,7 @@ class Sample:
 
     def show(self, name, first=None, file=None):
         with self.cond:
-            self.name, self.file = name, file
+            self.name, self.file, self.update = name, file, samples.update(name)
             self.state = json.loads(file.read_text(encoding="utf-8")) if file else samples.build(name, first)
             self.next, self.allowed = 1 + max([int(c["id"][1:]) for c in self.state.get("connections", []) if c["id"][1:].isdigit()] or [0]), set()
             for p in self.state.get("projects", []):
@@ -244,6 +246,41 @@ class Sample:
         self.state["connections"] = [new if x["id"] == id else x for x in self.state["connections"]] + ([] if c else [new])
         return {"ok": True, "id": id, "url": new["url"], "detail": r["detail"]}
 
+    def updating(self, d):
+        """What the window does with the page's messages about updates. With a click it goes through all steps."""
+        what, u = d.get("do"), self.update
+        def to(name, seconds=0, then=None, **more):
+            def go():
+                if self.update and self.update["state"] == was["state"]:
+                    keep = {k: was[k] for k in ("auto", "restart", "looked")}
+                    self.update = samples.update("update-" + name, **dict(keep, **more))
+                    self.state["update"] = {"projects": [p["id"] for p in self.state["projects"][:1]]} if name in ("stopping", "stuck") else None
+                    p = next(iter(self.state["projects"]), None)
+                    if p and p["stop"] != (name in ("stopping", "stuck", "installing")):      # the agents stop for it, and come back
+                        self.post("/api/act/stop", {"project": p["id"], "on": not p["stop"]})
+                    if then:
+                        then()
+                    self.changed()
+            was = self.update
+            self.after(seconds, go) if seconds else go()
+        if not u:
+            return
+        if what == "install" and u["can"]["install"]:
+            steps = lambda: to("stopping", 2, lambda: to("installing", 6, lambda: to("updated", 3)))
+            to("stopping", then=lambda: to("installing", 5, lambda: to("updated", 3))) if u["state"] in ("ready", "stuck") else to("downloading", then=steps)
+        elif what == "cancel" and u["can"]["cancel"]:
+            to("available")
+        elif what == "close_now" and u["can"]["close_now"]:
+            to("installing", then=lambda: to("updated", 3))
+        elif what == "look" and u["on"]:
+            self.update = dict(u, looked=time.time(), problem="")
+        elif what == "dismiss" and u["state"] in ("updated", "undone", "failed", "blocked"):
+            to("current" if u["state"] == "updated" else "available")
+        elif what == "auto" and isinstance(d.get("on"), bool):
+            to("ready", 0, auto=True) if d["on"] and u["state"] == "available" else to("available", auto=False) if not d["on"] and u["state"] == "ready" else setattr(self, "update", dict(u, auto=d["on"]))
+        elif what == "restart" and d.get("with") in ("pick_up", "fresh"):
+            self.update = dict(u, restart=d["with"])
+
     def post(self, path, d):
         s = self.state
         if path == "/api/setup/owner":
@@ -262,6 +299,8 @@ class Sample:
             s["usage"] = samples.usage((self.name if self.name != "usage-off" else "usage") if d["on"] else "usage-off")
         elif path == "/preview/answer":
             return self.answer(d)
+        elif path == "/preview/update":
+            self.updating(d)
         elif path == "/api/act/note":      # it is read after two seconds and answered after five more
             p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
             body, to = str(d.get("body") or "").strip(), d.get("to")
@@ -455,12 +494,15 @@ class Handler(BaseHTTPRequestHandler):
         s, parts = self.sample, self.path.strip("/").split("/")
         if self.path in ("/", "/?browser"):
             page = PAGE.read_text(encoding="utf-8").replace("{{name}}", NAME)
-            return self.send(200, page.replace("<head>", "<head>" + WINDOW, 1) if self.path == "/" else page, "text/html")
+            return self.send(200, page.replace("<head>", "<head>" + WINDOW, 1) if self.path == "/" and s.update else page, "text/html")
         if self.path == "/samples":
             return self.send(200, index(), "text/html")
         if parts[0] == "sample" and len(parts) == 3 and parts[1] in samples.SAMPLES:
             s.show(parts[1], parts[2] == "first")
             return self.send(302, b"", Location="/")
+        if self.path == "/preview/update":
+            with s.cond:
+                return self.send(200, s.update)
         if self.path == "/api/state":
             with s.cond:
                 return self.send(200, s.state)

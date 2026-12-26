@@ -1,8 +1,10 @@
 {
   "name": "RookTurn",
   "id": "local.rookturn.app",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "build": 1,
   "port": 47715,
-  "data_folder": "RookTurn"
+  "data_folder": "RookTurn",
+  "updates": "https://github.com/M3MaxBruh/RookTurn/releases",
+  "update_keys": {}
 }

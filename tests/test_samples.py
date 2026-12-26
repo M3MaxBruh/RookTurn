@@ -52,6 +52,14 @@ class Samples(unittest.TestCase):
         self.assertEqual(seen, set(re.findall(r"^\| `(\w+)` \|", part, re.M)) - {"state"}); self.assertEqual({a["usage"] for a in samples.build("usage", False)["projects"][0]["agents"].values()}, {"claude", "codex", "gemini", "grok", "openrouter", "openrouter_free", None})
         s = preview.Sample("usage"); self.assertTrue(s.state["usage"]["on"]); s.post("/api/setup/usage", {"on": False}); self.assertEqual(s.state["usage"], {"on": False, "sources": {}}); s.post("/api/setup/usage", {"on": True}); self.assertEqual(s.state["usage"]["sources"]["claude"]["text"], "58%"); self.assertRaises(preview.Refused, s.post, "/api/setup/usage", {})
 
+    def test_updates(self):
+        part = CONTRACT.split("### What the page gets")[1].split("\n### ")[0]; rows = dict(re.findall(r"^\| `(\w+)` \| ([^|]+?) \|", part, re.M)); rows.pop("state"); swift = (ROOT / "src/Updates.swift").read_text(encoding="utf-8")
+        views = {n: samples.update(n) for n in samples.SAMPLES if n.startswith("update-")}; self.assertEqual({v["state"] for v in views.values() if v}, set(rows)); self.assertEqual(samples.UPDATE_TEXTS, dict(rows, current="")); self.assertIsNone(views["update-browser"])
+        said = swift.split("return [\"on\": on")[1].split("]]")[0]; fields = {"on"} | set(re.findall(r'"(\w+)": ', said.split('"can"')[0])) | {"can"}; [self.assertEqual(set(v), fields) for v in views.values() if v]; self.assertLessEqual(fields, set(re.findall(r'"(\w+)":', part)))
+        for text in set(rows.values()) - {"nothing", rows["undone"], rows["updated"]}: self.assertIn('"%s"' % text, swift)
+        for word in ("install", "cancel", "close_now", "look", "show", "dismiss", "auto", "restart"): self.assertIn('case "%s"' % word, swift); self.assertIn(word, part)
+        s = preview.Sample("update-ready", False); s.post("/preview/update", {"do": "auto", "on": False}); self.assertEqual((s.update["state"], s.update["auto"]), ("available", False)); s.post("/preview/update", {"do": "auto", "on": True}); s.post("/preview/update", {"do": "install"}); self.assertEqual((s.update["state"], s.state["update"], s.state["projects"][0]["stop"]), ("stopping", {"projects": [1]}, True)); s.post("/preview/update", {"do": "cancel"}); self.assertEqual((s.update["state"], s.state["update"], s.state["projects"][0]["stop"]), ("available", None, False))
+
     def test_the_built_app_gets_every_part(self):
         listed = (ROOT / "build.sh").read_text(encoding="utf-8")
         for f in (ROOT / "src").glob("*.py"): self.assertIn(f.name, listed)

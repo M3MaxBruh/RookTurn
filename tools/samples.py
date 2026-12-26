@@ -298,6 +298,45 @@ SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("usage-failed", "The tools gave no numbers", ""),
     ("usage-off", "Switched off in Settings", "The cards show nothing. Switch it on."))})
 PAUSES = ("pausing", "pausing-unheard", "paused", "refreshing")
+SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
+    ("update-current", "No new version", "Settings, with Autoupdate and Look now."),
+    ("update-available", "A new version, named in the corner", "Look at the notes, then install it: it goes through every step. Not now calls it off."),
+    ("update-long", "Someone skipped versions: the notes of three, one of them very long", "The notes are plain text. Nothing in them may turn into a tag."),
+    ("update-by-hand", "A new version that cannot be installed from here", "A click opens the release."),
+    ("update-downloading", "It is being downloaded and checked", "It stays like this."),
+    ("update-ready", "Autoupdate has it ready", "It waits for the restart."),
+    ("update-stopping", "Agents finish before the update", "Close now, or Not now."),
+    ("update-stuck", "One agent could not be closed", "Try again, or Not now."),
+    ("update-installing", "The app closes in a moment", "It stays like this."),
+    ("update-failed", "The download was damaged", "Try again: it works this time."),
+    ("update-blocked", "macOS did not let the app replace itself", "Show in Finder."),
+    ("update-undone", "The new version did not start, and the one before is back", "Dismiss."),
+    ("update-updated", "The first opening after an update", "The notes, and Dismiss."),
+    ("update-off", "Looking for updates is switched off in config.json", "The corner stays empty, and Settings says so."),
+    ("update-problem", "GitHub could not be reached", "Only Settings says so."),
+    ("update-browser", "A plain browser while agents are stopped for an update", "The page is told nothing about versions. Only the board's update field says what goes on."))})
+UPDATE_TEXTS = {"current": "", "available": "Update available", "by_hand": "Update available", "downloading": "Downloading update", "ready": "Restart to update", "stopping": "Waiting for agents", "stuck": "An agent could not be closed",
+                "installing": "Installing update", "failed": "Update could not be installed", "blocked": "macOS stopped the update", "undone": "0.10.1 did not start, 0.10.0 is back", "updated": "Updated to 0.10.1"}
+
+
+def update(name="update-current", **more):
+    """What the app's window tells the page about new versions, as Updates.swift builds it. None: it is not the app's window."""
+    if name == "update-browser":
+        return None
+    state = {"by-hand": "by_hand", "long": "available", "off": "current", "problem": "current"}.get(name[7:], name[7:]) if name.startswith("update-") else "current"
+    why = {"by_hand": "This RookTurn was built on this Mac. Build the new version the same way.", "stopping": "Claude in Harbor Notes: Finishing #12\nCodex in Harbor Notes: Closes in a moment", "stuck": "Codex in Harbor Notes: It was asked to close but is still running",
+           "failed": "The download is damaged or not what was announced, so it was not used.", "blocked": "macOS did not let RookTurn replace itself. Show in Finder has the new version: quit RookTurn, then drag it to Applications.",
+           "undone": "It did not open its window within 90 seconds, so nothing was lost: this is the version from before."}
+    notes = [{"version": "0.10.1", "text": "- **Updates** are found by the app itself.\n- A pause now ends sooner."}]
+    if name == "update-long":
+        notes = [{"version": "0.12.0", "text": "\n".join("- Change number %d, described in a sentence that is long enough to need a second line in a narrow panel." % i for i in range(1, 31))},
+                 {"version": "0.11.0", "text": "- <img src=x onerror=alert(1)> and <b>tags</b> stay text.\n- [A link](https://example.com) too."}, notes[0]]
+    u = {"on": name != "update-off", "version": "0.10.1" if state == "updated" else "0.10.0", "state": state, "new": "", "date": "", "text": UPDATE_TEXTS[state], "why": why.get(state, ""), "notes": [], "auto": state == "ready", "restart": "pick_up",
+         "looked": time.time() - 5 * 3600, "problem": "GitHub could not be reached." if name == "update-problem" else "",
+         "can": {"install": state in ("available", "ready", "failed", "stuck"), "cancel": state in ("stopping", "stuck"), "close_now": state == "stopping"}}
+    if state != "current":
+        u.update(new=notes[0]["version"], date="2027-01-10", notes=notes)
+    return dict(u, **more)
 
 
 def usage(name="usage"):
@@ -388,18 +427,19 @@ def build(name, first=None, base=None):
     """The whole state for one sample. first: show it as the first run, or as Settings on a board in use."""
     state = copy.deepcopy(base) if base else json.loads((ROOT / "docs/state.sample.json").read_text(encoding="utf-8"))
     _, who, conns, _ = SAMPLES[name]
-    first = name != "board" and not name.startswith("usage") and name not in WAITING and name not in AWAY and name not in PAUSES and name not in VAULTS if first is None else first
+    first = name != "board" and not name.startswith("usage") and name not in WAITING and name not in AWAY and name not in PAUSES and name not in VAULTS and not name.startswith("update-") if first is None else first
     state.update(setup={"done": not first, "owner_name": "" if first else "Robin", "rules": "" if first else RULES}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES), openrouter=openrouter(*ROUTER.get(name, ROUTER["openrouter-ready"] if not first else ROUTER["openrouter-none"]))[0])
     if first:
         state["projects"] = []
     state["usage"] = usage(name)
+    state["update"] = {"projects": [p["id"] for p in state["projects"][:1]]} if name in ("update-stopping", "update-stuck", "update-browser") and not first else None
     add_hidden(state, name)
     if name.startswith("usage") and not first:
         every_kind(state)
     if name in AWAY:
         take_away(state, name)
-    if name in PAUSES and not first:
-        pause(state, name)
+    if (name in PAUSES or state["update"]) and not first:
+        pause(state, name if name in PAUSES else "pausing")
     if name in VAULTS and not first:
         give_vault(state["projects"][0], *VAULTS[name])
     return refresh(state)

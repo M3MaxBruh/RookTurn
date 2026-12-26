@@ -127,7 +127,7 @@ class Updates(B.Flow):
     def looks(self, *states):
         n = len(self.views()); self.do("look"); self.assertTrue(until(lambda: len(self.views()) > n, 20)); return self.reaches(*states)
     def here(self): return json.loads((self.place / "Contents/Resources/app.json").read_text())["version"]
-    def runs(self, version): return until(lambda: (self.board() or {}).get("build") == version, 40)
+    def runs(self, version): return until(lambda: ([p.poll() for p in self.opened_here], (self.board() or {}).get("build") == version)[1], 40)
     def polite(self):
         """From now on an agent that has control ends its turn soon after work was paused, which a stand-in does not do by itself."""
         def go():
@@ -228,6 +228,14 @@ class Updates(B.Flow):
     def test_a_new_version_that_hangs(self):
         self.polite(); self.start(); pid = self.new("claude", "codex"); self.release("1.0.1", 101, change=lambda a: (a / "Contents/Resources/hangs").touch()); self.looks("available"); self.do("install"); self.assertEqual(self.reaches("undone", seconds=70)["version"], "1.0.0"); self.assertTrue(until(lambda: self.up(pid), 40)); self.assertEqual(self.here(), "1.0.0")
         hung = self.pids()[1]; self.assertTrue(until(lambda: not subprocess.run(["/bin/kill", "-0", str(hung)], capture_output=True).returncode == 0))      # the one that hung is gone
+
+    def test_a_slow_version_and_a_download_that_fails(self):
+        # its board answers but its window has not said so: nothing is undone
+        self.start(); self.release("1.0.1", 101, change=lambda a: (a / "Contents/Resources/mute").touch()); self.looks("available"); self.do("install"); self.assertTrue(self.runs(101)); time.sleep(8); self.assertEqual((self.here(), self.board()["build"], self.view()["state"], len(self.pids())), ("1.0.1", 101, "updated", 2)); self.do("dismiss")
+        # with Autoupdate, one that cannot be loaded is tried again after an hour, and a bad one only a day later
+        d = self.release("1.0.2", 102); at = "/releases/download/v1.0.2/" + d["file"]; good = self.hub.files.pop(at); self.do("auto", on=True); self.do("look"); self.assertTrue(until(lambda: self.view()["problem"])); v = self.view(); self.assertEqual(v["state"], "available"); n = lambda: len([p for p, _ in self.hub.asked if p == at]); self.assertEqual(n(), 1)
+        now = time.time(); late = lambda t: (self.tell("tick %f" % (now + t)), time.sleep(0.5), n())[2]; self.assertEqual(late(1800), 1); self.hub.files[at] = (200, {}, good[2][:-1] + b"?"); self.assertEqual(late(3700), 2); self.assertTrue(until(lambda: "damaged" in self.view()["problem"])); self.hub.files[at] = good
+        self.assertEqual((late(3700), late(7400)), (2, 2)); self.do("auto", on=True); self.reaches("ready"); self.assertEqual(n(), 3)
 
     def test_the_power_goes(self):
         # while agents are stopped: they come back at the next opening

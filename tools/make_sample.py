@@ -146,7 +146,7 @@ small = {
 }
 state = {"version": 1, "app": {"name": server.ABOUT["name"], "version": server.ABOUT["version"]}, "projects": [big, small],
     "setup": {"done": True, "owner_name": "Robin", "rules": samples.RULES}, "accounts": samples.accounts("ready", "ready", "ready", "ready"), "connections": CONNECTIONS, "connection_types": samples.TYPES,
-    "catalog": CATALOG.snapshot(), "openrouter": samples.openrouter()[0], "usage": samples.usage(), "lean": server.LEAN,
+    "catalog": CATALOG.snapshot(), "openrouter": samples.openrouter()[0], "update": None, "usage": samples.usage(), "lean": server.LEAN,
     "local_agents": {"can": "Read, search and write files in the project folder, and use the board.",
                      "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}}
 Path(__file__).resolve().parent.parent.joinpath("docs/state.sample.json").write_text(json.dumps(state, indent=1) + "\n", encoding="utf-8")

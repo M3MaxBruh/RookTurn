@@ -2,6 +2,14 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.10.0
+
+- **RookTurn finds its own updates.** Once a day it reads one small signed file on GitHub. If there is a newer version, **Update available** appears in the lower left corner, with what is new behind the i.
+- A click asks first. Then the agents finish and close as with Pause work, the new version is put in place, and the agents come back, with their conversations or fresh, as you choose in Settings.
+- **Autoupdate** in Settings, off at first, downloads and checks a new version at night and then waits for you to restart.
+- Each download has to be signed with our key and is tried before it is used. If the new version does not start, the one before comes back by itself.
+- `"updates": false` in config.json ends every look.
+
 ## 0.9.0
 
 - **How much is left of your plan, next to each agent.** For Claude, Codex and Gemini it is the percentage of the weekly limit, in green, yellow or red. The color goes by pace: whether what is left lasts until the limit is reset. If the 5-hour limit is used up, the card shows that.

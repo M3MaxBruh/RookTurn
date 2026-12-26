@@ -149,7 +149,8 @@ final class Updater: NSObject {
     var busy: (String?) -> Void = { _ in }
 
     private(set) var state = "current"
-    private var why = "", problem = "", looking = false, tried = Date.distantPast, gaveUp = 0, told = false, asked = false, timer: Timer?
+    private var why = "", problem = "", looking = false, tried = Date.distantPast, pausedUntil = Date.distantPast, asked = false, timer: Timer?
+    var told = false            // the board knows that this window is open
     private var found: Release?      // the newest one that we signed and that is known here
     private var saved: [String: Any] = [:]      // auto, restart, looked, ready, bad, alerted
 
@@ -205,7 +206,7 @@ final class Updater: NSObject {
         case "auto":
             guard let yes = m["on"] as? Bool else { return }
             save("auto", yes)
-            gaveUp = 0
+            pausedUntil = .distantPast
             if resting { settle() } else { changed(view) }
         case "restart":
             guard let with = m["with"] as? String, ["pick_up", "fresh"].contains(with) else { return }
@@ -238,7 +239,7 @@ final class Updater: NSObject {
                 self.busy("Installing \(self.name) \(f.version)…")
                 self.putInPlace(f) { state, why in
                     self.busy(nil)
-                    self.gaveUp = f.build
+                    self.pausedUntil = Date() + 86_400
                     (self.state, self.why) = (state, why)
                     next()
                 }
@@ -265,8 +266,9 @@ final class Updater: NSObject {
     }
 
     func tick(_ now: Date = Date()) {
-        guard on, resting, !looking, Updater.due(now, looked: Date(timeIntervalSince1970: saved["looked"] as? Double ?? 0), tried: tried, late: late) else { return }
-        look(now)
+        guard on, resting, !looking else { return }
+        if Updater.due(now, looked: Date(timeIntervalSince1970: saved["looked"] as? Double ?? 0), tried: tried, late: late) { return look(now) }
+        if auto, state == "available", pausedUntil != .distantPast, now >= pausedUntil { pausedUntil = .distantPast; rest() }      // the download that failed
     }
 
     func look(_ now: Date = Date()) {
@@ -282,6 +284,7 @@ final class Updater: NSObject {
                     self.save("looked", now.timeIntervalSince1970)
                     if r.build > self.build, r.build >= self.found?.build ?? 0 {      // never back to one that is older than what is known
                         if r.build != self.found?.build, ["failed", "blocked", "undone", "updated"].contains(self.state), self.resting { self.state = "current" }
+                        if r.build != self.found?.build { self.pausedUntil = .distantPast }
                         try? data.write(to: self.named, options: .atomic)
                         self.found = r
                     }
@@ -328,9 +331,8 @@ final class Updater: NSObject {
             return
         }
         now("available")
-        if auto && saved["bad"] as? Int != f.build && gaveUp != f.build {
+        if auto && saved["bad"] as? Int != f.build && Date() >= pausedUntil {      // a bad file is not fetched again and again
             prepare(f) { no in
-                self.gaveUp = no == nil ? 0 : f.build
                 if let no = no { self.problem = no }
                 self.rest()
             }
@@ -347,7 +349,11 @@ final class Updater: NSObject {
         guard files.createFile(atPath: part.path, contents: nil, attributes: [.posixPermissions: 0o600]), let file = try? FileHandle(forWritingTo: part) else { return end("The download could not be saved.") }
         Fetch("\(address)/download/v\(r.version)/\(r.file)", limit: r.size, to: file) { answer in
             try? file.close()
-            if case .failure(let no) = answer { try? self.files.removeItem(at: part); return end(no.why) }
+            if case .failure(let no) = answer {
+                try? self.files.removeItem(at: part)
+                DispatchQueue.main.async { self.pausedUntil = Date() + 3600 }
+                return end(no.why)
+            }
             self.line.async {
                 do {
                     try self.files.moveItem(at: part, to: to)
@@ -356,6 +362,7 @@ final class Updater: NSObject {
                     end(nil)
                 } catch {
                     try? self.files.removeItem(at: to)
+                    DispatchQueue.main.async { self.pausedUntil = Date() + 86_400 }
                     try? self.files.removeItem(at: self.box)
                     end((error as? Refusal)?.why ?? "The download could not be saved.")
                 }
