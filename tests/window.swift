@@ -79,6 +79,10 @@ enum Test {
         if has("ends-at-once") { exit(3) }
         if has("hangs") { while true { sleep(60) } }
         if has("mute") { app.updates.told = true }      // its board runs, but it never says that its window shows it
+        if has("dies") {      // its board comes up, and then the window is gone
+            app.updates.told = true
+            Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in ask("api/health", nil, wait: 1) { if ours($0) { exit(4) } } }
+        }
         app.busy = { add("said", $0 ?? "done") }
         app.tell = { add("said", $0 + ": " + $1) }
         app.startUpdates()

@@ -277,19 +277,20 @@ final class Updater: NSObject {
             let read = answer.flatMap { data in Result { (data, try Release.read(data)) }.mapError { $0 as? Refusal ?? Refusal(why: "The answer from GitHub was not understood.") } }
             DispatchQueue.main.async {
                 self.looking = false
+                guard self.resting else { return self.tried = .distantPast }      // an update is under way: nothing changes beneath it, and the next look comes when it is over
                 switch read {
                 case .failure(let no): self.problem = no.why
                 case .success(let (data, r)):
                     self.problem = ""
                     self.save("looked", now.timeIntervalSince1970)
                     if r.build > self.build, r.build >= self.found?.build ?? 0 {      // never back to one that is older than what is known
-                        if r.build != self.found?.build, ["failed", "blocked", "undone", "updated"].contains(self.state), self.resting { self.state = "current" }
+                        if r.build != self.found?.build, ["failed", "blocked", "undone", "updated"].contains(self.state) { self.state = "current" }
                         if r.build != self.found?.build { self.pausedUntil = .distantPast }
                         try? data.write(to: self.named, options: .atomic)
                         self.found = r
                     }
                 }
-                if self.resting { self.settle() } else { self.changed(self.view) }
+                self.settle()
             }
         }
     }
@@ -337,6 +338,12 @@ final class Updater: NSObject {
                 self.rest()
             }
         }
+    }
+
+    /// A file that was refused is never offered again. The next try fetches it anew.
+    private func discard(_ r: Release) {
+        try? files.removeItem(at: folder.appendingPathComponent(r.file))
+        save("ready", 0)
     }
 
     // MARK: Accepting
@@ -437,10 +444,22 @@ final class Updater: NSObject {
         guard let f = found, newer(f), cannot(f) == nil else { return }
         if state == "stuck" { now("stopping"); return order(["update": "close_now"]) { self.heard($0) } }
         guard ["available", "ready", "failed"].contains(state) else { return }
-        if waits(f) { return begin() }
-        prepare(f) { no in
-            if let no = no { return self.now("failed", no) }
-            self.begin()
+        let load = {
+            self.prepare(f) { no in
+                if let no = no { return self.now("failed", no) }
+                self.begin()
+            }
+        }
+        guard waits(f) else { return load() }
+        now("downloading")
+        line.async {      // it may have waited for days: look at it again before anyone is stopped for it
+            let good = (try? self.accept(f)) != nil
+            try? self.files.removeItem(at: self.box)
+            DispatchQueue.main.async {
+                if good { return self.begin() }
+                self.discard(f)
+                load()
+            }
         }
     }
 
@@ -484,7 +503,7 @@ final class Updater: NSObject {
             if let stuck = said?["stuck"] as? [String] { return self.now("stuck", stuck.joined(separator: "\n")) }
             guard said?["ok"] as? Bool == true else { return self.giveUp(said?["error"] as? String ?? "The board did not answer.") }
             self.line.async {
-                self.stopBoard()
+                self.stop(self.build)
                 DispatchQueue.main.async {
                     self.putInPlace(f) { state, why in      // the board opens again, and the agents come back
                         self.told = false
@@ -496,12 +515,11 @@ final class Updater: NSObject {
         }
     }
 
-    private func stopBoard() {
+    /// Ends the board of that build, if it runs. Agents are not part of it. Not on the main thread of the app.
+    private func stop(_ build: Int) {
+        guard answers(build) else { return }
         let sent = DispatchSemaphore(value: 0)
-        ask("api/health", nil, wait: 5) { found in
-            guard ours(found) else { sent.signal(); return }
-            ask("api/quit", [:], wait: 5) { _ in sent.signal() }
-        }
+        ask("api/quit", [:], wait: 5) { _ in sent.signal() }
         sent.wait()
         for _ in 0..<50 where answers(build) { usleep(200_000) }
     }
@@ -531,7 +549,10 @@ final class Updater: NSObject {
                 try self.accept(r)
                 try? self.files.removeItem(at: self.here)
                 try Updater.write(["from": self.version, "from_build": self.build, "to": r.version, "build": r.build, "place": self.app.path], self.record)
-            } catch { return back("failed", (error as? Refusal)?.why ?? "Its files could not be written.") }
+            } catch {
+                DispatchQueue.main.async { self.discard(r) }
+                return back("failed", (error as? Refusal)?.why ?? "Its files could not be written.")
+            }
             let code = exchange(self.fresh, self.app)
             guard code == 0 else {
                 return back(code == EPERM || code == EACCES ? "blocked" : "failed", code == EPERM || code == EACCES ? "macOS did not let \(self.name) replace itself. Show in Finder has the new version: quit \(self.name), then drag it to Applications." : "The app could not be replaced (\(code)).")
@@ -554,7 +575,7 @@ final class Updater: NSObject {
         guard let place = (last["place"] as? String).map({ URL(fileURLWithPath: $0) }), let new = last["build"] as? Int else { return }
         var end = awake() + 30
         while kill(window, 0) == 0 && awake() < end { usleep(100_000) }
-        let opened = open(place)
+        open(place)
         #if TESTING
         end = awake() + (testing["BOARD_TEST_WATCH"].flatMap(Double.init) ?? 90)
         #else
@@ -562,41 +583,40 @@ final class Updater: NSObject {
         #endif
         let shows = { Updater.read(self.here)["build"] as? Int == new }
         while awake() < end { if shows() { return }; usleep(200_000) }
-        if shows() || answers(new) { return }      // slow, but there: nothing is undone
-        quit(place, opened)
-        if shows() || answers(new) { _ = open(place); return }
+        if shows() || (!windows(place).isEmpty && answers(new)) { return }      // slow, but there: nothing is undone. A board alone is not enough, it goes on without a window
+        quit(place)
+        stop(new)
         try? Updater.write(last.merging(["undone": true]) { $1 }, record)
         if exchange(fresh, place) != 0 { try? Updater.write(last, record) }
-        _ = open(place)
+        open(place)
     }
 
-    #if TESTING      // no Dock, no Launch Services
-    private func open(_ url: URL) -> Process? {
+    /// The running window programs of the app at that place, by where macOS says their file is now.
+    private func windows(_ place: URL) -> [pid_t] {
+        let path = place.appendingPathComponent("Contents/MacOS/\(name)").resolvingSymlinksInPath().path
+        var all = [pid_t](repeating: 0, count: 20_000), buffer = [CChar](repeating: 0, count: 4096)
+        let count = min(all.count, max(0, Int(proc_listallpids(&all, Int32(all.count * MemoryLayout<pid_t>.size)))))
+        return all[..<count].filter { $0 > 0 && $0 != getpid() && proc_pidpath($0, &buffer, UInt32(buffer.count)) > 0 && URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path == path }
+    }
+
+    private func open(_ url: URL) {
+        #if TESTING      // no Dock, no Launch Services
         let p = Process()
         p.executableURL = url.appendingPathComponent("Contents/MacOS/\(name)")
         p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        return (try? p.run()) == nil ? nil : p
-    }
-    private func quit(_ url: URL, _ opened: Process?) {
-        guard let p = opened, p.isRunning else { return }
-        p.terminate()
-        for _ in 0..<20 where p.isRunning { usleep(100_000) }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-    }
-    #else
-    private func open(_ url: URL) -> Process? {
+        try? p.run()
+        #else
         let own = testing.filter { $0.key.hasPrefix("BOARD_") }.flatMap { ["--env", "\($0.key)=\($0.value)"] }      // only a test copy has any
         _ = runs("/usr/bin/open", ["-n"] + own + [url.path], limit: 30)
-        return nil
+        #endif
     }
+
     /// Asks the window that never came up to quit, and ends it if it does not. It has shown nothing, and agents are not part of it.
-    private func quit(_ url: URL, _ opened: Process?) {
-        let its = NSRunningApplication.runningApplications(withBundleIdentifier: about["id"] as? String ?? "").filter { $0.processIdentifier != getpid() && $0.bundleURL?.resolvingSymlinksInPath().path == url.path }
-        its.forEach { $0.terminate() }
-        for _ in 0..<100 where its.contains(where: { !$0.isTerminated }) { usleep(100_000) }
-        its.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
+    private func quit(_ place: URL) {
+        for pid in windows(place) { if let a = NSRunningApplication(processIdentifier: pid) { a.terminate() } else { kill(pid, SIGTERM) } }
+        for _ in 0..<100 where !windows(place).isEmpty { usleep(100_000) }
+        for pid in windows(place) { kill(pid, SIGKILL) }
     }
-    #endif
 
     /// What this program does without a window. Ends the program if it was started for one of these.
     static func withoutWindow() {

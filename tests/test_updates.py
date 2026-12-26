@@ -38,14 +38,14 @@ class Key:
         return {"key": self.name, "signature": base64.b64encode(subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-sign", str(self.file)], input=b"RookTurn update 1\n" + text, check=True, capture_output=True).stdout).decode()}
 
 
-class Hub(http.server.HTTPServer):
+class Hub(http.server.ThreadingHTTPServer):
     """What stands where GitHub is."""
     allow_reuse_address = True
     def __init__(self):
-        self.files, self.asked = {}, []; hub = self
+        self.files, self.asked, self.held = {}, [], {}; hub = self      # held: {path: an event to wait for before answering}
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                hub.asked.append((self.path, dict(self.headers))); code, head, body = hub.files.get(self.path, (404, {}, b"no")); self.send_response(code)
+                hub.asked.append((self.path, dict(self.headers))); code, head, body = hub.files.get(self.path, (404, {}, b"no")); self.path in hub.held and hub.held[self.path].wait(60); self.send_response(code)
                 for k, v in head.items(): self.send_header(k, v)
                 if "Content-Length" not in head and "Close" not in head: self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -221,9 +221,9 @@ class Updates(B.Flow):
         # the board still runs, so somebody may be at work: it asks
         p.kill(); p.wait(); p = self.start(); self.reaches("ready"); self.assertEqual(self.here(), "1.0.0"); self.do("auto", on=False); self.assertEqual(self.reaches("available")["new"], "1.0.2"); self.do("auto", on=True); self.reaches("ready")
         # changed while it waited: not used, and the app opens as it was
-        z = next(self.folder.glob("*.zip")); good = z.read_bytes(); z.write_bytes(good[:-1] + b"?"); p.kill(); p.wait(); self.stop_board(); p = self.start(); v = self.reaches("failed"); self.assertIn("damaged", v["why"]); self.assertEqual(self.here(), "1.0.0")
+        z = next(self.folder.glob("*.zip")); good = z.read_bytes(); z.write_bytes(good[:-1] + b"?"); p.kill(); p.wait(); self.stop_board(); p = self.start(); v = self.reaches("failed"); self.assertIn("damaged", v["why"]); self.assertEqual((self.here(), z.exists()), ("1.0.0", False)); p.kill(); p.wait(); p = self.start(); self.reaches("ready"); self.assertEqual(z.read_bytes(), good)      # it is gone, and was fetched anew
         # nobody is at work: it is put in place before the board starts, once, and without a question
-        z.write_bytes(good); p.kill(); p.wait(); self.stop_board(); self.start(); self.assertTrue(self.runs(102)); v = self.reaches("updated"); self.assertEqual((v["version"], self.here()), ("1.0.2", "1.0.2")); self.assertEqual(len([x for x in self.said() if "is ready" in x]), 2)
+        p.kill(); p.wait(); self.stop_board(); self.start(); self.assertTrue(self.runs(102)); v = self.reaches("updated"); self.assertEqual((v["version"], self.here()), ("1.0.2", "1.0.2")); self.assertEqual(len([x for x in self.said() if "is ready" in x]), 2)
 
     def test_a_new_version_that_hangs(self):
         self.polite(); self.start(); pid = self.new("claude", "codex"); self.release("1.0.1", 101, change=lambda a: (a / "Contents/Resources/hangs").touch()); self.looks("available"); self.do("install"); self.assertEqual(self.reaches("undone", seconds=70)["version"], "1.0.0"); self.assertTrue(until(lambda: self.up(pid), 40)); self.assertEqual(self.here(), "1.0.0")
@@ -236,6 +236,20 @@ class Updates(B.Flow):
         d = self.release("1.0.2", 102); at = "/releases/download/v1.0.2/" + d["file"]; good = self.hub.files.pop(at); self.do("auto", on=True); self.do("look"); self.assertTrue(until(lambda: self.view()["problem"])); v = self.view(); self.assertEqual(v["state"], "available"); n = lambda: len([p for p, _ in self.hub.asked if p == at]); self.assertEqual(n(), 1)
         now = time.time(); late = lambda t: (self.tell("tick %f" % (now + t)), time.sleep(0.5), n())[2]; self.assertEqual(late(1800), 1); self.hub.files[at] = (200, {}, good[2][:-1] + b"?"); self.assertEqual(late(3700), 2); self.assertTrue(until(lambda: "damaged" in self.view()["problem"])); self.hub.files[at] = good
         self.assertEqual((late(3700), late(7400)), (2, 2)); self.do("auto", on=True); self.reaches("ready"); self.assertEqual(n(), 3)
+
+    def test_a_window_that_dies_while_its_board_runs(self):
+        self.polite(); self.start(); pid = self.new("claude", "codex"); self.release("1.0.1", 101, change=lambda a: (a / "Contents/Resources/dies").touch()); self.looks("available"); self.do("install"); self.assertTrue(self.runs(101)); v = self.reaches("undone", seconds=50)
+        self.assertEqual((v["version"], self.here(), self.board()["build"]), ("1.0.0", "1.0.0", 100)); self.assertTrue(until(lambda: self.up(pid), 40), every())
+
+    def test_a_waiting_file_that_went_bad(self):
+        self.start(); pid = self.new("claude", "codex"); d = self.release("1.0.1", 101); at = "/releases/download/v1.0.1/" + d["file"]; good = self.hub.files[at]; self.looks("available"); self.do("auto", on=True); self.reaches("ready"); z = self.folder / d["file"]
+        bad = (200, {}, good[2][:-1] + b"?"); z.write_bytes(bad[2]); self.hub.files[at] = bad; n = len(self.views()); self.do("install"); self.reaches("failed"); self.assertFalse({"stopping", "installing"} & {v["state"] for v in self.views()[n:]}); self.assertEqual((every()[pid]["stop"], z.exists()), (False, False))      # nobody was stopped for it
+        self.do("install"); time.sleep(0.2); self.reaches("failed"); self.assertFalse(every()[pid]["stop"]); self.hub.files[at] = good; self.polite(); self.do("install"); self.assertEqual(self.reaches("updated", seconds=60)["version"], "1.0.1"); self.assertTrue(until(lambda: self.up(pid), 40), every())      # and it gets better by itself
+
+    def test_a_look_that_ends_during_an_update(self):
+        self.start(); pid = self.new("claude", "codex"); self.release("1.0.1", 101); self.looks("available"); known = (self.folder / "update.json").read_bytes(); at = "/releases/latest/download/update.json"; go = self.hub.held[at] = threading.Event(); self.release("1.0.2", 102); n = len(self.hub.asked); self.do("look"); self.assertTrue(until(lambda: len(self.hub.asked) > n))
+        self.do("install"); self.reaches("stopping"); go.set(); time.sleep(1); self.assertEqual((self.view()["new"], self.view()["state"], (self.folder / "update.json").read_bytes()), ("1.0.1", "stopping", known)); self.do("cancel"); self.reaches("available"); self.assertEqual(self.looks("available")["new"], "1.0.2")      # it looks again when nothing is under way
+        self.assertTrue(until(lambda: not every()[pid]["stop"]))
 
     def test_the_power_goes(self):
         # while agents are stopped: they come back at the next opening
