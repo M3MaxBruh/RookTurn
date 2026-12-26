@@ -4,11 +4,13 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 
 ## 0.10.0
 
+The first version on GitHub since 0.6.0. It also has what is listed under 0.7.0 to 0.9.0: Pause work that really closes the agents, Refresh all agents, a vault of notes for a project, directors who plan and review, and how much is left of each plan.
+
 - **You can download the finished app**, for Macs with Apple silicon and with Intel. It is not notarized by Apple, so macOS stops it the first time. The README shows what to click.
 - **RookTurn finds its own updates.** Once a day it reads one small signed file on GitHub. If there is a newer version, **Update available** appears in the lower left corner, with what is new behind the i.
 - A click asks first. Then the agents finish and close as with Pause work, the new version is put in place, and the agents come back, with their conversations or fresh, as you choose in Settings.
 - **Autoupdate** in Settings, off at first, downloads and checks a new version at night and then waits for you to restart.
-- Each download has to be signed with our key and is tried before it is used. If the new version does not start, the one before comes back by itself.
+- Each download has to carry our signature and is tried before it is used. If the new version does not start, the one before comes back by itself.
 - `"updates": false` in config.json ends every look.
 - An app that you built yourself is never replaced. It only tells you about the new version.
 - Fixed: the notice about your message that RookTurn types into a working Codex could stay unsent, if someone took its text out of Codex's window or this Mac was very slow at that moment. It is now sent or typed again.

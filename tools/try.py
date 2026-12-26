@@ -147,6 +147,8 @@ def main(args):
         for name in ("tmp", "Harbor Notes", "Field Guide"):
             (folder / name).mkdir()
         subprocess.run([sys.executable, str(FAKE), "setup", str(folder / "term"), str(folder / "data")], check=True, env=dict(env, FAKE_HIDDEN="1"))
+        c = folder / "data/config.json"
+        c.write_text(json.dumps(dict(json.loads(c.read_text()), updates=False)))      # a test copy asks nobody on the internet
         subprocess.run([sys.executable, __file__, "--fill", str(folder)], check=True, env=env)
         res = APP / "Resources" if seen else ROOT / "src"
         app = subprocess.Popen([str(APP / "MacOS" / ABOUT["name"])] if seen else ["/bin/zsh", str(res / "start.sh")], env=env, cwd=str(folder), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

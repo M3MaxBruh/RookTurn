@@ -3,12 +3,13 @@
 
     python3 tools/release.py key       builds "RookTurn Release Key", which makes the two keys. Open it by hand, once
     python3 tools/release.py make      builds this version for both processor types, asks for the signature, and checks the result
+    python3 tools/release.py window    builds "Make RookTurn VERSION" for the commit that is here now: the same with a button, for a person to open
     python3 tools/release.py show      what was made, and whether it is still exactly that
     python3 tools/release.py publish   puts exactly those files on GitHub, and reads them back. Only after someone has installed and approved them
 
 Everything is in the folder "RookTurn Release" beside this repository: the keys, and one folder for each version. RELEASE_FOLDER names another one.
 A version is made once. What was installed and approved is what goes online, so nothing is ever built again in between.
-make --reserve signs with the reserve key, for the day the main key is gone.
+make can be given the commit it is meant for, and then makes no other. make --reserve signs with the reserve key, for the day the main key is gone.
 """
 import base64
 import datetime
@@ -30,6 +31,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
 PLACE = Path(os.environ.get("RELEASE_FOLDER") or ROOT.parent / "RookTurn Release")
 KEYS = PLACE / "RookTurn Release Key.app"
+TESTS = ["-D", "TESTING"] if os.environ.get("RELEASE_TEST_KEYS") else []      # keys that ask nobody, and no window
 MOST = 20_000      # characters of notes
 
 
@@ -85,7 +87,7 @@ def key():
     if KEYS.exists():
         stop("%s is there already." % KEYS)
     PLACE.mkdir(mode=0o700, exist_ok=True)
-    small_app(KEYS, "RookTurn Release Key", [*(["-D", "TESTING"] if os.environ.get("RELEASE_TEST_KEYS") else []), ROOT / "tools/release_key.swift"], {"CFBundleIdentifier": "local.rookturn.release-key", "NSFaceIDUsageDescription": "To sign a new version."})
+    small_app(KEYS, "RookTurn Release Key", [*TESTS, ROOT / "tools/release_key.swift"], {"CFBundleIdentifier": "local.rookturn.release-key", "NSFaceIDUsageDescription": "To sign a new version."})
     print("Built %s. Open it by double-click to make the keys." % KEYS)
 
 
@@ -108,9 +110,17 @@ def check(folder):
         return r.stdout.strip()
 
 
-def make(spare=False):
-    a, commit = about(), run("git", "-C", ROOT, "rev-parse", "HEAD")
-    version, at = a["version"], PLACE / a["version"]
+def window():
+    version, commit, app = about()["version"], ready(), PLACE / ("Make RookTurn %s.app" % about()["version"])
+    shutil.rmtree(app, ignore_errors=True)      # an earlier one was for another commit
+    small_app(app, "Make RookTurn", [*TESTS, ROOT / "tools/release_make.swift"], {"CFBundleIdentifier": "local.rookturn.release-make"}, what_json=json.dumps({"tool": str(ROOT / "tools/release.py"), "commit": commit, "version": version, "folder": str(PLACE)}))
+    print("Built %s, for commit %s. The person who has the key opens it." % (app, commit))
+
+
+def ready(spare=False):
+    """The commit that is here now, if a version can be made from it."""
+    a = about()
+    version = a["version"]
     if run("git", "-C", ROOT, "status", "--porcelain"):
         stop("there are changes that are not committed.")
     if not changes() or changes()[0][0] != version:
@@ -120,8 +130,17 @@ def make(spare=False):
     mine = json.loads((PLACE / "public.json").read_text(encoding="utf-8"))
     if not spare and a.get("update_keys") != mine:
         stop("update_keys in src/app.json are not the two keys in public.json.")
-    if at.exists():
+    if (PLACE / version).exists():
         stop("%s was already made, and a version is made only once. If nobody has it yet, put its folder in the Trash first." % version)
+    return run("git", "-C", ROOT, "rev-parse", "HEAD")
+
+
+def make(wanted=None, spare=False):
+    commit = ready(spare)
+    if wanted and commit != wanted:
+        stop("the source has changed since this was prepared. It was meant for %s, and here is %s now." % (wanted[:7], commit[:7]))
+    a = about()
+    version, at = a["version"], PLACE / a["version"]
     run(ROOT / "build.sh", "--release", cwd=ROOT)
     app = ROOT / "dist" / (a["name"] + ".app")
     if set(run("/usr/bin/lipo", "-archs", app / "Contents/MacOS" / a["name"]).split()) != {"arm64", "x86_64"}:
@@ -130,8 +149,8 @@ def make(spare=False):
     work = Path(tempfile.mkdtemp(prefix=".making-", dir=PLACE))
     try:
         zipped = work / ("%s-%s.zip" % (a["name"], version))
-        run("/usr/bin/ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent", app, zipped)
-        said = {"format": 1, "app": a["id"], "version": version, "build": build, "macos": plistlib.loads((app / "Contents/Info.plist").read_bytes())["LSMinimumSystemVersion"], "date": datetime.date.today().isoformat(),
+        run("/usr/bin/ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent", app, zipped, env=dict(os.environ, TZ="UTC"))      # a zip holds local times
+        said = {"format": 1, "app": a["id"], "version": version, "build": build, "macos": plistlib.loads((app / "Contents/Info.plist").read_bytes())["LSMinimumSystemVersion"], "date": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
                 "file": zipped.name, "size": zipped.stat().st_size, "sha256": digest(zipped), "notes": notes()}
         text = work / "to-sign.json"
         text.write_text(json.dumps(said, ensure_ascii=False), encoding="utf-8")
@@ -141,7 +160,7 @@ def make(spare=False):
             stop("update.json is too large for the app.")
         print(check(work))
         text.unlink()
-        (work / "notes.md").write_text("%s\n\nHow to install it, and what macOS asks at the first opening, is in the README.\n" % changes()[0][1], encoding="utf-8")
+        (work / "notes.md").write_text("%s\n\nHow to install it, and what macOS asks at the first opening, is in the [README](https://github.com/M3MaxBruh/RookTurn#download-it). Earlier versions are in [What changed](https://github.com/M3MaxBruh/RookTurn/blob/main/CHANGELOG.md).\n" % changes()[0][1], encoding="utf-8")
         (work / "made.json").write_text(json.dumps({"version": version, "build": build, "commit": commit, "files": {f: digest(work / f) for f in (zipped.name, "update.json", "notes.md")}}, indent=1), encoding="utf-8")
         work.rename(at)
     finally:
@@ -191,5 +210,8 @@ def publish():
 
 
 if __name__ == "__main__":
-    do = {("key",): key, ("make",): make, ("make", "--reserve"): lambda: make(True), ("show",): show, ("publish",): publish}.get(tuple(sys.argv[1:]))
+    words = sys.argv[1:]
+    do = {("key",): key, ("window",): window, ("make",): make, ("make", "--reserve"): lambda: make(spare=True), ("show",): show, ("publish",): publish}.get(tuple(words))
+    if not do and len(words) == 2 and words[0] == "make" and re.fullmatch("[0-9a-f]{40}", words[1]):
+        do = lambda: make(words[1])
     do() if do else sys.exit(__doc__)

@@ -6,5 +6,8 @@
   "port": 47715,
   "data_folder": "RookTurn",
   "updates": "https://github.com/M3MaxBruh/RookTurn/releases",
-  "update_keys": {}
+  "update_keys": {
+    "main": "BIN1zS9s96yz6dOGrfPVzaNigrzzQxGjYkwpC8JMTYBFSogMNujIaHkURadXbAbmcWMbjvMd+WnoSSon7+sbw3Y=",
+    "reserve": "BJpOQsMoqhZLaxuNhtTUtXVuFhfSi9oU0fis0ngaGk/VQR8G57wcZdplgSM4F5f29ZKHIJqoY/fTC0hemBXodLE="
+  }
 }

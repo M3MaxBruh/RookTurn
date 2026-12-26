@@ -745,7 +745,7 @@ The app finds a window by the launch script its shell runs, never by title. It n
 
 ## Updates
 
-It puts code on other people's Macs, so everything that is not clearly right ends with the app that is there now. `src/Updates.swift` is the window's part, `src/updates.py` the server's. As long as `app.json` has no keys, the app never looks and says nothing.
+It puts code on other people's Macs, so everything that is not clearly right ends with the app that is there now. `src/Updates.swift` is the window's part, `src/updates.py` the server's. An app whose `app.json` has no keys never looks and says nothing.
 
 In short: once a day the app reads one small signed file on GitHub. A new version is only named, unless **Autoupdate** is on; then it is also downloaded and checked. Nothing is put in place while an agent runs. The person clicks, work stops as with Pause work, the app
 exchanges itself in one step, opens again, and the agents come back. If the new version does not start, the one before comes back by itself.
@@ -790,6 +790,7 @@ Two files. `update.json`, one file so that it cannot be half old and half new:
 | --- | --- |
 | `key` | builds **RookTurn Release Key**. Opened by double-click, it makes both keys once, tries both, and keeps them only if both work. The reserve key is a file, AES-256-GCM with a key from the password (PBKDF2, 2,000,000 rounds). The password is typed twice in that window, and no other program sees it. `public.json` has the two public keys for `src/app.json` |
 | `make` | only from a committed state whose newest entry in CHANGELOG.md is this version. Builds for both processor types with `build.sh --release`, makes the zip and `update.json`, shows version, build, commit and SHA-256, and asks for the signature. The program with the key reads the same facts from the very text it signs, and macOS shows them when it asks for the touch. Then an app with the same keys and `src/Updates.swift` accepts the result, or there is no release. A version is made once |
+| `window` | builds **Make RookTurn VERSION** for the commit that is here now: `make` with a button. So the question for a finger only follows a click by the person who has the key, and an agent never has to start `make`. If the source has changed since, it makes nothing and says so |
 | `show` | whether every byte is still as it was made |
 | `publish` | the only step that goes online, and only after someone has installed and approved exactly these files. It checks them again, wants their commit on `main`, uploads a draft, makes it public in one step, because an immutable release cannot be changed later, and reads both files back |
 | `make --reserve` | signs with the reserve key: a window asks for the password and the file |
