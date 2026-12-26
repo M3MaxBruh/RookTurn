@@ -352,15 +352,15 @@ function openPrefs(n=0,first=false){
 function prefStep(n){
   step=n;
   $("#prefs .error").hidden=true;
-  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project","OpenRouter"][step];
+  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project","OpenRouter","Updates"][step];
   $("#prefsClose").setAttribute("aria-label",firstRun?"Skip setup":"Close settings");
   $("#prefSteps").innerHTML=[0,1,2,firstRun?3:4].map((page,i)=>`<button data-step="${page}" aria-current="${page===step?"step":"false"}"><span>${i+1}</span>${sections[page]}</button>`).join("");
   const body=$("#prefsBody");
   if(state.openrouter)$("#prefSteps").insertAdjacentHTML("beforeend",`<button data-step="5" aria-current="${step===5?"step":"false"}">${avatar("openrouter")}OpenRouter${firstRun?"<small>Optional</small>":""}</button>`);
-  body.innerHTML=n===5?routerSettings():[
+  body.innerHTML=n===6?'<div id="updatePrefs"></div>':n===5?routerSettings():[
     `<p>${firstRun?"Give your agents a shared board. They collaborate in one folder. You see their progress and decide what to approve.":"Choose how the agents address you on the board."}</p>
       <label for="ownerName">Display name <small>Optional</small></label><input id="ownerName" maxlength="40" placeholder="You" autocomplete="off" value="${esc(state.setup.owner_name)}">
-      <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>`,
+      <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>${firstRun?'<p class="sub" id="updateWelcome" hidden>{{name}} looks on GitHub once a day for a new version.</p>':""}`,
     `<p>Use one account for several agents. Local models don’t need one.</p>
       ${state.usage?`<label class="planSetting"><span class="grow"><span id="planLabel">Show how much is left of your plans</span>
         <span class="sub" id="planHint">{{name}} asks the tools you’re signed in to. This uses no tokens. Turn it off to stop these checks.</span></span>
@@ -392,7 +392,7 @@ function prefStep(n){
     };
     showRules();
   }
-  refreshPrefs();
+  updatePrefs();refreshPrefs();
   $("#prefsTitle").focus({preventScroll:true});
 }
 async function navigatePrefs(n,skip=false,start=false){
@@ -755,17 +755,54 @@ async function addVault(p){
   if(active())projectSheet(cur(),message);
   else notice(message);
 }
+function vaultIntro(p){
+  const path=p.path.replace(/\/$/,"")+"/"+p.vault.name;
+  sheet("Open in Obsidian",`<div class="stack" id="vaultIntro">
+    <p>Obsidian has to be shown this folder once.</p>
+    <div class="row vaultPath"><code id="vaultPath">${esc(path)}</code></div>
+    <ol>
+      <li>Choose <strong>Copy path and open Obsidian</strong> below.</li>
+      <li>In Obsidian, choose <strong>Open folder as vault</strong>.</li>
+      <li>In the file window, press <strong>Shift-Command-G</strong>, paste the path with <strong>Command-V</strong> and press <strong>Return</strong>. Choose <strong>Open</strong>.</li>
+    </ol>
+    <div class="actions"><button id="vaultFinder">Open in Finder</button>
+      <button id="launchVault" class="primary">Copy path and open Obsidian</button></div>
+  </div>`);
+  $("#launchVault").focus();
+}
+async function launchVault(p,b){
+  if(b.disabled)return;
+  const code=$("#vaultPath");
+  if(!b.dataset.manual){
+    b.disabled=true;
+    try{await navigator.clipboard.writeText(code.textContent)}
+    catch{
+      if(!code.isConnected)return;
+      b.disabled=false;
+      b.dataset.manual="true";
+      b.textContent="Open Obsidian";
+      toast("Copy the selected path with Command-C, then choose Open Obsidian.");
+      const range=document.createRange();range.selectNodeContents(code);
+      window.getSelection().removeAllRanges();window.getSelection().addRange(range);
+      return;
+    }
+    b.disabled=false;
+  }
+  if(b.isConnected&&$("#sheet").open&&cur()?.id===p.id)await openVault(cur(),false);
+}
 async function openVault(p,finder){
-  const el=$("#vaultTools");
+  const el=$("#vaultTools")||$("#vaultIntro");
   if(!p.can.open_vault||el._busy)return;
   el._busy=true;
   el.setAttribute("aria-busy","true");
   $("#sheet .error").hidden=true;
-  const active=()=>pick===p.id&&$("#sheet").open&&$("#vaultTools")===el&&cur()?.vault?.name===p.vault.name;
+  const active=()=>pick===p.id&&$("#sheet").open&&el.isConnected&&cur()?.vault?.name===p.vault.name;
   const r=await act("open-vault",finder?{in:"finder"}:{},p.id,msg=>active()?toast(msg):notice(msg));
   el._busy=false;
   el.removeAttribute("aria-busy");
-  if(!r||!active()||!$("#vaultHelp"))return;
+  if(!r||!active())return;
+  if($("#vaultIntro")){if(finder)projectSheet(cur());return}
+  if(!$("#vaultHelp"))return;
   $("#sheet .error").hidden=true;
   $("#vaultPath").textContent=r.path;
   if(r.opened==="obsidian_first"){
@@ -1259,7 +1296,7 @@ function restoreButtons(p){
   const stop=$("#stop");
   put(stop,resuming===p.id?icon("clock")+"Resuming…":p.refresh?icon("x")+"Stop refresh":p.stop?icon("play")+"Resume work":icon("pause")+"Pause work");
   stop.classList.toggle("resume",p.stop);
-  stop.disabled=restoring||p.closing;
+  stop.disabled=restoring||p.closing||updating();
   stop.title=p.refresh?"Stop refreshing and resume earlier conversations where available":p.stop?"Resume this project":"Let agents finish their current work, then close them";
 }
 // Reconnect one agent, one project or all projects with one decision.
@@ -1435,13 +1472,13 @@ function description(p,g) {
 const canInterrupt=g=>g.kind!=="local"&&["finishing","opening"].includes(g.pause?.state);
 function pauseSummary(p){
   const bar=$("#pauseBar");
-  bar.hidden=!p.stop;
-  if(!p.stop)return;
+  bar.hidden=!p.stop&&!updating();
+  if(bar.hidden)return;
   const team=roster(p), count=state=>team.filter(g=>g.pause?.state===state).length;
   const here=count("here"), left=count("closed");
   const progress=[["finishing","finishing"],["opening","opening to reply"],["closing","closing"],["closed","closed"],["here","staying open"]]
     .map(([state,label])=>count(state)?count(state)+" "+label:"").filter(Boolean).join(" · ");
-  const text=p.refresh?
+  const text=updating()?"Stopping agents for an update"+(p.stop&&progress?" · "+progress:""):p.refresh?
     (p.stopped?"Restarting agents with fresh conversations…":"Agents restart automatically.\n"+progress):
     p.stopped?
     (here?left+" closed · "+here+" staying open. No work is running.":"All agents are closed and use no tokens.")+" Your board is saved.":
@@ -1451,11 +1488,11 @@ function pauseSummary(p){
   bar.classList.toggle("settled",p.stopped&&!p.refresh);
   bar.classList.toggle("refreshing",!!p.refresh);
   put($("#pauseMark"),icon(p.refresh?"restore":"pause"));
-  $("#closeAll").hidden=p.closing||!team.some(canInterrupt);
+  $("#closeAll").hidden=updating()||p.closing||!team.some(canInterrupt);
 }
 function grace(p){
   const hint=$("#grace"), seconds=Math.ceil((p.closes_at||0)-Date.now()/1000);
-  hint.hidden=seconds<=0||p.stopped;
+  hint.hidden=updating()||seconds<=0||p.stopped;
   if(!hint.hidden){
     const text=(p.refresh?"Stop":"Resume")+" within "+seconds+"s to keep agents open.";
     if(hint.textContent!==text)hint.textContent=text;
@@ -1589,8 +1626,8 @@ function faces(p) {
     const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
     const show=g.can.show?showAgent(p.id,g.id,g.shown):"";
-    const close=pause&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
-    const answer=pause&&!p.refresh&&!p.closing&&g.can.reopen?openForReply(g):"";
+    const close=pause&&!updating()&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
+    const answer=pause&&!updating()&&!p.refresh&&!p.closing&&g.can.reopen?openForReply(g):"";
     const tools=pause&&(show||close||answer)?`<div class="pauseActions row">${show}${close}${answer}</div>`:show;
     const plan=planFor(g);
     const badge=plan?`<button class="planButton ${plan.unit==="percent"?"":"wide"}" data-plan="${esc(g.id)}" aria-haspopup="dialog"></button>`:"";
@@ -2048,6 +2085,7 @@ function render(){
     $("#reconnect").close();$("#closeNow").close();$("#sheet").close(); filter=""; $("#taskScroll").scrollTop=0;
     $("#tasks details")?.removeAttribute("open");
   }
+  if(updateBox.open)drawUpdate();
   syncRouter();sidebar(p);restoreButtons(p);
   if($("#setup").open)updateSetup();
   if(state.setup&&!state.setup.done&&!presented)openPrefs(0,true);
@@ -2060,6 +2098,8 @@ function render(){
   $("#addAgent").title=p.why.add_agent||"Add an agent to this project";
   if($("#sheet").open){
     if($("#projectControls"))projectControls(p);
+    if($("#vaultIntro")&&(!p.can.open_vault||p.vault?.opens!=="obsidian_first"||
+       $("#vaultPath").textContent!==p.path.replace(/\/$/,"")+"/"+p.vault.name))projectSheet(p);
     if($("#vaultPlan"))vaultReady(p);
     if($("#refreshPlan"))refreshReady(p);
     planDetails(p);agentControls(p);updateAdd(p);
@@ -2168,6 +2208,8 @@ document.addEventListener("click",async e=>{
   else if(b.id==="more")projectSheet(p);
   else if(b.id==="addVault")askVault(p);
   else if(b.id==="confirmVault")await addVault(p);
+  else if(b.id==="openVault"&&p.vault?.opens==="obsidian_first")vaultIntro(p);
+  else if(b.id==="launchVault")await launchVault(p,b);
   else if(b.id==="openVault"||b.id==="vaultFinder")await openVault(p,b.id==="vaultFinder");
   else if(b.id==="copyVault")await copyVault(b);
   else if(b.id==="refreshAgents")askRefresh(p);
@@ -2288,8 +2330,165 @@ function listen(){
   es.onmessage=e=>{state=JSON.parse(e.data);at=Date.now();$("#lost").hidden=true;render()};
   es.onerror=()=>{$("#lost").hidden=false;$("#reconnect").close();$("#closeNow").close();es.close();setTimeout(listen,1500)};
 }
-// The Mac window reads state and calls these three functions.
-Object.assign(window,{folderChosen,approvalAnswered,selectProject});
+// Only the Mac window supplies releases or accepts update orders. Its first
+// snapshot and the board's first event can arrive in either order.
+const updater=window.webkit?.messageHandlers?.update, updateBox=$("#updateBox");
+let release=null, notesOnly=false;
+$("#updateSlot").hidden=!updater;
+const updating=()=>!!state.update;
+const updateBusy=u=>["downloading","stopping","stuck","installing"].includes(u.state);
+function updateChanged(u){
+  if(!updater||!u)return;
+  release=u;
+  const visible=u.state!=="current";
+  $("#updateLine").hidden=!visible;
+  const main=$("#updateStatus");
+  if(main.textContent!==u.text)main.textContent=u.text;
+  main.setAttribute("aria-label",u.state==="by_hand"?u.text+". Open release on GitHub":u.text);
+  if(u.state==="by_hand")main.removeAttribute("aria-haspopup");
+  else main.setAttribute("aria-haspopup","dialog");
+  updatePrefs();
+  if(updateBox.open){
+    if(!visible)return updateBox.close();
+    for(const b of $$("#updateActions button"))b.disabled=false;
+    drawUpdate();
+  }
+}
+function updatePrefs(){
+  if(!release||!prefs.open)return;
+  const u=release;
+  if(firstRun){
+    if($("#updateWelcome"))$("#updateWelcome").hidden=!u.on;
+    return;
+  }
+  if(!$("#updatesTab"))$("#prefSteps").insertAdjacentHTML("beforeend",
+    `<button id="updatesTab" data-step="6" aria-current="${step===6?"step":"false"}">${icon("restore")}Updates</button>`);
+  const box=$("#updatePrefs");
+  if(!box)return;
+  put(box,`<p class="sub">{{name}} ${esc(u.version)}</p>`+(u.on?`
+    <label class="planSetting"><span class="grow"><span id="autoLabel">Autoupdate</span>
+      <span class="sub" id="autoHint">Download new versions automatically. You choose when to install and restart.</span></span>
+      <input role="switch" id="autoUpdate" type="checkbox" aria-labelledby="autoLabel" aria-describedby="autoHint"></label>
+    <fieldset><legend>After an update</legend>
+      <label><input name="restartWith" type="radio" value="pick_up">Updates restart by loading previous conversations</label>
+      <label><input name="restartWith" type="radio" value="fresh">Updates restart by loading fresh workers</label>
+    </fieldset>
+    <p class="sub">{{name}} looks on GitHub once a day for a new version.</p>
+    <div class="row"><span class="grow" id="lastLook" role="status"></span><button data-update="look">Look now</button></div>
+    <p id="lookProblem" role="status" class="info preserve" hidden></p>`:"<p>This copy does not look for updates.</p>"));
+  if(!u.on)return;
+  $("#autoUpdate").checked=u.auto;
+  for(const r of $$("input[name=restartWith]"))r.checked=r.value===u.restart;
+  $("#lastLook").textContent=u.looked?"Last checked "+new Date(u.looked*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not checked yet";
+  $("#lookProblem").hidden=!u.problem;
+  $("#lookProblem").textContent=u.problem;
+  for(const b of box.querySelectorAll("input,button"))b.disabled=updateBusy(u);
+}
+function openUpdate(notes){
+  if(!release||release.state==="current")return;
+  notesOnly=notes;
+  drawUpdate();
+  $("#updateBody").scrollTop=0;
+  show(updateBox);
+  $("#updateTitle").focus();
+}
+function updateWaiting(u){
+  const lines=new Set(u.why?u.why.split("\n"):[]);
+  for(const p of state.projects){
+    if(!p.stop)continue;
+    for(const a of roster(p)){
+      if(!a.pause||a.pause.state==="closed"||a.kind==="local")continue;
+      const prefix=a.label+" in "+p.name+": ";
+      if(![...lines].some(line=>line.startsWith(prefix)))lines.add(prefix+a.pause.text);
+    }
+  }
+  return [...lines].map(line=>`<li>${esc(line)}</li>`).join("");
+}
+function releaseNotes(note){
+  // Preserve literal links and tags. Lay out list lines and remove Markdown emphasis marks.
+  const lines=note.text.split("\n").map(line=>{
+    const bullet=/^[-*] /.test(line);
+    const text=esc((bullet?line.slice(2):line).replace(/\*\*([^*]+)\*\*/g,"$1"));
+    return `<p class="preserve ${bullet?"bullet":""}">${text}</p>`;
+  }).join("");
+  return `<section><h3>Version ${esc(note.version)}</h3>${lines}</section>`;
+}
+function drawUpdate(){
+  const u=release, s=u.state;
+  const notes=notesOnly||s==="updated", stopping=s==="stopping"||s==="stuck";
+  const ask=!notes&&["available","ready"].includes(s);
+  const workers=!state.setup||state.projects.some(p=>!p.stopped&&roster(p).some(a=>!["failed","offline","paused"].includes(a.state)));
+  const title=notesOnly?"Release notes":ask?(workers?"Pause all workers and install update?":"Install update?"):u.text;
+  const heading=$("#updateTitle");
+  if(heading.textContent!==title)heading.textContent=title;
+  const body=$("#updateBody"), actions=$("#updateActions");
+  let detail="", buttons="";
+  const action=(order,label,primary=false)=>`<button data-update="${order}" class="${primary?"primary":""}">${label}</button>`;
+  if(notes){
+    detail=u.notes.map(releaseNotes).join("")||"<p>No release notes for this version.</p>";
+    if(u.state==="by_hand")detail=`<p class="info">${esc(u.why)}</p>`+detail;
+    buttons=notesOnly?'<button data-close>Done</button>':action("dismiss","Dismiss",true);
+  }else if(ask){
+    detail=`<p class="updateVersion">{{name}} ${esc(u.version)} → ${esc(u.new)}</p>
+      <p>${workers?"Agents finish their current To Do. {{name}} restarts and the agents come back "+(u.restart==="fresh"?"with fresh conversations.":"with their previous conversations when available."):"{{name}} restarts after installation."}</p>`;
+    buttons='<button data-close>Not now</button>';
+    if(u.can.install)buttons+=action("install","Install update",true);
+  }else{
+    if(stopping){
+      const waiting=updateWaiting(u);
+      detail=waiting?`<ul>${waiting}</ul>`:"<p>Checking which agents are still working…</p>";
+      if(u.can.close_now)detail+='<p class="sub">Close now interrupts unfinished work.</p>';
+    }else if(u.why)detail=`<p class="preserve">${esc(u.why)}</p>`;
+    if(u.can.cancel)buttons+=action("cancel","Not now");
+    if(u.can.close_now)buttons+=action("close_now","Close now");
+    if(["failed","blocked","undone"].includes(s))buttons+=action("dismiss","Dismiss");
+    if(s==="blocked")buttons+=action("show","Show in Finder",true);
+    if(u.can.install)buttons+=action("install","Try again",true);
+  }
+  const scroll=body.scrollTop;
+  if(put(body,detail))body.scrollTop=stopping?scroll:0;
+  body.hidden=!detail;
+  body.tabIndex=notes||stopping?0:-1;
+  const focused=actions.contains(document.activeElement);
+  if(put(actions,buttons)&&focused)heading.focus();
+  actions.hidden=!buttons;
+}
+function updateOrder(order,options={}){
+  if(!updater||!release)return;
+  updater.postMessage({do:order,...options});
+}
+prefs.addEventListener("change",e=>{
+  if(!e.isTrusted||!release?.on||!e.target.closest("#updatePrefs"))return;
+  if(e.target.id==="autoUpdate")updateOrder("auto",{on:e.target.checked});
+  if(e.target.name==="restartWith"){
+    release.restart=e.target.value;
+    updateOrder("restart",{with:e.target.value});
+  }
+});
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button");
+  if(!b||!e.isTrusted||!release||b.disabled)return;
+  if(b.id==="updateInfo")openUpdate(true);
+  if(b.id==="updateStatus"){
+    if(release.state==="by_hand")updateOrder("show");
+    else openUpdate(false);
+  }
+  const order=b.dataset.update;
+  if(!order||!b.closest("#updateActions,#updatePrefs"))return;
+  if(["install","cancel","close_now"].includes(order)&&!release.can[order])return;
+  if(order==="look"){
+    $("#lastLook").textContent="Checking GitHub…";
+    b.disabled=true;
+  }
+  if(order==="install"||order==="close_now"){
+    $("#updateTitle").focus();
+    b.disabled=true;
+  }
+  if(order==="cancel"||order==="dismiss")updateBox.close();
+  updateOrder(order);
+});
+
+Object.assign(window,{folderChosen,approvalAnswered,selectProject,updateChanged});
 listen();setInterval(tick,250);
 });
 </script>
@@ -3297,10 +3496,44 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 .planRow{padding:13px 15px;border-radius:12px;background:var(--soft);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #prefsBody .planSetting{display:flex;align-items:center;gap:12px;background:var(--soft);border-radius:12px;padding:12px;margin:0 0 14px;cursor:pointer}
 .planSetting .sub{display:block;font-weight:400}
-#planSwitch{appearance:none;flex:none;width:36px;height:22px;border-radius:14px;background:var(--muted);padding:3px;margin:0;border:none;cursor:pointer}
-#planSwitch:checked{background:#087567}
-#planSwitch::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
-#planSwitch:checked::before{margin-left:14px}
+#planSwitch,#autoUpdate{appearance:none;flex:none;width:36px;height:22px;border-radius:14px;background:var(--muted);padding:3px;margin:0;border:none;cursor:pointer}
+#planSwitch:checked,#autoUpdate:checked{background:#087567}
+#planSwitch::before,#autoUpdate::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#planSwitch:checked::before,#autoUpdate:checked::before{margin-left:14px}
+/* The status slot stays in place even when a daily check finds nothing. */
+#updateSlot{flex:none;height:54px;display:flex;align-items:flex-end}
+#updateLine{display:flex;width:100%;align-items:center;background:#92f4d316;border-radius:10px;box-shadow:inset 0 0 0 1px #92f4d32e}
+#updateLine button{background:none;border:none;box-shadow:none;color:#a6f2d6;min-height:36px}
+#updateLine button:hover{background:#ffffff15}
+#updateStatus{flex:1;text-align:left;padding:6px 0 6px 10px;justify-content:flex-start;font-size:12.5px;line-height:1.3;overflow-wrap:anywhere}
+#updateInfo{padding:5px 8px;flex:none}
+#updateInfo svg{width:18px;height:18px}
+#updateBox[open]{display:flex;flex-direction:column;width:min(488px,93vw);gap:16px}
+#updateBox header{margin:0}
+#updateTitle{outline:none;line-height:1.28}
+#updateBody{line-height:1.55;overflow-wrap:anywhere;padding-right:4px}
+#updateBody section p+p{margin-top:7px}
+#updateBody .bullet{padding-left:17px;position:relative}
+#updateBody .bullet::before{content:"•";position:absolute;left:2px;color:var(--accentUI)}
+#updateBody section+section{border-top:1px solid var(--line);margin-top:18px;padding-top:18px}
+#updateBody h3,.updateVersion{font-size:14px;font-weight:650;color:var(--accentUI);margin-bottom:8px}
+#updateBody ul{list-style:none;margin:0;padding:0}
+#updateBody li{padding:10px 12px;border-radius:10px;background:var(--soft);margin-bottom:7px}
+#updateActions{display:flex;justify-content:flex-end;gap:9px;margin:0;flex-wrap:wrap}
+#updatesTab svg{width:22px}
+#prefsBody #updatePrefs{display:grid;gap:14px}
+#prefsBody #updatePrefs label{margin:0}
+#updatePrefs fieldset{margin:0;padding:0;border:0}
+#updatePrefs legend{font-weight:650;padding:0;margin-bottom:7px}
+#prefsBody #updatePrefs fieldset label{display:flex;align-items:center;gap:9px;cursor:pointer;padding:7px 0;font-weight:500}
+#updatePrefs input[type=radio]{width:16px;height:16px;margin:0;flex:none;accent-color:#087567}
+#prefsNav:has(#updatesTab){overflow:auto}
+#updateWelcome{margin-top:12px}
+#vaultIntro ol{margin:0;padding-left:21px;line-height:1.6}
+#vaultIntro li+li{margin-top:8px}
+#sheet:has(#vaultIntro){width:min(494px,92vw)}
+#vaultIntro .actions{display:flex;gap:8px;flex-wrap:wrap}
+#vaultIntro .actions button{flex:auto}
 </style>
 </head>
 <body>
@@ -3314,6 +3547,10 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
   <h2 class="eyebrow">Projects</h2>
   <div class="scroll" id="projects"></div>
   <button id="restoreAll" hidden></button>
+  <div id="updateSlot" hidden><div id="updateLine" hidden>
+      <button id="updateStatus" aria-haspopup="dialog"></button>
+      <button id="updateInfo" aria-label="Release notes" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 5.8v.3"/></svg></button>
+    </div></div>
   <div class="rail-foot">
     <h2 class="eyebrow" id="modelTitle">Local models</h2>
     <div id="providers"></div>
@@ -3487,6 +3724,11 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
   <footer class="row"><p class="sub grow">Estimates use one job with a small file, including planning. Longer jobs can cost many times as much.</p>
     <button type="button" data-close>Cancel</button><button type="button" class="primary" id="useRouter" disabled>Use model</button>
   </footer>
+</dialog>
+<dialog id="updateBox" aria-labelledby="updateTitle">
+  <header class="row"><h2 class="grow" id="updateTitle" role="status" tabindex="-1"></h2><button class="ghost mini" data-close data-icon="x" aria-label="Close"></button></header>
+  <div id="updateBody" class="scroll"></div>
+  <div id="updateActions" class="actions"></div>
 </dialog>
 <dialog id="sheet" aria-labelledby="heading">
   <header class="row"><h2 class="grow" id="heading"></h2><button class="ghost mini" data-close data-icon="x" aria-label="Close"></button></header>
