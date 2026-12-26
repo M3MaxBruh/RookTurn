@@ -206,6 +206,21 @@ def pause(state, name):
             t["status"] = "open" if t["status"] == "doing" else t["status"]
 
 
+NO_VAULT = "The folder %s is no longer in the project's folder. Put it back under that name, or create a new vault."
+VAULTS = {"vault-none": (None, None), "vault-first": ("obsidian_first", True), "vault-finder": ("finder", True), "vault-gone": ("obsidian", False), "vault-fails": (None, None)}
+
+
+def give_vault(p, opens="finder", there=True):
+    """The project gets this vault, or none if opens is None."""
+    name = p["name"].translate(dict.fromkeys(map(ord, "<>"))) + " Vault"
+    p["vault"] = opens and {"name": name, "there": there, "opens": opens}
+    ok = bool(opens and there)
+    p["can"].update(vault=not ok, open_vault=ok)
+    for k in ("vault", "open_vault"):
+        p["why"].pop(k, None)
+    p["why"].update({"vault": "This project has a vault: %s." % name} if ok else {"open_vault": NO_VAULT % name if opens else "This project has no vault yet."})
+
+
 NONE, READY = ("missing",) * 4, ("ready",) * 4
 # name -> (what it shows, accounts, connections, something to try)
 SAMPLES = {
@@ -262,7 +277,12 @@ SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("reconnect-fresh", "After a quit, and nobody has a conversation to pick up", "There is nothing to choose."),
     ("pausing", "Work was just paused: one finishes, one waits for an answer, one is closing, one is closed, one cannot be closed", "Close now. Otherwise Claude finishes after 20 seconds."),
     ("paused", "Work is paused and every agent is closed", "Resume work, with each choice. Write to an agent with and without opening it: it answers after a moment and closes again."),
-    ("refreshing", "All agents are being refreshed: the same moment as in pausing, but they come back by themselves", "Close now, or wait: when the last one is closed, all start again. Resume work stops the refresh."))})
+    ("refreshing", "All agents are being refreshed: the same moment as in pausing, but they come back by themselves", "Close now, or wait: when the last one is closed, all start again. Resume work stops the refresh."),
+    ("vault-none", "A project without a vault", "Create a vault. It is made at once, then open it."),
+    ("vault-first", "A vault that Obsidian has not opened yet", "Open vault: the page explains what to do in Obsidian, and where the folder is."),
+    ("vault-finder", "A vault on a Mac without Obsidian", "Open vault, which would open in Finder."),
+    ("vault-gone", "A vault whose folder was moved or renamed", "Open vault says why not, and a new one can be created."),
+    ("vault-fails", "A vault cannot be created", "Create a vault. macOS does not allow it."))})
 PAUSES = ("pausing", "paused", "refreshing")
 
 
@@ -310,7 +330,7 @@ def build(name, first=None, base=None):
     """The whole state for one sample. first: show it as the first run, or as Settings on a board in use."""
     state = copy.deepcopy(base) if base else json.loads((ROOT / "docs/state.sample.json").read_text(encoding="utf-8"))
     _, who, conns, _ = SAMPLES[name]
-    first = name != "board" and name not in WAITING and name not in AWAY and name not in PAUSES if first is None else first
+    first = name != "board" and name not in WAITING and name not in AWAY and name not in PAUSES and name not in VAULTS if first is None else first
     state.update(setup={"done": not first, "owner_name": "" if first else "Robin", "rules": "" if first else RULES}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES), openrouter=openrouter(*ROUTER.get(name, ROUTER["openrouter-ready"] if not first else ROUTER["openrouter-none"]))[0])
     if first:
         state["projects"] = []
@@ -319,4 +339,6 @@ def build(name, first=None, base=None):
         take_away(state, name)
     if name in PAUSES and not first:
         pause(state, name)
+    if name in VAULTS and not first:
+        give_vault(state["projects"][0], *VAULTS[name])
     return refresh(state)

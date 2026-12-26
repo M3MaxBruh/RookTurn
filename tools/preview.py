@@ -38,6 +38,7 @@ import local_server  # noqa: E402
 ROOT = samples.ROOT
 PAGE = ROOT / "src/index.html"
 NAME = json.loads((ROOT / "src/app.json").read_text(encoding="utf-8"))["name"]
+NOT_ALLOWED = "The vault could not be created in that folder (Operation not permitted), so nothing was changed. If macOS blocked it, allow %s in System Settings, Privacy & Security, Files and Folders." % NAME
 PORT = 47720
 FAR = {1: ConnectionRefusedError(), 4: OSError(errno.EHOSTUNREACH, ""), 5: TimeoutError(), 6: socket.gaierror()}      # why another computer cannot be reached
 
@@ -319,6 +320,18 @@ class Sample:
                 if gone and d.get("seen") is not None and {(x["project"], x["agent"], x["pick_up"]) for x in d["seen"]} != {(p["id"], a["id"], a["can"]["pick_up"]) for a in gone}:
                     raise Refused("The agents or their conversations changed, so nothing was started. Choose Reconnect again to review them.")
                 return {"opened": self.goes_on(p)}
+        elif path in ("/api/act/vault", "/api/act/open-vault"):
+            p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
+            can = path.rsplit("/", 1)[1].replace("-", "_")
+            if not p["can"][can]:
+                raise Refused(p["why"][can])
+            if can == "open_vault":
+                return {"opened": d.get("in") or p["vault"]["opens"], "path": p["path"] + "/" + p["vault"]["name"]}      # nothing is really opened
+            if self.name == "vault-fails":
+                raise Refused(NOT_ALLOWED)
+            samples.give_vault(p)
+            self.changed()
+            return {"name": p["vault"]["name"], "new": True}
         elif path == "/api/act/close-now":
             p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
             if not p["stop"]:
@@ -397,7 +410,11 @@ class Sample:
         elif path == "/api/openrouter/remove":
             self.router(*samples.ROUTER["openrouter-none"])
         elif path == "/api/projects" and not s["projects"]:
+            if d.get("vault") and self.name == "vault-fails":
+                raise Refused(NOT_ALLOWED)
             s["projects"] = [p for p in samples.build("board")["projects"] if p["mode"] == "pair"]      # any project will do, to see where it leads
+            if d.get("vault"):
+                samples.give_vault(s["projects"][0])
             self.changed()
             return {"id": s["projects"][0]["id"]}
         else:

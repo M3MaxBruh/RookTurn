@@ -15,7 +15,7 @@ class Team(B.Flow):
         self.tmp = tempfile.mkdtemp(); self.agents, self.dirs = {}, {}; self.addCleanup(self.stop)
         self.o = Fake("k"); home = Path(B.home(self.tmp)); (home / ".omlx").mkdir(); (home / ".omlx/api.key").write_text("k")
         self.o.pages = {"/health": (False, {"engine_pool": {}}), "/v1/models/status": (True, {"models": [model(MODEL), model("Other-7B", False)]})}
-        self.env = dict(os.environ, BOARD_PORT=str(B.PORT), BOARD_DATA=self.tmp + "/data", BOARD_NO_TERMINAL="1", BOARD_NO_LOCAL_AGENTS="1", BOARD_RETURN_AFTER="1",
+        self.env = dict(os.environ, BOARD_PORT=str(B.PORT), BOARD_DATA=self.tmp + "/data", BOARD_NO_TERMINAL="1", BOARD_NO_LOCAL_AGENTS="1", BOARD_RETURN_AFTER="1", BOARD_OPEN_VAULT="/usr/bin/true", BOARD_OBSIDIAN="/nowhere",
                         BOARD_HOME=str(home), HOME=str(home), BOARD_FIND=json.dumps({"omlx": "http://127.0.0.1:%d" % self.o.port, "tensorfold": []}))
         self.boot(); self.assertTrue(post("/api/connections/save", id="omlx", use_app_key=True)["ok"])
     def tearDown(self): pass
@@ -219,6 +219,11 @@ class Team(B.Flow):
         hook = lambda **d: post("/api/hook/stop?project=%d&agent=gemini" % self.pid, **d); self.assertEqual(hook(terminationReason="USER_CANCELED"), {}); r = hook(terminationReason="NO_TOOL_CALL"); self.assertEqual(r["decision"], "continue"); self.assertIn("You still have control", r["reason"])
 
     @unittest.skipUnless(DOCS.exists(), "the sample is not shipped with the app")
+    def test_a_vault_through_the_page(self):
+        d = Path(self.tmp) / "Harbor"; d.mkdir(); two = [{"kind": "claude"}, {"kind": "codex"}]; r = post("/api/projects", path=str(d), agents=two, vault=True); self.pid = r["id"]; self.assertEqual(state()["vault"]["name"], "Harbor Vault"); self.assertTrue((d / "Harbor Vault/Start here.md").is_file()); self.assertIn("has a vault", self.act("vault")["error"])
+        s = self.new("claude", "codex", connect=False); self.assertIsNone(s["vault"]); self.assertIn("no vault yet", self.act("open-vault")["error"]); r = self.act("vault"); self.assertEqual((r["new"], state()["vault"]["there"]), (True, True)); self.assertTrue((self.dirs[self.pid] / r["name"]).is_dir())
+        self.assertEqual(self.act("open-vault", **{"in": "finder"}), {"opened": "finder", "path": os.path.realpath(self.dirs[self.pid] / r["name"])})
+
     def test_state_matches_the_sample(self):
         sample, self.pid = json.loads(DOCS.read_text()), None; self.new("claude", "codex", "omlx"); c = self.agents["claude"]
         c.do("add_todos", items=[{"title": "T"}]); c.do("ask_owner", question="Q", options=["a"]); c.do("give_owner_todo", title="J")

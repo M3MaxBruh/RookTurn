@@ -81,6 +81,15 @@ class Samples(unittest.TestCase):
         self.assertRaises(preview.Refused, go, "stop", on=False, conversation="latest"); self.assertRaises(preview.Refused, go, "stop", on=False, conversation="none"); self.assertRaises(preview.Refused, go, "refresh"); self.assertEqual(go("stop", on=False, conversation="pick_up"), {"opened": 4}); self.assertEqual({a["pause"] for a in p["agents"].values()}, {None})
         self.assertEqual(go("refresh"), {"ok": True}); self.assertTrue(p["refresh"] and p["stop"]); self.assertRaises(preview.Refused, go, "refresh"); a = p["agents"]["codex"]; s.close(p, a); self.assertEqual(a["pause"]["text"], samples.AGAIN); self.assertEqual(go("note", to="codex", body="Hm?", open=True), {"ok": True}); self.assertFalse(a["can"]["reopen"]); self.assertEqual(s.goes_on(p, "Back."), 1 + sum(x["state"] == "paused" for x in p["agents"].values() if x is not a)); self.assertEqual((p["stop"], p["refresh"], p["can"]["refresh"], p["messages"][-1]["body"]), (False, False, True, "Back."))
 
+    def test_the_preview_makes_and_opens_a_vault(self):
+        for name, (opens, there) in samples.VAULTS.items():
+            s = preview.Sample(name, False); p = s.state["projects"][0]; go = lambda what, **d: s.post("/api/act/" + what, dict(d, project=p["id"])); ok = bool(there); self.assertEqual((p["can"]["vault"], p["can"]["open_vault"], "vault" in p["why"], "open_vault" in p["why"]), (not ok, ok, ok, not ok), name); self.assertEqual(p["vault"] and p["vault"]["there"], there)
+            if ok: self.assertEqual(go("open-vault"), {"opened": opens, "path": p["path"] + "/Harbor Notes Vault"}); self.assertEqual(go("open-vault", **{"in": "finder"})["opened"], "finder"); self.assertRaises(preview.Refused, go, "vault")
+            else: self.assertRaises(preview.Refused, go, "open-vault")
+            if name == "vault-fails": self.assertRaisesRegex(preview.Refused, "could not be created", go, "vault"); self.assertIsNone(p["vault"])
+            elif not ok: self.assertEqual(go("vault"), {"name": "Harbor Notes Vault", "new": True}); self.assertTrue(p["can"]["open_vault"])
+        import vault, server; self.assertEqual(samples.NO_VAULT, server.NO_VAULT); self.assertEqual(vault.name_for("Tide <Tables> & Charts"), "Tide Tables & Charts Vault"); s = preview.Sample("nothing", True); s.post("/api/projects", {"vault": True}); self.assertEqual(s.state["projects"][0]["vault"]["name"], "Tide Tables & Charts Vault")
+
     def test_what_the_preview_answers(self):
         s = preview.Sample("nothing"); post = lambda path, **d: s.post("/api/connections/" + path, d)
         for bad in ("ftp://127.0.0.1", "http://a:b@127.0.0.1", "http://127.0.0.1/v1?key=x", "http://127.0.0.1/#k", "https://example.com", "http://127.0.0.1:x"):

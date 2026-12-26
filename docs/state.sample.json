@@ -2,7 +2,7 @@
  "version": 1,
  "app": {
   "name": "RookTurn",
-  "version": "0.7.0"
+  "version": "0.8.0"
  },
  "projects": [
   {
@@ -26,10 +26,18 @@
     "open_board": false,
     "add_agent": true,
     "restore": true,
-    "refresh": true
+    "refresh": true,
+    "vault": false,
+    "open_vault": true
    },
    "why": {
-    "open_board": "Claude is in the middle of #3."
+    "open_board": "Claude is in the middle of #3.",
+    "vault": "This project has a vault: Harbor Notes Vault."
+   },
+   "vault": {
+    "name": "Harbor Notes Vault",
+    "there": true,
+    "opens": "obsidian"
    },
    "looks": [
     {
@@ -37,16 +45,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798293781.5766568,
-     "started": 1798293783.5766568
+     "created": 1798294088.8250828,
+     "started": 1798294090.8250828
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798293781.5766568,
-     "started": 1798293782.5766568
+     "created": 1798294088.8250828,
+     "started": 1798294089.8250828
     }
    ],
    "roster": [
@@ -487,7 +495,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798293811.5766568
+     "answered": 1798294118.8250828
     }
    ],
    "approvals": [],
@@ -512,7 +520,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798288471.5766568,
+     "created": 1798288778.8250828,
      "reply": null
     },
     {
@@ -523,7 +531,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798292971.5766568,
+     "created": 1798293278.8250828,
      "reply": null
     },
     {
@@ -534,7 +542,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798293271.5766568,
+     "created": 1798293578.8250828,
      "reply": null
     },
     {
@@ -545,11 +553,11 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798293371.5766568,
+     "created": 1798293678.8250828,
      "reply": {
       "by": "local-1",
       "state": "none",
-      "seen": 1798293391.5766568,
+      "seen": 1798293698.8250828,
       "answered": null,
       "message": null
      }
@@ -562,7 +570,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798293471.5766568,
+     "created": 1798293778.8250828,
      "reply": null
     },
     {
@@ -573,7 +581,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798293571.5766568,
+     "created": 1798293878.8250828,
      "reply": null
     },
     {
@@ -584,7 +592,7 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798293671.5766568,
+     "created": 1798293978.8250828,
      "reply": null
     },
     {
@@ -595,7 +603,7 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798293721.5766568,
+     "created": 1798294028.8250828,
      "reply": null
     },
     {
@@ -606,7 +614,7 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798293781.5766568,
+     "created": 1798294088.8250828,
      "reply": null
     },
     {
@@ -617,7 +625,7 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798293781.5766568,
+     "created": 1798294088.8250828,
      "reply": null
     },
     {
@@ -628,12 +636,12 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798293791.5766568,
+     "created": 1798294098.8250828,
      "reply": {
       "by": "claude",
       "state": "answered",
-      "seen": 1798293797.5766568,
-      "answered": 1798293811.5766568,
+      "seen": 1798294104.8250828,
+      "answered": 1798294118.8250828,
       "message": 14
      }
     },
@@ -645,7 +653,7 @@
      "kind": "tell",
      "round": null,
      "pick": null,
-     "created": 1798293811.5766568,
+     "created": 1798294118.8250828,
      "reply": null
     },
     {
@@ -656,11 +664,11 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798293851.5766568,
+     "created": 1798294158.8250828,
      "reply": {
       "by": "claude",
       "state": "read",
-      "seen": 1798293859.5766568,
+      "seen": 1798294166.8250828,
       "answered": null,
       "message": null
      }
@@ -673,7 +681,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798293867.5766568,
+     "created": 1798294174.8250828,
      "reply": {
       "by": "codex",
       "state": "waiting",
@@ -706,9 +714,13 @@
     "open_board": false,
     "add_agent": true,
     "restore": false,
-    "refresh": true
+    "refresh": true,
+    "vault": true,
+    "open_vault": false
    },
+   "vault": null,
    "why": {
+    "open_vault": "This project has no vault yet.",
     "open_board": "Control follows the planning order until planning is finished.",
     "restore": "Nothing to restore. Every agent is connected or starting."
    },
@@ -840,7 +852,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798293571.5766568,
+     "created": 1798293878.8250828,
      "reply": null
     },
     {
@@ -851,7 +863,7 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798293671.5766568,
+     "created": 1798293978.8250828,
      "reply": null
     }
    ]

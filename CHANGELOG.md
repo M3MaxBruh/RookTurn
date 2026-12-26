@@ -2,6 +2,12 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.8.0
+
+- **Create a vault for this project**: a folder of notes inside the project's own folder. Agents look there before they search the internet, and write down what the next one needs, so a fresh agent knows its way soon. Choose it for a new project, or add it later.
+- The notes are ordinary Markdown files. **Open vault** shows them in Obsidian if you have it, or in Finder. Git leaves the folder out unless you want it in.
+- Projects without a vault stay as they are, and their agents are told nothing about it.
+
 ## 0.7.0
 
 - **Pause work closes the agents.** An agent that works finishes its current To Do first. One that only waits closes after five seconds, so a click by mistake can be taken back. Before, they stayed open and read their long conversations again each time the app was reopened. This was called Stop work.
