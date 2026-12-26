@@ -183,10 +183,10 @@ class Keeper:
         if d["do"] == "ticket":
             self.tickets = {d["ticket"]: time.time() + TICKET}      # one window at a time
             self.tell({"ticket": d["ticket"]})
-        elif d["do"] == "type":      # only while the question it answers is still on the screen
+        elif d["do"] in ("type", "write"):      # only while the question it answers is still on the screen, or what it adds to in the place to type
             self.read()
             now = squeeze("".join(self.screen.text()))
-            ok = all(squeeze(w) in now for w in d["while"]) and ("box" not in d or typing_box(self.screen.text()) == squeeze("›" + d["box"]))
+            ok = all(squeeze(w) in now for w in d["while"]) and (d["do"] == "type" or typing_box(self.screen.text()) == squeeze("›" + d["box"]))
             if ok:
                 self.typed += d["keys"].encode()
             self.tell({"typed": d["id"], "ok": ok})

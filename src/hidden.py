@@ -189,10 +189,11 @@ class Hidden:
     def type(self, pid, agent, keys, while_shown, box=None):
         """Press keys, but only while all of these texts are still on its screen. True if they were pressed.
 
-        box: and only while Codex's place to type holds exactly this and nothing else.
+        box: and only while Codex's place to type holds exactly this and nothing else. That has a word of its own, "write", because a
+        terminal that is still running from before 0.6.0 cannot look there. It does not know the word and presses nothing.
         """
         k, mark = self.link(pid, agent), secrets.token_hex(8)
-        if not k or not k.send(**{"do": "type", "id": mark, "keys": keys, "while": list(while_shown), **({"box": box} if box is not None else {})}):
+        if not k or not k.send(**{"do": "type" if box is None else "write", "id": mark, "keys": keys, "while": list(while_shown), "box": box}):
             return False
         with k.answered:
             k.answered.wait_for(lambda: mark in k.answers or k.over, ANSWERS)
