@@ -142,6 +142,16 @@ class Hidden(B.Flow):
     def test_quitting_catches_one_that_is_opening(self):
         pid = self.new("claude", "codex", wait=False); r = post("/api/end-all"); self.assertEqual(r["stuck"], []); time.sleep(2); self.assertEqual(self.open(pid), [])
 
+    def test_a_copy_of_the_shell_is_no_second_session(self):
+        """For each $(...) and each command zsh makes a copy of itself, which macOS lists with the same command until it runs something else.
+        It was taken for an agent with a window, so quitting while an agent opened asked Terminal and warned that it was still running."""
+        home = Path(self.env["BOARD_HOME"]); (home / ".zshrc").write_text(": $(zmodload zsh/zselect; : > '%s/copy'; zselect -t 400)\n" % self.tmp)      # a login setup that takes 4 seconds in a copy
+        pid = self.new("claude", "codex", wait=False); self.assertTrue(until((Path(self.tmp) / "copy").exists)); self.assertTrue(until(lambda: len({s["agent"] for s in self.open(pid)}) == 2))
+        procs = terminals.processes(); shells = {s["pid"] for s in self.open(pid)}; self.assertTrue(any(p["ppid"] in shells and p["command"] == procs[p["ppid"]]["command"] for p in procs.values() if p["ppid"] in procs), "no copy to be seen")
+        self.assertEqual([(s["agent"], s["hidden"]) for s in self.open(pid)], [("claude", True), ("codex", True)]); self.assertEqual(post("/api/end-all"), {"stuck": []}); self.assertEqual(self.open(pid), [])
+        run = str(self.data / "run"); row = lambda pid, ppid: {"pid": pid, "ppid": ppid, "uid": os.getuid(), "tty": "ttys900", "start": "1.0", "command": "/bin/zsh -f %s/show-1-claude.command" % run}      # and the same for a window onto one
+        self.assertEqual([v["pid"] for v in terminals.viewers(run, 1, {n: row(n, up) for n, up in ((50, 1), (51, 50), (52, 51))})], [50])
+
     def test_off_the_board_keeps_no_agents(self):
         pid = self.new("claude", "codex"); self.srv.kill(); self.srv.wait(); import sqlite3; db = sqlite3.connect(self.data / "board.db"); db.execute("UPDATE projects SET archived=1"); db.commit(); db.close(); self.boot(); self.assertTrue(until(lambda: not self.open(pid)))
 

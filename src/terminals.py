@@ -177,13 +177,19 @@ def find(folder, project, procs=None):
             continue
         path = Path(os.path.realpath(p["command"][len(SHELL) + 1:]))      # Terminal may resolve links in the path
         name = re.fullmatch(r"(\d+)-(.+)\.command", path.name)
-        if not name or str(path.parent) != folder or int(name[1]) != project:
+        if not name or str(path.parent) != folder or int(name[1]) != project or copied(procs, p):
             continue
         kids = [k for k in below(procs, p["pid"]) if procs[k]["ppid"] == p["pid"]]
         prompt = [k for k in kids if procs[k]["command"] == SHELL]
         use = "agent" if not prompt else "other" if below(procs, prompt[0]) else "idle"
         out.append(dict({k: p[k] for k in ("pid", "start", "tty", "command")}, agent=name[2], hidden=kept(procs, p), use=use))
     return sorted(out, key=lambda s: (s["agent"], s["pid"]))
+
+
+def copied(procs, p):
+    """Whether this is only a copy that a shell made of itself, for $(...) or to run a command. macOS lists it with the shell's own command until it runs something else."""
+    up = procs.get(p["ppid"])
+    return bool(up) and all(up[k] == p[k] for k in ("uid", "tty", "command"))
 
 
 def kept(procs, p):
@@ -197,7 +203,7 @@ def viewers(folder, project, procs=None):
     for p in procs.values():
         path = Path(os.path.realpath(p["command"][len(VIEWER) + 1:])) if p["command"].startswith(VIEWER + " /") else Path("/")
         name = re.fullmatch(r"show-(\d+)-(.+)\.command", path.name)
-        if name and p["uid"] == os.getuid() and p["tty"].startswith("ttys") and str(path.parent) == folder and int(name[1]) == project and not kept(procs, p):
+        if name and p["uid"] == os.getuid() and p["tty"].startswith("ttys") and str(path.parent) == folder and int(name[1]) == project and not kept(procs, p) and not copied(procs, p):
             out.append(dict({k: p[k] for k in ("pid", "start", "tty", "command")}, agent=name[2]))
     return sorted(out, key=lambda s: (s["agent"], s["pid"]))
 
