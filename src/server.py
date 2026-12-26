@@ -2836,7 +2836,8 @@ def end_all(board):
                 pid = p["id"]
                 for a in board.team(pid):
                     aid, why = a["id"], ""
-                    if (pid, aid) in errors or any(s["agent"] == aid and s["use"] == "agent" for s in now[pid][0]):
+                    here = [s for s in now[pid][0] if s["agent"] == aid]      # one that ended by itself before it was asked is gone too, whatever was said about it then
+                    if here and (pid, aid) in errors or any(s["use"] == "agent" for s in here):
                         why = errors.get((pid, aid)) or "It was asked to end but is still running."
                     elif board.connected(pid, aid) and a["kind"] != "local" and (pid, aid) not in ours:
                         why = "It is connected, but not from a terminal %s can recognise. Close it yourself." % APP_NAME

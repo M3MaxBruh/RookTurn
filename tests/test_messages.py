@@ -58,6 +58,12 @@ class Messages(unittest.TestCase):
         with mock.patch.object(S, "running_now", lambda b: {pid: (looks.pop(0) if looks else [], [])}), mock.patch.object(S.terminals, "close", return_value=[{"agent": "claude", "result": "closed", "detail": ""}]) as close: self.assertEqual(S.end_all(b), {"stuck": []})
         close.assert_called_once()
 
+    def test_one_that_ends_by_itself_while_all_are_ended(self):
+        b, pid = self.board("claude", "codex"); one = lambda a: {"pid": 9, "start": "x", "agent": a, "use": "agent", "hidden": True}; both = [one("claude"), dict(one("codex"), pid=10)]; said = [{"agent": a, "result": "still_open", "detail": "Its session changed, so it was left alone."} for a in ("claude", "codex")]
+        looks = [both]; last = [one("codex")]      # both were there at first; Claude was gone before it was asked, and Codex really is still there
+        with mock.patch.object(S, "running_now", lambda b: {pid: (looks.pop(0) if looks else last, [])}), mock.patch.object(S.terminals, "close", return_value=said): stuck = S.end_all(b)["stuck"]
+        self.assertEqual((len(stuck), stuck[0][:5]), (1, "Codex"), stuck)
+
     def test_a_note_reaches_only_its_agent(self):
         b, pid = self.board("claude", "codex", "gemini"); mail = lambda: {a: b.drain(pid, a) for a in b.ids(pid)}; mail(); b.cond.acquire()
         b.note(pid, "claude", "for the director"); self.assertEqual({a: len(m) for a, m in mail().items()}, {"claude": 1, "codex": 0, "gemini": 0}); b.note(pid, "codex", "for codex"); self.assertEqual({a: len(m) for a, m in mail().items()}, {"claude": 1, "codex": 1, "gemini": 0})
