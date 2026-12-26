@@ -751,7 +751,7 @@ function agentControls(p) {
     <p>${esc(description(p,g))}</p><p class="sub">${esc(agentDescription(g))}</p>${g.provider?`<p class="sub">${esc(server?sourceName(server):providerName(g.provider))} · ${esc(g.model)}</p>`:""}</div></div>
     ${g.role==="director"?guide:""}
     ${review?`<div class="reviewQuestion"><strong>R${review.num} · Read-only review for ${esc(label(p,review.asker))}</strong><p class="preserve">${esc(review.task)}</p></div>`:""}
-    ${!p.closing&&g.can.reopen?`<button data-reopen="${id}">${icon("restore")} Reconnect agent</button>`:""}
+    ${!p.closing&&g.can.reopen?(p.stop?openForReply(g):`<button data-reopen="${id}">${icon("restore")} Reconnect agent</button>`):""}
     ${g.can.show?showAgent(p.id,g.id,g.shown):""}
     ${g.state==="failed"&&g.can.use_window?`<button data-window="${id}">Start in a Terminal window</button>`:""}
     ${g.provider?'<button data-prefs="2">Local model settings</button>':""}
@@ -1098,9 +1098,12 @@ function restoreButtons(p){
   stop.title=p.stop?"Resume this project":"Let agents finish their current work, then close them";
 }
 // Reconnect one agent, one project or all projects with one decision.
+function openForReply(g){
+  return `<button data-reopen="${esc(g.id)}" aria-label="Open ${esc(g.label)} to answer" title="Open just to reply, then close again">${icon("reply")} Open to answer</button>`;
+}
 function reconnectList(all,project,agent,resume){
   return state.projects.filter(p=>all||p.id===project).flatMap(p=>
-    (resume&&p.stop?roster(p).filter(closed):offline(p)).filter(g=>!agent||g.id===agent).map(g=>({
+    (p.stop&&(resume||agent)?roster(p).filter(closed):offline(p)).filter(g=>!agent||g.id===agent).map(g=>({
       project:p.id,name:p.name,closing:!!p.closing,id:g.id,label:g.label,kind:kind(p,g.id),
       resume:!!g.can.pick_up,reason:g.why.pick_up||""
     }))
@@ -1153,7 +1156,10 @@ function askReconnect(list,resume){
 }
 async function restore(all,agent,resume=false){
   if(restoring)return;
+  const origin=document.activeElement;
   const project=pick, controls=agent&&$("#agentControls");
+  const reply=agent&&cur().stop;
+  if(reply&&!cur().agents[agent]?.can.reopen)return;
   if(all)$("#sidebar").close();
   const targets=()=>reconnectList(all,project,agent,resume);
   const list=targets();
@@ -1161,8 +1167,8 @@ async function restore(all,agent,resume=false){
   restoring=true;
   restoreButtons(cur());
   try{
-    let conversation=resume?"pick_up":"fresh";
-    if(list.length&&(resume||list.some(a=>a.resume))){
+    let conversation=resume||reply?"pick_up":"fresh";
+    if(!reply&&list.length&&(resume||list.some(a=>a.resume))){
       conversation=await askReconnect(list,resume);
       if(!conversation||!$("#lost").hidden)return;
       if(pick!==project||resume&&!cur()?.stop||JSON.stringify(targets())!==JSON.stringify(list)){
@@ -1178,9 +1184,12 @@ async function restore(all,agent,resume=false){
     }
     const r=all?await send("/api/restore-all",{conversation,seen}):await act("reopen",{agent,conversation,seen},project);
     if(r&&controls&&controls===$("#agentControls"))$("#sheet").close();
+    if(r&&reply)notice("Opening "+list[0].label+" to answer. Work stays paused.");
     if(r?.problems?.length)toast(r.problems.join(" "));
   }finally{
     resuming=null;restoring=false;restoreButtons(cur());
+    // The button was disabled while the dialog was open, so Escape cannot restore focus itself.
+    if(pick===project&&origin.isConnected&&(document.activeElement===document.body||$("#reconnect").contains(document.activeElement)))origin.focus({preventScroll:true});
   }
 }
 // Browser only. The Mac app asks the same questions in native panels.
@@ -1283,7 +1292,7 @@ function grace(p){
     if(hint.textContent!==text)hint.textContent=text;
   }
 }
-async function closeNow(p,agent){
+function closeNow(p,agent){
   const box=$("#closeNow");
   if(restoring||box.open||!p.stop||p.closing||!$("#lost").hidden)return;
   const targets=q=>roster(q).filter(g=>canInterrupt(g)&&(!agent||g.id===agent))
@@ -1293,16 +1302,18 @@ async function closeNow(p,agent){
   $("#closeTitle").textContent=agent?"Close "+list[0].label+" now?":"Close all agents now?";
   $("#closeList").innerHTML=list.map(g=>`<li><strong>${esc(g.label)}</strong><p>${esc(g.text)}</p></li>`).join("");
   $("#closeLocal").hidden=!!agent||!roster(p).some(g=>g.kind==="local");
-  box.returnValue="";
+  // Bind this confirmation to the work shown, even if another dialog just closed.
+  $("#confirmClose").onclick=async()=>{
+    box.close();
+    if(pick!==p.id||!$("#lost").hidden||restoring)return;
+    if(!cur()?.stop||cur().closing||JSON.stringify(targets(cur()))!==JSON.stringify(list)){
+      toast("Work changed while you were deciding. Check the board before closing agents.");
+      return;
+    }
+    restoring=true;restoreButtons(cur());
+    try{await act("close-now",{agent},p.id)}finally{restoring=false;restoreButtons(cur())}
+  };
   show(box);
-  await new Promise(resolve=>box.addEventListener("close",resolve,{once:true}));
-  if(box.returnValue!=="close"||pick!==p.id||!$("#lost").hidden)return;
-  if(!cur()?.stop||cur().closing||JSON.stringify(targets(cur()))!==JSON.stringify(list)){
-    toast("Work changed while you were deciding. Check the board before closing agents.");
-    return;
-  }
-  restoring=true;restoreButtons(cur());
-  try{await act("close-now",{agent},p.id)}finally{restoring=false;restoreButtons(cur())}
 }
 function clockText(seconds) {
   const s=Math.floor(seconds), h=Math.floor(s/3600), m=Math.floor(s/60)%60;
@@ -1351,7 +1362,8 @@ function faces(p) {
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
     const show=g.can.show?showAgent(p.id,g.id,g.shown):"";
     const close=pause&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
-    const tools=pause&&(show||close)?`<div class="pauseActions row">${show}${close}</div>`:show;
+    const answer=pause&&!p.closing&&g.can.reopen?openForReply(g):"";
+    const tools=pause&&(show||close||answer)?`<div class="pauseActions row">${show}${close}${answer}</div>`:show;
     const progress=pause?`<span class="pauseDetail ${g.attention?"attention":""}"><i class="dot"></i><span>${esc(g.state==="failed"?"Start failed · ":"")}${esc(pause.text)}</span></span>`:
       `<span class="row"><span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
       <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show?"":icon("right")}</span>`;
@@ -1538,16 +1550,36 @@ function search(show){
   if(show)$("#search").focus();
   else{$("#search").value="";conversation(cur());jump()}
 }
+// For Everyone, only the agent responsible for replying may need to open.
+// In a pair with no holder the server picks whoever is connected at delivery.
+function replyTarget(p,to){
+  if(!p.stop||p.closing||!to)return "";
+  const mayOpen=g=>g.kind!=="local"&&(closed(g)||g.pause?.state==="closing");
+  const id=to==="all"?p.director||p.turn:to;
+  if(p.agents[id])return mayOpen(p.agents[id])?id:"";
+  return to==="all"&&roster(p).some(mayOpen)?"all":"";
+}
 function compose(p){
   const recipient=$("#to").value,notice=$("#audience");
   const missing=!recipient || (recipient!=="all"&&!p.agents[recipient]);
   const copy=p.director&&recipient!=="all"&&recipient!==p.director;
   notice.textContent=missing?"The recipient left. Choose who should get this note.":
+    copy&&p.stop?"The recipient replies. The director gets a copy.":
     copy?"The recipient replies. "+label(p,p.director)+" gets a copy as director.":
     recipient!=="all"?"":
     p.director?"Everyone gets this note, which uses more tokens. The director replies.":
     p.roster.includes(p.turn)?"Both agents get this note. The agent in control replies.":"Both agents get this note. One replies.";
   notice.hidden=!notice.textContent;notice.classList.toggle("invalid",missing);
+  const target=replyTarget(p,recipient), check=$("#openToReply");
+  const key=target?[p.id,recipient,target].join(":"):"";
+  // Consent to start an agent is for this recipient and this note only.
+  if(check.dataset.key!==key){check.checked=false;check.dataset.key=key}
+  $("#delivery").hidden=!target;
+  check.disabled=!target||!!$("#note")._busy;
+  if(target){
+    $("#openLabel").textContent=recipient==="all"?"Open one agent to answer":"Open it to answer";
+    $("#deliveryHint").textContent=check.checked?"Closes after replying. Work stays paused.":recipient==="all"?"Closed agents read it on reopening.":"Your note waits until it reopens.";
+  }else $("#deliveryHint").textContent="";
   $("#sendNote").disabled=missing||!$("#notetext").value.trim()||!!$("#note")._busy;
 }
 function recipients(p,changed){
@@ -1572,6 +1604,7 @@ function fitNote(){
 }
 $("#search").oninput=()=>conversation(cur());
 $("#to").onchange=()=>{pickedRecipient=$("#to").value;compose(cur())};
+$("#openToReply").onchange=()=>compose(cur());
 $("#notetext").oninput=()=>{fitNote();compose(cur())};
 document.addEventListener("keydown",e=>{
   if(!cur()||$("dialog[open]"))return;
@@ -1857,7 +1890,6 @@ document.addEventListener("click",async e=>{
   else if(b.id==="quit")await quitDashboard(b);
   else if(d.conversation)$("#reconnect").close(d.conversation);
   else if(b.id==="closeAll"||d.interrupt)closeNow(p,d.interrupt);
-  else if(b.id==="confirmClose")$("#closeNow").close("close");
   else if(b.id==="restore"||b.id==="restoreAll")restore(b.id==="restoreAll");
   else if(b.id==="addAgent")addAgent(p);
   else if("connectComputer" in d)editConnection(null,true);
@@ -1899,8 +1931,10 @@ document.addEventListener("click",async e=>{
   else if(b.id==="more")projectSheet(p);
   else if(b.id==="stop"){
     if(p.stop)return restore(false,null,true);
+    const focused=document.activeElement===b;
     restoring=true;restoreButtons(p);
     try{await act("stop",{on:true})}finally{restoring=false;restoreButtons(cur())}
+    if(focused&&pick===p.id&&document.activeElement===document.body)b.focus({preventScroll:true});
   }
   else if(b.id==="remove")removeProject(p);
   else if(d.agent)agentSheet(p,p.agents[d.agent]);
@@ -1969,9 +2003,16 @@ document.addEventListener("submit",async e=>{
   }else if(f.id==="note"){
     const i=$("#notetext"),body=i.value,id=pick,to=$("#to").value;
     if($("#sendNote").disabled||!body.trim()||!to||f._busy)return;
-    const choice=pickedRecipient;
+    const choice=pickedRecipient, target=replyTarget(cur(),to);
+    const open=!!target&&$("#openToReply").checked;
     f._busy=true;compose(cur());
-    if(await act("note",{to,body},id)){
+    const result=await act("note",{to,body,open:open||undefined},id);
+    if(result){
+      if(result.why)notice("Note saved. The agent couldn’t open. "+result.why);
+      else if(result.opened===1)notice("Agent opened to answer. Work stays paused.");
+      else if(result.opened===0&&open)notice("Note sent. The agent is already open.");
+      else if(target&&!open)notice("Note saved. Closed agents receive it when they reopen.");
+      if(pick===id)$("#openToReply").checked=false;
       // A different draft may already have been started, or the board may have switched.
       if(pick===id&&i.value===body&&pickedRecipient===choice){
         i.value="";
@@ -2553,6 +2594,10 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 #note .sub{font-size:12px}
 #note #audience{margin:0 0 8px 3px;overflow-wrap:anywhere}
 #note #audience.invalid{color:var(--red)}
+#delivery{display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px;margin:0 0 8px 3px;font-size:12px}
+#delivery label{gap:6px;cursor:pointer;color:var(--accentUI);font-weight:600}
+#delivery input{flex:none;width:15px;height:15px;padding:0;margin:0;accent-color:var(--mint)}
+#delivery input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 #note button[disabled]{opacity:.72}
 #alerts .card{padding:11px 12px;background:var(--cream);border-color:var(--goldLine);color:var(--amber)}
 #alerts .card p{margin-top:4px}
@@ -2573,6 +2618,13 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 #inboxBody form input{min-width:0}
 #inboxBody .done:hover{border-color:#105b47}
 @media(max-height:700px){#note textarea{height:37px;margin-bottom:5px}#note{padding:7px 9px}}
+/* At the minimum window height, leave space for the thread and the Send row. */
+@media(max-height:750px){
+  main:has(#pauseBar:not([hidden])) #chat:has(#searchBar:not([hidden]))>header{display:none}
+  #note:has(#delivery:not([hidden])){max-height:calc(100% - 96px);overflow-y:auto}
+  #note:has(#delivery:not([hidden])) textarea{max-height:clamp(38px,100vh - 545px,14vh)}
+  #note #audience,#delivery{margin-bottom:5px}
+}
 #clearInbox{text-align:center;max-width:280px;padding:14% 10px 12px;margin:auto}
 #clearInbox svg{width:170px;height:105px;margin:auto}
 #clearInbox h3{font-size:16px;margin:10px 0 6px}
@@ -2632,7 +2684,11 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 .seat .face{width:100%;flex:auto;scroll-snap-align:none}
 .seat .reveal{position:absolute;right:12px;bottom:13px;background:var(--surface)}
 .seat:has(.reveal) .face>span:last-child{padding-right:67px}
-.pausing .face{justify-content:flex-start}
+.pausing .face{justify-content:flex-start;padding-inline:14px}
+.pausing .face>.row{gap:7px}
+.pausing .face .avatar{width:32px;height:32px}
+.pausing .face strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.18}
+.pausing .face .role{font-size:11.75px}
 .pausing:has(.pauseActions) .face{padding-bottom:48px}
 .pausing:has(.reveal) .face>span:last-child{padding-right:0}
 .pauseDetail{display:flex;align-items:baseline;gap:7px;font-size:13px;line-height:1.35;color:var(--muted);font-weight:500}
@@ -2645,6 +2701,8 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 .pauseActions button{background:var(--soft);border-color:var(--line)}
 .pauseActions button:enabled:hover,#pauseBar button:enabled:hover{border-color:var(--muted)}
 .pauseActions [data-interrupt]{margin-left:auto}
+.pauseActions [data-reopen]{color:var(--accentUI);background:var(--tint)}
+.pauseActions [data-reopen] svg{width:15px;height:15px}
 @media(max-height:720px){
   #pauseBar{margin-bottom:8px;min-height:32px;padding-block:3px}
   .pauseActions{bottom:8px}
@@ -2963,8 +3021,12 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
         <button class="jump" id="latest" hidden data-icon="down">Latest</button>
       </div>
       <form class="footer" id="note">
-        <textarea id="notetext" rows="2" placeholder="Write a note…" aria-label="Your note" aria-describedby="audience"></textarea>
+        <textarea id="notetext" rows="2" placeholder="Write a note…" aria-label="Your note" aria-describedby="audience deliveryHint"></textarea>
         <p class="sub" id="audience" hidden></p>
+        <div id="delivery" hidden>
+          <label class="row"><input id="openToReply" type="checkbox" aria-describedby="deliveryHint"><span id="openLabel"></span></label>
+          <span class="sub" id="deliveryHint"></span>
+        </div>
         <div class="row"><span class="sub">To</span><select name="to" id="to" aria-label="Send note to"></select><div class="grow"></div><button class="primary" id="sendNote" title="Enter to send, Shift + Enter for a new line">Send <span data-icon="send"></span></button></div>
       </form>
     </section>
