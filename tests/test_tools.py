@@ -12,6 +12,15 @@ class Tools(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.tmp, True); self.env = dict({k: v for k, v in os.environ.items() if not k.startswith("BOARD_")}, BOARD_PORT=str(B.PORT), TMPDIR=self.tmp)
 
+    def test_nothing_is_written_into_the_app(self):
+        """A single compiled copy beside a program breaks the app's signature. Each program that is started by itself, as Python would run it anywhere."""
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d) / "app"; app.mkdir(); [shutil.copy(f, app / f.name) for f in (TOOLS.parent / "src").iterdir() if f.is_file()]; before = sorted(f.name for f in app.rglob("*")); env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+            alone = [f for f in sorted(app.glob("*.py")) if '__name__ == "__main__"' in f.read_text(encoding="utf-8") or f.name == "codex_notify.py"]; self.assertGreater(len(alone), 5)
+            run = [subprocess.Popen([sys.executable, str(f), "--help"], env=dict(env, BOARD_DATA=d + "/data", BOARD_PORT="1", HOME=d), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for f in alone]; end = time.time() + 4
+            while time.time() < end and any(p.poll() is None for p in run): time.sleep(0.1)      # one that waits for a board has loaded everything by then
+            [(p.kill(), p.wait()) for p in run]; self.assertEqual(sorted(x.name for x in app.rglob("*")), before)
+
     def test_no_folder_means_nothing_happens(self):
         fake = Path(self.tmp) / "bin"; fake.mkdir()
         for name, text in (("mktemp", "exit 1"), ("pkill", "echo pkill >> '%s/used'" % self.tmp), ("killall", "echo killall >> '%s/used'" % self.tmp), ("python3", "echo python3 >> '%s/used'" % self.tmp)): (fake / name).write_text("#!/bin/sh\n%s\n" % text); (fake / name).chmod(0o755)

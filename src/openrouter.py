@@ -24,8 +24,9 @@ import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import connections
-import shell
+sys.dont_write_bytecode = True      # also when it runs by itself, for a key: the app folder must stay as it was signed
+import connections  # noqa: E402
+import shell  # noqa: E402
 
 ADDRESS = "https://openrouter.ai/api/v1"
 ID = "openrouter"                    # what its key is filed under

@@ -9,6 +9,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 - **Autoupdate** in Settings, off at first, downloads and checks a new version at night and then waits for you to restart.
 - Each download has to be signed with our key and is tried before it is used. If the new version does not start, the one before comes back by itself.
 - `"updates": false` in config.json ends every look.
+- Fixed: with an OpenRouter agent, Python saved helper files inside the app, which broke its signature. The app folder now stays as it was signed.
 
 ## 0.9.0
 
