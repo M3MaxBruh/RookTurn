@@ -33,7 +33,7 @@ class Vault(unittest.TestCase):
         b, pid, d = self.new(); v = d / "Harbor Notes Vault"; self.assertEqual(sorted(os.listdir(v)), [".gitignore", ".ignore", "Start here.md"]); page = (v / "Start here.md").read_text(encoding="utf-8")
         for x in ("# Harbor Notes\n", "Map the harbor", "`[[name]]`", "None yet."): self.assertIn(x, page)
         self.assertEqual(sorted(os.listdir(d)), ["AGENTS.md", "Harbor Notes Vault"]); t = self.says(d); self.assertEqual((t.count("## The vault"), t.count("`Harbor Notes Vault`"), t.count("{{")), (1, 1, 0)); self.assertLess(t.index("## The vault"), t.index("## The owner\n"))
-        self.assertLessEqual(len(vault.rules("Harbor Notes Vault").split()), 105); notes, can, why = self.view(b, pid); self.assertEqual(notes, {"name": "Harbor Notes Vault", "there": True, "opens": "finder"}); self.assertEqual((can["vault"], can["open_vault"]), (False, True)); self.assertIn("has a vault", why["vault"])
+        self.assertLessEqual(len(vault.about("Harbor Notes Vault").split()), 105); notes, can, why = self.view(b, pid); self.assertEqual(notes, {"name": "Harbor Notes Vault", "there": True, "opens": "finder"}); self.assertEqual((can["vault"], can["open_vault"]), (False, True)); self.assertIn("has a vault", why["vault"])
         self.assertIn("has a vault", self.refused(S.add_vault, b, pid)); self.assertTrue(S.already_loaded(str(d), "claude")); self.assertTrue(S.already_loaded(str(d), "gemini"))
 
     def test_without_one_nothing_is_different(self):

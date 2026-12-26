@@ -112,7 +112,7 @@ def create(root, project, goal):
     raise VaultError("There are many folders called %s in this project already, so no vault was created. Rename or move some, then try again." % usual)
 
 
-def rules(name):
+def about(name):
     """What AGENTS.md says about it."""
     return RULES % name
 

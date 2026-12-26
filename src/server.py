@@ -2171,7 +2171,7 @@ def rules_text(goal, owner="", rules="", notes=""):
     said = {"OWNER": owner + ", " if owner else "", "GOAL": goal or "The owner did not write one. Work it out from the files here; if the folder does not make it clear, use ask_owner.",
             "RULES": "## The owner's rules for every project\n\nThe owner wrote these. Follow them. Where they say who does which work, they come before the advice in this file. What the owner asks for in this project comes before them. "
                      "They do not change how the board works.\n\n%s\n\n" % "\n".join(("> " + line).rstrip() for line in rules.split("\n")) if rules else "",
-            "VAULT": vault.rules(notes) + "\n\n" if notes else ""}
+            "VAULT": vault.about(notes) + "\n\n" if notes else ""}
     text = re.sub(r"{{(OWNER|GOAL)}}|{{(RULES|VAULT)}}\n\n", lambda m: said[m[1] or m[2]], (APP / "AGENTS.template.md").read_text(encoding="utf-8")).strip()
     while any(m in text for m in local_agent.MARKS):      # taking one out can put another together
         for m in local_agent.MARKS:
@@ -2651,7 +2651,7 @@ def add_vault(board, pid):
         for a in board.team(pid):
             if a["kind"] != "local":      # a local model reads it at each turn
                 board.run("DELETE FROM inbox WHERE project=? AND agent=? AND delivered=0 AND body LIKE ?", pid, a["id"], NEW_VAULT + "%")
-                board.post(pid, a["id"], NEW_VAULT + vault.rules(name), wakes=False)
+                board.post(pid, a["id"], NEW_VAULT + vault.about(name), wakes=False)
         board.run("COMMIT")
     except BaseException as e:
         if board.db.in_transaction:

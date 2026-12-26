@@ -384,7 +384,7 @@ class LocalAgent:
             pass
         with self.b.cond:
             notes = self.b.vault(self.b.project(self.pid))
-            extra += "\n" + vault.rules(notes) + "\n" if notes else ""
+            extra += "\n" + vault.about(notes) + "\n" if notes else ""
             extra = ("\nThe owner's rules for every project. Follow them, but what the owner asks for in this project comes first:\n" + self.b.rules() + "\n" if self.b.rules() else "") + extra
             name = self.b.name(self.pid, self.id)      # the owner can rename it at any time
         return RULES % {"label": name, "id": self.id, "root": files.root, "how": NOTE if look is ANSWERING else LOOK if look else WORK, "extra": extra}
