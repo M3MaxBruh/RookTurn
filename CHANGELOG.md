@@ -6,7 +6,8 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 
 - **Pause work closes the agents.** An agent that works finishes its current To Do first. One that only waits closes after five seconds, so a click by mistake can be taken back. Before, they stayed open and read their long conversations again each time the app was reopened. This was called Stop work.
 - Each card shows how far its agent is. **Close now** does not wait for it.
-- **Resume work** offers to reopen the agents, with their earlier conversations or fresh, or to leave them closed.
+- **Resume work** opens the agents again, with their earlier conversations or fresh.
+- **Refresh all agents**, in a project's menu, gives every agent an empty context: each finishes its current To Do, closes and comes back by itself. The board stays as it is.
 - You can write to a closed agent. Your note waits until you resume, or you open just that agent: it answers and closes again.
 - Reconnect all agents leaves paused projects alone.
 - Tried with the real Codex and a stand-in for its model, and with stand-ins for the other tools. They are closed and reopened the same way as when you quit the app.

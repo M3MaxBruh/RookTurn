@@ -504,7 +504,7 @@ director also gets the model, effort and size of every member, and the team's or
 
 ## Other project fields
 
-- `id`, `name`, `path`, `goal`, `phase` (`planning` or `working`), `stop` (the owner paused work), `stopped` (and nobody is running any more, except those that stay), `closes_at` (`null`, or when the first agents are closed after the click). See Pausing work.
+- `id`, `name`, `path`, `goal`, `phase` (`planning` or `working`), `stop` (the owner paused work), `stopped` (and nobody is running any more, except those that stay), `refresh` (it is paused only until all agents have started again), `closes_at` (`null`, or when the first agents are closed after the click). See Pausing work.
 - `todos[]`: `num`, `owner`, `title`, `status` (`open`, `doing`, `blocked`, `done`), `note`.
 - `looks[]`: questions that are out now: `num`, `asker`, `agent`, `task`, `created`, `started`. Show them as
   R1, R2 and so on. Each leaves the list when its report is in. Several agents can be `looking` at once,
@@ -536,6 +536,7 @@ All of these take `project` (the project id) as well.
 | `/api/act/todo` | `owner`, `title` | |
 | `/api/act/edit-todo` | `num`, and any of `owner`, `title`, `status` (`open` or `dropped`) | refused once the To Do is in progress or finished |
 | `/api/act/stop` | `on`; to resume also `conversation` and `seen` | Pause work and Resume work. See Pausing work |
+| `/api/act/refresh` | | Refresh all agents: each starts again with an empty context. For as long as `can.refresh` is true, otherwise `why.refresh` says why not. See Pausing work |
 | `/api/act/close-now` | `agent` optional | while work is paused: closes this agent, or all of them, without waiting until they are done |
 | `/api/act/decide` | `num`, `answer` | |
 | `/api/act/complete` | `num`, `done`, `result` | |
@@ -575,11 +576,15 @@ Without `project`: `/api/projects` with `path`, `goal`, `agents` and `director` 
 
 `stopped` is true once every agent is `closed` or `here`.
 
-**Resume work** is the same call with `on: false`. Offer what Reconnect agents offers, for the agents that are not running (`state` `paused` or `failed`): `conversation` is `pick_up`, `fresh`, or `none` to leave them closed, and `seen` is as under
-Reconnecting. If none has to be opened, there is nothing to ask. Answer: `{"opened": 3}`. If they cannot be opened, the error says why, nothing is started, and work stays paused. While agents are just being closed it waits for that, up to 20 seconds. One that ended its turn while work was paused is closed and opened again, because nothing else can wake it.
+**Resume work** is the same call with `on: false`. Offer what Reconnect agents offers, for the agents that are not running (`state` `paused` or `failed`): `conversation` is `pick_up` (also if it is left out) or `fresh`, and `seen` is as under
+Reconnecting. Work never goes on without its agents, so there is no way to leave them closed. If none has to be opened, there is nothing to ask. Answer: `{"opened": 3}`. If they cannot be opened, the error says why, nothing is started, and work stays paused. While agents are just being closed it waits for that, up to 20 seconds. One that ended its turn while work was paused is closed and opened again, because nothing else can wake it.
 
 **Writing to an agent that is closed.** A note to it stays `waiting` until work goes on. With `open: true` that one agent is opened with its earlier conversation, answers, and is closed again: `{"opened": 1}`. If that fails, the note is on the board all the same,
 and the answer is `{"opened": 0, "why": "..."}`. If it is still running, it gets the note there: `{"opened": 0}`. An agent that already has a note waiting can be opened later with `/api/act/reopen` and its `agent`, for as long as `can.reopen` is true.
+
+**Refresh all agents** (`/api/act/refresh`) is a pause that ends by itself. `stop` and `refresh` are true, every agent finishes and closes as in any pause, with the same `pause` states and `close-now`, and when all are `closed` or `here` they are opened with an empty context and work goes on.
+To Dos, messages and decisions stay. What an agent only knew from its conversation is lost; one that works is told so beforehand, one that only listens is not woken for it. The page should ask once before it starts. Notes wait until the agents are back.
+A click on Resume work stops the refresh and brings back those that are closed already, as usual. Pause work (`stop` with `on: true`) leaves them closed instead. One that cannot be closed keeps its conversation, and the message at the end names it. If the agents cannot be opened again, or the app is closed in between, work stays paused and a message says why.
 
 An agent added while work is paused joins at once and opens when work goes on. Control can be given to an agent that is closed; it has it when it is opened again.
 

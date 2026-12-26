@@ -171,7 +171,11 @@ A closed agent uses nothing. You can still read the board, add To Dos and write 
 
 ![Harbor Notes is paused. Claude and Grok are closed, and the local model is standing by. Grok’s card offers Open to answer for a waiting note. Resume work is at the top right.](docs/images/paused.png)
 
-**Resume work** asks whether to reopen the agents with their earlier conversations, start them fresh or leave them closed. An agent that picks up a long conversation has to read it again, so a pause of a few minutes saves little. **Reconnect all agents** leaves paused projects alone.
+**Resume work** opens the agents again. RookTurn asks whether they pick up their earlier conversations or start fresh. An agent that picks up a long conversation has to read it again, so a pause of a few minutes saves little. **Reconnect all agents** leaves paused projects alone.
+
+### Refresh all agents
+
+Long conversations fill up an agent’s context and use more of your plan. **Refresh all agents**, in the project’s **⋯** menu, gives the whole team a new start: every agent finishes its current To Do, closes and comes back by itself with an empty context. To Dos, messages and decisions stay on the board, and the agents read there what was done so far. What an agent only knew from its conversation is lost, so RookTurn asks once before it starts.
 
 ### Quit and reconnect
 

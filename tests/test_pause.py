@@ -22,6 +22,16 @@ class Pause(B.Flow):
         return str(e.exception)
     def doing(self, b, pid, agent): b.run("UPDATE projects SET turn=? WHERE id=?", agent, pid); b.add_todos(pid, agent, ["Draw the map"]); b.run("UPDATE todos SET status='doing' WHERE project=?", pid)
 
+    # ---------- all agents start again with an empty context
+    def test_what_agents_hear_of_a_refresh(self):
+        b, pid = self.board(*TEAM); self.doing(b, pid, "claude"); b.refresh(pid); said = b.status(pid, "claude"); self.assertIn("paused this project to refresh all agents", said); self.assertIn("Finish #1 and nothing else", said); self.assertIn("start again with an empty context. What is only in this conversation is lost", said); self.assertNotIn(S.CLOSES, said); p = b.snapshot()["projects"][0]; self.assertEqual((p["refresh"], p["stop"], p["can"]["refresh"], p["why"]["refresh"]), (True, True, False, S.REFRESHING)); self.assertEqual(b.to_reopen(), [])
+        b.note(pid, "codex", "How far?"); self.assertFalse(b.snapshot()["projects"][0]["agents"]["codex"]["can"]["reopen"]); b.paused_at[pid] -= OLD; self.assertEqual(b.to_reopen(), [])      # Claude is not done
+        b.run("UPDATE todos SET status='done'"); [b.facts(pid, a).update(met=True, idle=True) for a in b.ids(pid)]; [b.closed(pid, a) for a in b.ids(pid)]; self.assertEqual(b.to_reopen(), [pid]); b.stop_work(pid, True); self.assertEqual(b.to_reopen(), []); self.assertIn("stay closed until it goes on", b.q("SELECT body FROM messages ORDER BY id DESC LIMIT 1")[0]["body"])      # paused instead
+        self.assertIn("choose a fresh start", self.refused(b.refresh, pid)); b.stop_work(pid, False); self.assertTrue(b.snapshot()["projects"][0]["can"]["refresh"])
+
+    def test_a_board_from_before_can_be_refreshed(self):
+        b, pid = self.board(*PAIR); b.db.execute("ALTER TABLE projects DROP COLUMN refresh"); b.add_columns(); self.assertTrue(b.snapshot()["projects"][0]["can"]["refresh"]); b.refresh(pid); self.assertTrue(b.snapshot()["projects"][0]["refresh"])
+
     # ---------- who is closed, and when
     def test_who_listens_is_closed_without_being_woken(self):
         for kinds in (PAIR, TEAM):

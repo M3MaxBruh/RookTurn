@@ -171,6 +171,8 @@ def take_away(state, name):
 
 
 PAUSED, CLOSED = "Work is paused. Resume work to open the agents again.", "Closed while work is paused"      # the server's words; a test compares them
+REFRESHING, AGAIN = "The agents are being refreshed. They come back by themselves.", "Closed. Starts again with an empty context"
+PAUSED_ALREADY = "Work is paused. Resume it and choose a fresh start."
 # agent -> (state, detail, how far it is with the pause, its words). See Pausing work in docs/CONTRACT.md
 HALFWAY = {"claude": ("working", "", "finishing", "Finishing #3, Sync when the network returns"), "codex": ("listening", "", "closing", "Closing"),
            "claude-2": ("approve", "Needs your approval", "finishing", "Waits for your answer"), "claude-3": ("paused", CLOSED, "closed", CLOSED),
@@ -180,16 +182,19 @@ HALFWAY = {"claude": ("working", "", "finishing", "Finishing #3, Sync when the n
 def pause(state, name):
     """The first project is paused: half way, or with everyone closed. "paused-note": a message waits for one that is closed."""
     p = state["projects"][0]
-    p.update(stop=True, looks=[], closes_at=time.time() - 60)
-    p["can"]["restore"], p["why"]["restore"] = False, PAUSED
+    again = name == "refreshing"
+    p.update(stop=True, looks=[], closes_at=time.time() - 60, refresh=again)
+    p["can"].update(restore=False, refresh=False)
+    p["why"].update(restore=REFRESHING if again else PAUSED, refresh=REFRESHING if again else PAUSED_ALREADY)
     for a in p["agents"].values():
         local = a["kind"] == "local"
-        mode, detail, how, words = (a["state"] if a["state"] == "unavailable" else "listening", a["detail"] if a["state"] == "unavailable" else "", "here", "Stands by") if local else HALFWAY[a["id"]] if name == "pausing" else ("paused", CLOSED, "closed", CLOSED)
+        mode, detail, how, words = (a["state"] if a["state"] == "unavailable" else "listening", a["detail"] if a["state"] == "unavailable" else "", "here", "Stands by") if local else HALFWAY[a["id"]] if name != "paused" else ("paused", CLOSED, "closed", CLOSED)
+        detail, words = (AGAIN if again and x == CLOSED else x for x in (detail, words))
         a.update(state=mode, detail=detail, pause={"state": how, "text": words}, attention=mode == "approve", activity="", quiet=0, running=how == "finishing" and a["running"], doing=a["doing"] if how == "finishing" else None)
         if how == "closed":
-            a["can"].update(show=False, use_window=False, reopen=bool(a["owes"]))
+            a["can"].update(show=False, use_window=False, reopen=bool(a["owes"]) and not again)
             a["why"].update(show="It is not running.")
-            a["why"].pop("reopen", None) if a["owes"] else a["why"].update(reopen=PAUSED)
+            a["why"].pop("reopen", None) if a["can"]["reopen"] else a["why"].update(reopen=REFRESHING if again else PAUSED)
         else:
             a["can"].update(show=not local, reopen=False)
             a["why"]["reopen"] = "It is not offline."
@@ -256,8 +261,9 @@ SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("reconnect", "After a quit: some agents can pick up their conversation, some cannot, and local ones never do", "Reconnect, with either choice. In the first project one conversation is gone and one agent never had any."),
     ("reconnect-fresh", "After a quit, and nobody has a conversation to pick up", "There is nothing to choose."),
     ("pausing", "Work was just paused: one finishes, one waits for an answer, one is closing, one is closed, one cannot be closed", "Close now. Otherwise Claude finishes after 20 seconds."),
-    ("paused", "Work is paused and every agent is closed", "Resume work, with each choice. Write to an agent with and without opening it: it answers after a moment and closes again."))})
-PAUSES = ("pausing", "paused")
+    ("paused", "Work is paused and every agent is closed", "Resume work, with each choice. Write to an agent with and without opening it: it answers after a moment and closes again."),
+    ("refreshing", "All agents are being refreshed: the same moment as in pausing, but they come back by themselves", "Close now, or wait: when the last one is closed, all start again. Resume work stops the refresh."))})
+PAUSES = ("pausing", "paused", "refreshing")
 
 
 def gemini_models():
