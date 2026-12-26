@@ -2,6 +2,13 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.9.0
+
+- **How much is left of your plan, next to each agent.** For Claude, Codex and Gemini it is the percentage of the weekly limit, in green, yellow or red. The color goes by pace: whether what is left lasts until the limit is reset. If the 5-hour limit is used up, the card shows that.
+- For models through OpenRouter it is the dollars left on your key, or what was spent today if the key has no limit. For free models it is the requests left today.
+- Grok's tool does not say how much is left, and local models use no plan.
+- The numbers come from your own signed-in tools. Asking them uses no tokens. **Show how much is left of your plans** in Settings switches it off.
+
 ## 0.8.1
 
 - **Pause work and Refresh all agents reach an agent in the middle of its work.** Every agent hears of it after the step it is on, also Codex, OpenRouter models, Grok and local models. Before, a busy Codex without a To Do in progress could work on for a long time.

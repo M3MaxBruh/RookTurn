@@ -17,6 +17,7 @@ import accounts as makers  # noqa: E402
 import catalog  # noqa: E402
 import connections as links  # noqa: E402
 import openrouter as router  # noqa: E402
+import usage as plans  # noqa: E402
 from approvals import STEPS  # noqa: E402
 import fake_openrouter  # noqa: E402
 
@@ -286,7 +287,61 @@ SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("vault-finder", "A vault on a Mac without Obsidian", "Open vault, which would open in Finder."),
     ("vault-gone", "A vault whose folder was moved or renamed", "Open vault says why not, and a new one can be created."),
     ("vault-fails", "A vault cannot be created", "Create a vault. macOS does not allow it."))})
+SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
+    ("usage", "How much is left of each plan: one agent of every kind", "Look at the details of each. Switch it off in Settings, and on again."),
+    ("usage-low", "Plans that run out before their reset, and little left on an OpenRouter key", "Yellow and red, by pace."),
+    ("usage-empty", "The 5-hour limit is used up, and so is OpenRouter's", "0% in red, although much is left of the week."),
+    ("usage-old", "The last readings are too old, or a limit was reset since", "Grey, with the reason in the details."),
+    ("usage-open", "An OpenRouter key without a limit: what was spent today", "The words have to say that this was spent, not left."),
+    ("usage-waiting", "Nothing has been read yet", ""),
+    ("usage-signed-out", "The tools are signed out, and OpenRouter has no key", ""),
+    ("usage-failed", "The tools gave no numbers", ""),
+    ("usage-off", "Switched off in Settings", "The cards show nothing. Switch it on."))})
 PAUSES = ("pausing", "pausing-unheard", "paused", "refreshing")
+
+
+def usage(name="usage"):
+    """How much is left, worked out by the app itself from made-up readings."""
+    now, H, D = time.time(), 3600, 86400
+    if name == "usage-off":
+        return {"on": False, "sources": {}}
+    def read(session, week, days, *more, ago=60, **failed):      # what is used, and the days until the week ends
+        return dict({"windows": [plans.window("session", "5 hours", session, now + 3 * H, 5 * H), plans.window("weekly", "Weekly", week, now + days * D, 7 * D), *more], "read": now - ago}, **failed)
+    large, late = plans.window("model", "Weekly, Large", 25, now + 4 * D, 7 * D), {"state": "unavailable", "why": "Codex did not answer in time."}
+    gone = {k: {"state": "unavailable", "why": "%s's answer was not understood." % plans.NAMES[k]} for k in plans.ASKED}
+    claude, codex, gemini = {
+        "usage-low": (read(40, 62, 4), read(20, 88, 5), read(70, 99.6, 2)), "usage-empty": (read(100, 42, 4, large), read(10, 100, 3), read(0, 0, 6)), "usage-old": (read(9, 42, 4, large, ago=1500), read(30, 71, 3, **late), read(5, 60, -0.1)),
+        "usage-waiting": (None,) * 3, "usage-signed-out": tuple({"state": "signed_out", "why": "%s is signed out." % plans.NAMES[k]} for k in plans.ASKED), "usage-failed": tuple(gone.values())}.get(name, (read(9, 42, 4, large), read(30, 45, 4.5), read(5, 12, 6)))
+    status, detail, key = {"usage-signed-out": ("none", "Not set up", None), "usage-waiting": ("checking", "Reading its models", None), "usage-old": ("offline", "OpenRouter cannot be reached", "sk-or-test"),
+                           "usage-open": ("ready", "Ready", "sk-or-open"), "usage-empty": ("ready", "Ready", "sk-or-empty")}.get(name, ("ready", "Ready", "sk-or-test"))
+    m = router.allowance(fake_openrouter.KEYS.get(key)) if name != "usage-failed" else {}
+    m = dict(m, left=m["limit"] * 0.06, free={"limit": 1000, "left": 41}) if name == "usage-low" else m
+    m = dict(m, spent_today=0.38) if name == "usage-open" else m
+    out = {k: plans.view(k, r, now) for k, r in zip(plans.ASKED, (claude, codex, gemini))}
+    out["grok"] = plans.entry("grok", "none", plans.SILENT % "Grok")
+    out.update({k: plans.money(k, status, detail, m, now - 60 if key else 0.0, now) for k in ("openrouter", "openrouter_free")})
+    return {"on": True, "sources": out}
+
+
+def every_kind(state):
+    """The first project gets an agent of each kind: some change their kind, and one is added."""
+    p = state["projects"][0]
+    new = {"codex-2": ("gemini", "gemini", "Gemini", None), "claude-3": ("grok", "grok", "Grok", None), "local-3": ("openrouter", "openrouter", "Large 5", "example/large"), "openrouter-2": ("openrouter-2", "openrouter", "Small 5", "example/small:free")}
+    text = json.dumps(p)
+    for old, (id, _, label, _) in new.items():
+        text = text.replace('"%s"' % old, '"%s"' % id).replace({"codex-2": "Codex 2", "claude-3": "Claude 3", "local-3": "Sample 12B"}.get(old, "\0"), label)
+    p = state["projects"][0] = json.loads(text)
+    p["roster"].append("openrouter-2")
+    p["agents"]["openrouter-2"] = dict(copy.deepcopy(p["agents"]["codex"]), id="openrouter-2", owes=[], clock=52, plans=0, pick=None)
+    for id, kind, label, model in new.values():
+        a = p["agents"][id]
+        if a["state"] == "unavailable":
+            a.update(state="listening", detail="", hidden=True)
+            a["can"].update(show=True, pick_up=True), [a["why"].pop(k, None) for k in ("show", "pick_up")]
+            a["why"]["use_window"] = "It can run without a window."
+        a.update(kind=kind, label=label, provider=None, provider_type=None, model=model, model_label=label if model else "%s, usual model" % label, effort=None, effort_label="",
+                 usage=kind if not model or ":free" not in model else "openrouter_free")
+        p["names"][id] = {"label": label, "kind": kind, "provider": None, "provider_type": None, "removed": False}
 
 
 def gemini_models():
@@ -333,11 +388,14 @@ def build(name, first=None, base=None):
     """The whole state for one sample. first: show it as the first run, or as Settings on a board in use."""
     state = copy.deepcopy(base) if base else json.loads((ROOT / "docs/state.sample.json").read_text(encoding="utf-8"))
     _, who, conns, _ = SAMPLES[name]
-    first = name != "board" and name not in WAITING and name not in AWAY and name not in PAUSES and name not in VAULTS if first is None else first
+    first = name != "board" and not name.startswith("usage") and name not in WAITING and name not in AWAY and name not in PAUSES and name not in VAULTS if first is None else first
     state.update(setup={"done": not first, "owner_name": "" if first else "Robin", "rules": "" if first else RULES}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES), openrouter=openrouter(*ROUTER.get(name, ROUTER["openrouter-ready"] if not first else ROUTER["openrouter-none"]))[0])
     if first:
         state["projects"] = []
+    state["usage"] = usage(name)
     add_hidden(state, name)
+    if name.startswith("usage") and not first:
+        every_kind(state)
     if name in AWAY:
         take_away(state, name)
     if name in PAUSES and not first:

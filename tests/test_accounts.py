@@ -56,6 +56,16 @@ class Sign(B.Flow):
         import accounts; a = accounts.Accounts(lambda: {"claude_command": "claude", "codex_command": "codex", "gemini_command": "agy"}, env={"BOARD_HOME": B.home(self.tmp, "codex")}); accounts.ANSWER = 1.5; self.addCleanup(setattr, accounts, "ANSWER", 20)
         self.tool("codex", "exec /bin/sleep 5"); self.assertEqual(a.check("codex"), "error"); self.assertEqual(a.problem("codex"), ""); self.assertEqual(a.entry("codex")["can"], {"sign_in": False, "check": True}); self.tool("codex", "exit 3"); self.assertEqual(a.check("codex"), "signed_out")
 
+    def test_how_much_is_left_of_a_plan(self):
+        self.tool("claude", "echo '%s'; echo \"$@\" >> '%s/claude.log'; [ \"$1\" = -p ] && echo 'Current week (all models): 42%% used · resets '$(date -v+3d '+%%b %%-d at %%-I%%p' | sed 's/AM$/am/; s/PM$/pm/')\nexit 0" % (MAIL, self.tmp)); post("/api/accounts/check", id="claude"); self.until("ready")
+        asked = lambda: Path(self.tmp, "claude.log").read_text().count("/usage"); left = lambda: everything()["usage"]["sources"].get("claude", {}); d = Path(self.tmp) / "P"; d.mkdir(); self.assertEqual((left()["state"], asked()), ("waiting", 0))      # no agent is open
+        pid = post("/api/projects", path=str(d), agents=[{"kind": "claude"}, {"kind": "codex"}])["id"]; c = B.Agent(pid, "claude"); self.addCleanup(c.p.kill); c.start("wait"); end = time.time() + 20
+        while time.time() < end and left()["state"] != "ok": time.sleep(0.1)
+        self.assertEqual((left()["text"], left()["level"], left()["window"], asked()), ("58%", "green", "weekly", 1)); a = everything()["projects"][0]["agents"]; self.assertEqual((a["claude"]["usage"], a["codex"]["usage"]), ("claude", "codex"))
+        self.assertIn("error", post("/api/setup/usage", on="no")); self.assertEqual(post("/api/setup/usage", on=False), {"ok": True}); self.assertEqual(everything()["usage"], {"on": False, "sources": {}}); self.srv.kill(); self.srv.wait(); self.boot(); self.assertFalse(everything()["usage"]["on"])
+        time.sleep(1); self.assertEqual(asked(), 1); self.srv.kill(); self.srv.wait(); self.out.flush()      # it stays off after a restart
+        for f in [f for f in Path(self.tmp, "data").rglob("*") if f.is_file()] + [Path(self.tmp, "server.log")]: self.assertNotIn(MAIL.encode(), f.read_bytes(), f)
+
     def test_owner_name_and_setup(self):
         self.assertEqual(everything()["setup"], {"done": False, "owner_name": "", "rules": ""}); (Path(self.tmp) / "in").touch(); post("/api/accounts/check", id="claude"); self.until("ready")
         self.assertEqual(post("/api/setup/owner", name="  Robin <b>\n Example "), {"ok": True}); self.assertEqual(everything()["setup"]["owner_name"], "Robin b Example"); self.assertIn("40 characters", post("/api/setup/owner", name="x" * 41)["error"]); self.assertIn("used by the board", post("/api/setup/owner", name="Everyone")["error"]); post("/api/setup/owner", name="Robin")

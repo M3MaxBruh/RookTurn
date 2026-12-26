@@ -2,7 +2,7 @@
  "version": 1,
  "app": {
   "name": "RookTurn",
-  "version": "0.8.0"
+  "version": "0.9.0"
  },
  "projects": [
   {
@@ -45,16 +45,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798294906.358836,
-     "started": 1798294908.358836
+     "created": 1798303610.733184,
+     "started": 1798303612.733184
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798294906.358836,
-     "started": 1798294907.358836
+     "created": 1798303610.733184,
+     "started": 1798303611.733184
     }
    ],
    "roster": [
@@ -88,6 +88,7 @@
      "quiet": 0,
      "plans": 3,
      "pick": "claude",
+     "usage": "claude",
      "pause": null,
      "hidden": true,
      "shown": false,
@@ -131,6 +132,7 @@
      "quiet": 0,
      "plans": 3,
      "pick": "claude",
+     "usage": "codex",
      "pause": null,
      "hidden": true,
      "shown": false,
@@ -171,6 +173,7 @@
      "quiet": 0,
      "plans": 0,
      "pick": null,
+     "usage": "claude",
      "pause": null,
      "hidden": true,
      "shown": false,
@@ -211,6 +214,7 @@
      "quiet": 12,
      "plans": 0,
      "pick": null,
+     "usage": "claude",
      "pause": null,
      "hidden": true,
      "shown": false,
@@ -251,6 +255,7 @@
      "quiet": 0,
      "plans": 0,
      "pick": null,
+     "usage": "codex",
      "pause": null,
      "hidden": true,
      "shown": false,
@@ -291,6 +296,7 @@
      "quiet": 0,
      "plans": 0,
      "pick": null,
+     "usage": null,
      "pause": null,
      "hidden": false,
      "shown": false,
@@ -333,6 +339,7 @@
      "quiet": 0,
      "plans": 0,
      "pick": null,
+     "usage": null,
      "pause": null,
      "hidden": false,
      "shown": false,
@@ -495,7 +502,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798294936.358836
+     "answered": 1798303640.733184
     }
    ],
    "approvals": [],
@@ -520,7 +527,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798289596.358836,
+     "created": 1798298300.733184,
      "reply": null
     },
     {
@@ -531,7 +538,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798294096.358836,
+     "created": 1798302800.733184,
      "reply": null
     },
     {
@@ -542,7 +549,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798294396.358836,
+     "created": 1798303100.733184,
      "reply": null
     },
     {
@@ -553,11 +560,11 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798294496.358836,
+     "created": 1798303200.733184,
      "reply": {
       "by": "local-1",
       "state": "none",
-      "seen": 1798294516.358836,
+      "seen": 1798303220.733184,
       "answered": null,
       "message": null
      }
@@ -570,7 +577,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798294596.358836,
+     "created": 1798303300.733184,
      "reply": null
     },
     {
@@ -581,7 +588,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798294696.358836,
+     "created": 1798303400.733184,
      "reply": null
     },
     {
@@ -592,7 +599,7 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798294796.358836,
+     "created": 1798303500.733184,
      "reply": null
     },
     {
@@ -603,7 +610,7 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798294846.358836,
+     "created": 1798303550.733184,
      "reply": null
     },
     {
@@ -614,7 +621,7 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798294906.358836,
+     "created": 1798303610.733184,
      "reply": null
     },
     {
@@ -625,7 +632,7 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798294906.358836,
+     "created": 1798303610.733184,
      "reply": null
     },
     {
@@ -636,12 +643,12 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798294916.358836,
+     "created": 1798303620.733184,
      "reply": {
       "by": "claude",
       "state": "answered",
-      "seen": 1798294922.358836,
-      "answered": 1798294936.358836,
+      "seen": 1798303626.733184,
+      "answered": 1798303640.733184,
       "message": 14
      }
     },
@@ -653,7 +660,7 @@
      "kind": "tell",
      "round": null,
      "pick": null,
-     "created": 1798294936.358836,
+     "created": 1798303640.733184,
      "reply": null
     },
     {
@@ -664,11 +671,11 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798294976.358836,
+     "created": 1798303680.733184,
      "reply": {
       "by": "claude",
       "state": "read",
-      "seen": 1798294984.358836,
+      "seen": 1798303688.733184,
       "answered": null,
       "message": null
      }
@@ -681,7 +688,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798294992.358836,
+     "created": 1798303696.733184,
      "reply": {
       "by": "codex",
       "state": "waiting",
@@ -748,6 +755,7 @@
      "quiet": 0,
      "plans": 2,
      "pick": "codex",
+     "usage": "claude",
      "pause": null,
      "hidden": true,
      "shown": false,
@@ -790,6 +798,7 @@
      "quiet": 0,
      "plans": 1,
      "pick": "codex",
+     "usage": "codex",
      "pause": null,
      "hidden": true,
      "shown": false,
@@ -852,7 +861,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798294696.358836,
+     "created": 1798303400.733184,
      "reply": null
     },
     {
@@ -863,7 +872,7 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798294796.358836,
+     "created": 1798303500.733184,
      "reply": null
     }
    ]
@@ -1429,6 +1438,166 @@
    "check": true
   },
   "why": {}
+ },
+ "usage": {
+  "on": true,
+  "sources": {
+   "claude": {
+    "id": "claude",
+    "name": "Claude",
+    "unit": "percent",
+    "state": "ok",
+    "text": "58%",
+    "left": 58,
+    "limit": null,
+    "spent_today": null,
+    "level": "green",
+    "window": "weekly",
+    "resets": 1798649300.820259,
+    "windows": [
+     {
+      "id": "session",
+      "label": "5 hours",
+      "left": 91,
+      "text": "91%",
+      "resets": 1798314500.820259,
+      "level": "green"
+     },
+     {
+      "id": "weekly",
+      "label": "Weekly",
+      "left": 58,
+      "text": "58%",
+      "resets": 1798649300.820259,
+      "level": "green"
+     },
+     {
+      "id": "model",
+      "label": "Weekly, Large",
+      "left": 75,
+      "text": "75%",
+      "resets": 1798649300.820259,
+      "level": "green"
+     }
+    ],
+    "read": 1798303640.820259,
+    "why": ""
+   },
+   "codex": {
+    "id": "codex",
+    "name": "Codex",
+    "unit": "percent",
+    "state": "ok",
+    "text": "55%",
+    "left": 55,
+    "limit": null,
+    "spent_today": null,
+    "level": "yellow",
+    "window": "weekly",
+    "resets": 1798692500.820259,
+    "windows": [
+     {
+      "id": "session",
+      "label": "5 hours",
+      "left": 70,
+      "text": "70%",
+      "resets": 1798314500.820259,
+      "level": "green"
+     },
+     {
+      "id": "weekly",
+      "label": "Weekly",
+      "left": 55,
+      "text": "55%",
+      "resets": 1798692500.820259,
+      "level": "yellow"
+     }
+    ],
+    "read": 1798303640.820259,
+    "why": ""
+   },
+   "gemini": {
+    "id": "gemini",
+    "name": "Gemini",
+    "unit": "percent",
+    "state": "ok",
+    "text": "88%",
+    "left": 88,
+    "limit": null,
+    "spent_today": null,
+    "level": "green",
+    "window": "weekly",
+    "resets": 1798822100.820259,
+    "windows": [
+     {
+      "id": "session",
+      "label": "5 hours",
+      "left": 95,
+      "text": "95%",
+      "resets": 1798314500.820259,
+      "level": "green"
+     },
+     {
+      "id": "weekly",
+      "label": "Weekly",
+      "left": 88,
+      "text": "88%",
+      "resets": 1798822100.820259,
+      "level": "green"
+     }
+    ],
+    "read": 1798303640.820259,
+    "why": ""
+   },
+   "grok": {
+    "id": "grok",
+    "name": "Grok",
+    "unit": "percent",
+    "state": "none",
+    "text": "",
+    "left": null,
+    "limit": null,
+    "spent_today": null,
+    "level": null,
+    "window": null,
+    "resets": null,
+    "windows": [],
+    "read": null,
+    "why": "Grok's tool does not say how much is left."
+   },
+   "openrouter": {
+    "id": "openrouter",
+    "name": "OpenRouter",
+    "unit": "dollars",
+    "state": "ok",
+    "text": "$4.25",
+    "left": 4.25,
+    "limit": 5.0,
+    "spent_today": 0.38,
+    "level": null,
+    "window": null,
+    "resets": null,
+    "windows": [],
+    "read": 1798303640.820259,
+    "why": ""
+   },
+   "openrouter_free": {
+    "id": "openrouter_free",
+    "name": "OpenRouter, free models",
+    "unit": "requests",
+    "state": "ok",
+    "text": "955 requests",
+    "left": 955,
+    "limit": 1000,
+    "spent_today": null,
+    "level": null,
+    "window": null,
+    "resets": null,
+    "windows": [],
+    "read": 1798303640.820259,
+    "why": ""
+   }
+  }
  },
  "lean": "You own the plan; the members do the work. Write clear To Dos, make sure the members follow the plan, and review what comes back for quality and accuracy. Leave routine work to them: code, tests, texts, builds, checks. Take a To Do yourself only if no member can do it, and say why in it. Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one. If the plan needs an agent this team doesn't have, ask the owner for one with ask_owner: another frontier agent or a local model. Say which kind and what it would do.",
  "local_agents": {

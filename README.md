@@ -69,6 +69,10 @@ RookTurn has no accounts or sign-in of its own. It starts each maker's own comma
 
 Settings shows which ones are ready. Its Sign in button opens the right command for you.
 
+**How much is left.** Each agent's card shows what is left of its plan. For Claude, Codex and Gemini that is the percentage of the weekly limit. The color goes by pace: green if what is left should last until the limit is reset, yellow if it may not, red if it will not at this rate or if nothing is left. Grey means that the number is no longer current. If the 5-hour limit is used up, the card shows that. For OpenRouter it is the dollars left on your key, what was spent today if the key has no limit, or the free requests left. Grok's tool does not say it.
+
+RookTurn asks each maker's own tool: Claude and Codex every five minutes, Gemini after it has worked and at most every 15 minutes, and only while such an agent is open in a project that is not paused. That uses no tokens. RookTurn keeps only the numbers. To switch it off, turn off **Show how much is left of your plans** in Settings.
+
 **Check your plan's terms.** Each maker decides how its plans may be used, and can change that. When we looked in December 2026:
 
 - **Anthropic** says its plan sign-in is for "ordinary use of Claude Code and other native Anthropic applications". Other developers may not offer Claude.ai login or route requests through plan credentials for their users. It also says these rules do not prevent you from signing in to the unmodified Claude Code program with your own subscription. It does not describe an app like this one, which starts Claude Code on your own Mac. [Read it](https://code.claude.com/docs/en/legal-and-compliance).
@@ -226,6 +230,7 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 - **Tried with the real thing:** Claude, from start to finish. Codex's own tool too, but its approvals only with a stand-in for its model. oMLX was found and asked for its key, but no oMLX model has done work in this version yet.
 - **Grok has been tried briefly with one account.** Signing in worked, and it worked in a project. That account offered only Auto, where Grok picks the model itself. Approvals, effort and picking up a conversation were tried with its own tool, versions 2.0.25 and 1.0.116, and a stand-in for its model. The limits of its plans are untested. Please report what you find.
 - **OpenRouter has only been tried with free models.** One did a small job from start to finish. Smaller ones can mix up the board's tools. Paid models, and running out of credit, have only been tried with a stand-in.
+- **How much is left of a plan** is read from what each tool prints. A new version of a tool could word it differently. The card then shows the last number in grey, and after that none.
 - **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, and Gemini's folder question and approvals. They follow the makers' documents, but expect surprises, and please report them.
 - **Messages in the middle of work** have been tried with the real tools of Claude, Codex and Grok and stand-ins for their models, and since then with a real Claude, which answered in the middle of its work. For Gemini this follows Google's documents and has not been tried with its tool.
 - An approval that waits a whole day has not been tried. Eleven minutes has.

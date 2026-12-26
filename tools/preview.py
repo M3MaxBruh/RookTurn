@@ -256,6 +256,10 @@ class Sample:
             if len(text) > 1000:
                 raise Refused("Your rules can have 1,000 characters at most. These have %s." % format(len(text), ","))
             s["setup"]["rules"] = text
+        elif path == "/api/setup/usage":
+            if not isinstance(d.get("on"), bool):
+                raise Refused("Send on as true or false.")
+            s["usage"] = samples.usage((self.name if self.name != "usage-off" else "usage") if d["on"] else "usage-off")
         elif path == "/preview/answer":
             return self.answer(d)
         elif path == "/api/act/note":      # it is read after two seconds and answered after five more

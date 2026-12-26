@@ -42,6 +42,16 @@ class Samples(unittest.TestCase):
             fields = [set(re.findall(r'"(\w+)":', block)) for block in re.findall(r"(?:^    .*\n)+", CONTRACT.split("### " + part)[1].split("\n### ")[0], re.M)]
             self.assertTrue(any(set(shown) <= f for f in fields), (part, sorted(shown)))
 
+    def test_how_much_is_left(self):
+        part = CONTRACT.split("### How much is left of a plan")[1].split("\n### ")[0]; fields = set(re.findall(r'"(\w+)":', "".join(re.findall(r"^    .*\n", part, re.M)))); seen = set()
+        for name in [n for n in samples.SAMPLES if n.startswith("usage")] + ["board"]:
+            s = samples.build(name, False); u = s["usage"]; self.assertEqual(set(u["sources"]), {"claude", "codex", "gemini", "grok", "openrouter", "openrouter_free"} if u["on"] else set())
+            for x in u["sources"].values(): seen.add(x["state"]); self.assertLessEqual(set(x) | {k for w in x["windows"] for k in w}, fields); self.assertEqual(x["state"] == "ok", not x["why"]); self.assertTrue(x["level"] is None or x["state"] == "ok"); self.assertTrue(x["text"] or x["state"] != "ok")
+            for p in s["projects"]:
+                self.assertEqual(p["roster"], list(p["agents"])); [self.assertEqual(a["usage"] is None, a["kind"] == "local") for a in p["agents"].values()]; self.assertLessEqual({a["usage"] for a in p["agents"].values()} - {None}, {"claude", "codex", "gemini", "grok", "openrouter", "openrouter_free"})
+        self.assertEqual(seen, set(re.findall(r"^\| `(\w+)` \|", part, re.M)) - {"state"}); self.assertEqual({a["usage"] for a in samples.build("usage", False)["projects"][0]["agents"].values()}, {"claude", "codex", "gemini", "grok", "openrouter", "openrouter_free", None})
+        s = preview.Sample("usage"); self.assertTrue(s.state["usage"]["on"]); s.post("/api/setup/usage", {"on": False}); self.assertEqual(s.state["usage"], {"on": False, "sources": {}}); s.post("/api/setup/usage", {"on": True}); self.assertEqual(s.state["usage"]["sources"]["claude"]["text"], "58%"); self.assertRaises(preview.Refused, s.post, "/api/setup/usage", {})
+
     def test_the_built_app_gets_every_part(self):
         listed = (ROOT / "build.sh").read_text(encoding="utf-8")
         for f in (ROOT / "src").glob("*.py"): self.assertIn(f.name, listed)

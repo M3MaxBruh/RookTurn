@@ -192,6 +192,7 @@ class OpenRouter:
         self.lock, self.saving, self.wake = threading.RLock(), threading.Lock(), threading.Event()
         self.turn = 0                 # goes up with every new or removed key, so that an older look can no longer say anything
         self.rows, self.listed = [], 0.0
+        self.read = 0.0               # when it last said what the key may spend
         with self.b.cond:
             self.has = self.b.setting(ID) == "1"
         self.status, self.detail, self.money = ("checking", "Checking", {}) if self.has else ("none", "Not set up", {})
@@ -284,6 +285,7 @@ class OpenRouter:
             if turn != self.turn:
                 return
             self.status, self.detail, self.money = status, detail, money or ({} if status == "refused" else self.money)
+            self.read = time.time() if money else self.read
             changed = before != (self.status, self.detail, self.money, self.listed)
         if changed:
             self.on_change()
@@ -313,7 +315,7 @@ class OpenRouter:
                 self.b.set_setting(ID, "1")
             with self.lock:
                 self.turn += 1
-                self.has, self.listed, self.money = True, 0.0, money      # another key can have other models
+                self.has, self.listed, self.money, self.read = True, 0.0, money, time.time()      # another key can have other models
                 self.status, self.detail = "checking", "Reading its models"
         self.wake.set()
         return {"ok": True}

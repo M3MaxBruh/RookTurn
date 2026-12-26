@@ -59,6 +59,7 @@ Repeats on the team get a number, such as Example 35B 2, and lose it when no one
 | `clock`, `running` | seconds in control so far, and whether it is counting now |
 | `quiet` | seconds since its last board call, 0 while listening |
 | `plans`, `pick` | planning messages sent, and who it wants to go first |
+| `usage` | which entry of the state's `usage.sources` says how much is left of its plan, or `null` for a local model. See How much is left of a plan |
 | `can`, `why` | what the owner may do to it now; see Permissions |
 
 `state` is one of:
@@ -262,6 +263,41 @@ There are hundreds of models, so they are not in the state. `GET /api/openrouter
 - A free model has 0 for all three. `warning` then says what is different about it. A paid one can have a `warning` too, such as a day on which it ends.
 - `efforts` is a list of ids here, with the same words as in `catalog`. Empty means no effort setting.
 - `maker` and `label` were written by others. Show them as text.
+
+### How much is left of a plan
+
+All agents that use one plan share what is left of it, so the numbers are in the state once, by source. `agent.usage` is the key of the source that counts for that agent.
+
+    "usage": {"on": true, "sources": {
+      "claude": {"id": "claude", "name": "Claude", "unit": "percent", "state": "ok", "text": "58%", "left": 58, "limit": null, "spent_today": null, "level": "green",
+                 "window": "weekly", "resets": 1766900000.0, "read": 1766700000.0, "why": "",
+                 "windows": [{"id": "session", "label": "5 hours", "left": 91, "text": "91%", "resets": 1766710000.0, "level": "green"},
+                             {"id": "weekly", "label": "Weekly", "left": 58, "text": "58%", "resets": 1766900000.0, "level": "green"},
+                             {"id": "model", "label": "Weekly, Large", "left": 75, "text": "75%", "resets": 1766900000.0, "level": "green"}]}}}
+
+The sources are always `claude`, `codex`, `gemini`, `grok`, `openrouter` and `openrouter_free`, which is for agents with a free model. With `on: false` there are none, and a card shows nothing.
+
+| `state` | meaning | what to show |
+| --- | --- | --- |
+| `ok` | a current reading | `text`, in the color of `level` |
+| `old` | the last reading is no longer current: a try failed, it is too long ago, or the limit has been reset since | `text` in grey, or nothing if it is `""`. `why` says which |
+| `waiting` | nothing was read yet | nothing, or a quiet placeholder |
+| `signed_out` | its tool is signed out, or OpenRouter has no key that works | nothing. `why` for the details |
+| `unavailable` | it was asked, and gave no numbers | nothing. `why` for the details |
+| `none` | this maker's tool does not say it, which is so for Grok | nothing. `why` for the details |
+
+- `text` is ready to show: `58%`, `<1%`, `$4.25`, `955 requests`, or for an OpenRouter key without a limit of its own `$0.38 today`. That last one is what was **spent**, so say so: `left` is `null` then.
+- `unit` is `percent`, `dollars` or `requests`. `left`, `limit` and `spent_today` are plain numbers in that unit, `null` when unknown.
+- `level` is `green`, `yellow`, `red` or `null` for no color. For a plan it goes by pace: the share that is left, divided by the share of the time until the reset that is left. From 0.9 it is green, from 0.55 yellow,
+  below that red, and red when nothing is left. So 20% on the last day can be green, and 60% on the second day yellow. OpenRouter has no pace: red when nothing is left, yellow below a tenth of the limit, otherwise `null`. Never show color alone.
+- The percentage on the card is that of the weekly limit, or of the longest one there is. When the 5-hour limit is used up, it is that one instead, with 0% in red, because nothing goes until its reset. `window` says which one is shown.
+- `windows` is for the details, in the tool's order. `id` is `session`, `weekly`, `model` or `other`, and more than one can be `model`: a limit for one model only, which is never on the card. `left` is `null` once its `resets` has passed. OpenRouter has none.
+- `read` and `resets` are seconds since 1970, or `null`. `label` and `why` are this app's own words, except for the name of a model.
+
+Each maker's own tool is asked every five minutes, and only while an agent of that kind is open in a project that is not paused. That uses no tokens. Gemini is asked only after one of its agents worked, and at most every 15 minutes.
+OpenRouter's numbers are those that its settings show. What a tool answers can hold account details. Only numbers, times and this app's own words leave `usage.py`.
+
+`POST /api/setup/usage` with `on`, `true` or `false`: "Show how much is left of your plans". It is on at first. Off means that no tool is asked, and what was read is forgotten.
 
 ### Local model connections
 

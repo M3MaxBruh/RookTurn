@@ -28,6 +28,7 @@ import accounts  # noqa: E402
 import approvals  # noqa: E402
 import catalog  # noqa: E402
 import openrouter  # noqa: E402
+import usage  # noqa: E402
 import connections  # noqa: E402
 import hidden  # noqa: E402
 import local_server  # noqa: E402
@@ -208,6 +209,7 @@ class Board:
         self.accounts = None  # Claude, Codex, Gemini and Grok on this Mac, set by main
         self.catalog = catalog.Catalog(None, load_config)      # models and effort levels; main gives it the connections and accounts
         self.router = None    # openrouter.py, set by main
+        self.usage = None     # usage.py, set by main
         self.paused_at, self.resuming = {}, set()
         self.on_team = lambda: None      # called when a team changes, so local agents start and stop
 
@@ -2029,6 +2031,19 @@ class Board:
         with self.cond:
             return any(self.connected(a["project"], a["id"]) for a in self.q("SELECT a.project, a.id FROM agents a JOIN projects p ON p.id=a.project WHERE a.kind=? AND a.removed IS NULL AND p.archived=0", openrouter.ID))
 
+    def plans_in_use(self):
+        """The kinds of agents that are open in a project that is not paused, and those of them that work just now."""
+        rows = [a for a in self.q("SELECT a.project, a.id, a.kind FROM agents a JOIN projects p ON p.id=a.project WHERE a.removed IS NULL AND p.archived=0 AND p.stop=0") if self.connected(a["project"], a["id"])]
+        busy = lambda f: not (f["waiting"] or f["collecting"] or f["idle"])
+        return {a["kind"] for a in rows}, {a["kind"] for a in rows if busy(self.facts(a["project"], a["id"]))}
+
+    def usage_of(self, a):
+        """Which part of the state's usage counts for this agent. None: it uses no plan."""
+        if a["kind"] == openrouter.ID:
+            m = self.router.find(a["model"]) if self.router else None
+            return "openrouter_free" if (m["free"] if m else str(a["model"]).endswith(":free")) else "openrouter"
+        return None if a["kind"] == "local" else a["kind"]
+
     def no_free_requests(self):
         return bool(self.router and (self.router.money.get("free") or {}).get("left") == 0)
 
@@ -2084,7 +2099,7 @@ class Board:
                 "pause": dict(zip(("state", "text"), self.pausing(p, a)[:2])) if p["stop"] else None,
                 "doing": doing[0]["num"] if doing else None, "owes": [m["id"] for m in self.owed(pid, aid)], "clock": a["clock"] + (now - p["since"] if running else 0), "running": running,
                 "quiet": int(now - f["last_call"]) if state in ("approve", "idle", "working", "looking") and f["last_call"] else 0,
-                "plans": self.plan_count(pid, aid), "pick": a["pick"],
+                "plans": self.plan_count(pid, aid), "pick": a["pick"], "usage": self.usage_of(a),
                 "can": {k: k not in why for k in ("give_control", "remove", "reopen", "pick_up", "direct", "show", "use_window")}, "why": why}
 
     @staticmethod
@@ -2143,7 +2158,7 @@ class Board:
                         "todos": todos, "decisions": decisions, "errands": errands, "approvals": waiting, "settled": settled,
                         "messages": [self.message_view(m) for m in self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)]})
         return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
-                "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "openrouter": self.router.snapshot() if self.router else None, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
+                "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "openrouter": self.router.snapshot() if self.router else None, "usage": self.usage.snapshot() if self.usage else {"on": False, "sources": {}}, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
 
 
 # ---------- Mac side: folder picker, notifications, terminals ----------
@@ -3088,6 +3103,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(d.get("rules"), str):
                         raise BoardError("Send the rules as text.")
                     b.set_rules(d["rules"])
+                elif path == "/api/setup/usage":
+                    if not isinstance(d.get("on"), bool):
+                        raise BoardError("Send on as true or false.")
+                    b.usage.switch(d["on"])
                 elif path == "/api/setup/done":
                     b.set_setting("setup_done", "1")
                     b.changed()
@@ -3336,6 +3355,8 @@ def main():
     b.accounts = accounts.Accounts(load_config, account_changed, open_script=open_script, folder=DATA / "launch")
     b.router = openrouter.OpenRouter(b, keychain_name(), load_config, DATA / "openrouter", models_changed, lambda: b.accounts.status["codex"] == "missing", b.uses_openrouter)
     b.catalog.models, b.catalog.who, b.catalog.router = b.models, b.accounts, b.router
+    b.usage = usage.Usage(b, load_config, DATA / "usage", b.accounts, b.router, models_changed)
+    threading.Thread(target=b.usage.watch, daemon=True).start()
     threading.Thread(target=b.router.watch, daemon=True).start()
     threading.Thread(target=b.accounts.watch, daemon=True).start()
     for kind in b.catalog.wakes:

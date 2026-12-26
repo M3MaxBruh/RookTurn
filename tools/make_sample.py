@@ -12,7 +12,7 @@ BUSY = "Claude is in the middle of #3."
 def agent(id, label, kind, role, state, **more):
     a = {"id": id, "label": label, "kind": kind, "provider": None, "provider_type": None, "model": None, "role": role, "state": state, "detail": "",
          "activity": "", "attention": state in ("approve", "idle"), "doing": None, "owes": [], "clock": 0, "running": False, "quiet": 0,
-         "plans": 0, "pick": None, "pause": None, "hidden": kind != "local", "shown": False,
+         "plans": 0, "pick": None, "usage": None if kind == "local" else kind, "pause": None, "hidden": kind != "local", "shown": False,
          "can": {"give_control": True, "remove": True, "reopen": state == "offline", "pick_up": kind != "local", "direct": role == "member", "show": kind != "local" and state != "offline", "use_window": False}, "why": {}}
     a.update(more)
     a["why"]["use_window"] = "A local model has no window." if kind == "local" else "It can run without a window."
@@ -146,7 +146,7 @@ small = {
 }
 state = {"version": 1, "app": {"name": server.ABOUT["name"], "version": server.ABOUT["version"]}, "projects": [big, small],
     "setup": {"done": True, "owner_name": "Robin", "rules": samples.RULES}, "accounts": samples.accounts("ready", "ready", "ready", "ready"), "connections": CONNECTIONS, "connection_types": samples.TYPES,
-    "catalog": CATALOG.snapshot(), "openrouter": samples.openrouter()[0], "lean": server.LEAN,
+    "catalog": CATALOG.snapshot(), "openrouter": samples.openrouter()[0], "usage": samples.usage(), "lean": server.LEAN,
     "local_agents": {"can": "Read, search and write files in the project folder, and use the board.",
                      "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}}
 Path(__file__).resolve().parent.parent.joinpath("docs/state.sample.json").write_text(json.dumps(state, indent=1) + "\n", encoding="utf-8")
