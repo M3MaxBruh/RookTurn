@@ -1606,7 +1606,7 @@ class Board:
     def to_reopen(self):
         """The projects whose agents are all closed and only wait to start again."""
         return [p["id"] for p in self.q("SELECT * FROM projects WHERE archived=0 AND stop=1 AND refresh=1")
-                if self.in_force(p) and not self.quitting and p["id"] not in self.closing and all(
+                if self.in_force(p) and not self.quitting and p["id"] not in self.closing | self.resuming and all(
                     self.pausing(p, a)[0] in ("closed", "here") and not self.leaving(p, a) and not self.settling(p["id"], a["id"]) for a in self.team(p["id"]))]
 
     def until_closed(self, pid):
@@ -3031,7 +3031,7 @@ class Handler(BaseHTTPRequestHandler):
                 b.close_now(pid, d.get("agent"))
             elif act == "note":
                 who = b.answers_for(pid) if d["to"] in ("all", "both") else d["to"]
-                if d.get("open") is not True or not b.project(pid)["stop"] or b.member(pid, who)["kind"] == "local":
+                if d.get("open") is not True or not b.project(pid)["stop"] or b.project(pid)["refresh"] or b.member(pid, who)["kind"] == "local":
                     b.note(pid, d["to"], d["body"])
                     return None
                 try:      # it was closed for the pause, or is about to be, and the owner wants the answer now
@@ -3253,7 +3253,8 @@ def main():
                 threading.Thread(target=close_paused, args=(b, pid, agents), daemon=True).start()
             for pid in again:
                 with b.cond:
-                    start_again(b, pid)
+                    if pid in b.to_reopen():      # the owner may have stopped it in this moment
+                        start_again(b, pid)
     threading.Thread(target=pause, daemon=True).start()
 
     def knock():

@@ -583,7 +583,7 @@ Reconnecting. Work never goes on without its agents, so there is no way to leave
 and the answer is `{"opened": 0, "why": "..."}`. If it is still running, it gets the note there: `{"opened": 0}`. An agent that already has a note waiting can be opened later with `/api/act/reopen` and its `agent`, for as long as `can.reopen` is true.
 
 **Refresh all agents** (`/api/act/refresh`) is a pause that ends by itself. `stop` and `refresh` are true, every agent finishes and closes as in any pause, with the same `pause` states and `close-now`, and when all are `closed` or `here` they are opened with an empty context and work goes on.
-To Dos, messages and decisions stay. What an agent only knew from its conversation is lost; one that works is told so beforehand, one that only listens is not woken for it. The page should ask once before it starts. Notes wait until the agents are back.
+To Dos, messages and decisions stay. What an agent only knew from its conversation is lost; one that works is told so beforehand, one that only listens is not woken for it. The page should ask once before it starts. Notes wait until the agents are back, also with `open`.
 A click on Resume work stops the refresh and brings back those that are closed already, as usual. Pause work (`stop` with `on: true`) leaves them closed instead. One that cannot be closed keeps its conversation, and the message at the end names it. If the agents cannot be opened again, or the app is closed in between, work stays paused and a message says why.
 
 An agent added while work is paused joins at once and opens when work goes on. Control can be given to an agent that is closed; it has it when it is opened again.

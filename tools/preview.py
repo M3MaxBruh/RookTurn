@@ -268,10 +268,11 @@ class Sample:
             p["messages"].append(m)
             a = p["agents"][by]
             a.setdefault("owes", []).append(num)
-            opened = bool(d.get("open") is True and p["stop"] and a["state"] == "paused")
+            opened = bool(d.get("open") is True and p["stop"] and not p["refresh"] and a["state"] == "paused")
             if p["stop"] and a["state"] == "paused":
-                a["can"]["reopen"] = True      # to have it answer
-                a["why"].pop("reopen", None)
+                if not p["refresh"]:
+                    a["can"]["reopen"] = True      # to have it answer
+                    a["why"].pop("reopen", None)
                 if not opened:      # the message waits until work goes on
                     self.changed()
                     return {"ok": True}
