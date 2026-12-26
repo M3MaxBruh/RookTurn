@@ -52,7 +52,7 @@ class Router(B.Flow):
         self.assertEqual({x[2] for x in self.net.seen}, {"127.0.0.1:%d" % self.net.port}); self.assertEqual(json.loads((self.safe / "item-openrouter").read_text()), {"origin": "http://127.0.0.1:%d" % self.net.port, "key": KEY})
         pid = self.team()["id"]; self.assertIn("Large 5 in P uses it", post("/api/openrouter/remove")["error"]); seen = json.dumps(B.everything()) + json.dumps(B.get("/api/openrouter/models")) + (self.safe / "args.log").read_text()
         for f in [f for d in (self.data, self.term) for f in d.rglob("*") if f.is_file()]: seen += f.read_text(errors="replace")
-        self.assertFalse(connections.leaks(seen.replace("sk-or-", ""), KEY.replace("sk-or-", ""))); self.assertEqual(post("/api/act/add-agent", project=pid, kind="claude", director="claude"), {"id": "claude-2"}); post("/api/act/remove-agent", project=pid, agent="openrouter")
+        self.assertFalse(connections.leaks(seen.replace("sk-or-", ""), KEY.replace("sk-or-", ""))); self.assertEqual(post("/api/act/add-agent", project=pid, kind="claude", director="claude"), {"id": "claude-2"}); post("/api/act/remove-agent", project=pid, agent="openrouter"); self.assertTrue(until(lambda: every()[pid]["agents"]["claude-2"]["state"] == "listening"))      # one that is still opening would outlive the test
         self.assertEqual(post("/api/openrouter/remove"), {"ok": True}); self.assertEqual((self.its()["status"], self.its()["has_key"], self.its()["left"], self.its()["models"], self.entry()["available"]), ("none", False, None, 0, False)); self.assertEqual((list(self.safe.glob("item-*")), (self.data / "openrouter").exists()), ([], False))
 
     def test_a_key_that_stops_working(self):
