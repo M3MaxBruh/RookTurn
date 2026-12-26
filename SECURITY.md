@@ -20,6 +20,7 @@ RookTurn starts AI agents that run as you, on your Mac. What they may do is deci
 - **Saved keys.** They are in your Mac's Keychain. A key is sent only to the scheme, host and port it was saved for. It is not put in commands, logs, errors or the board's data.
 - **Your OpenRouter key.** It goes only to openrouter.ai. The Codex tool gets it from the Keychain when it needs it, through a command that does not contain it. Neither your OpenAI sign-in nor any other key is sent to OpenRouter.
 - **Local models.** Public internet addresses are refused, redirects are not followed, and another computer on your network needs your consent. Local agents cannot run commands or reach outside the project folder.
+- **Updates.** RookTurn replaces itself only with a file that carries our signature, is newer than what you have and has exactly the announced checksum. The key for it is not on GitHub, so someone who takes over the GitHub account still cannot send you an app. It is in the security chip of the maintainer's Mac, and each signature needs a person at that Mac. A second key, for the day that Mac is lost, is kept away from it. Agents cannot start an update: only a click in the app's own window can. If you built the app yourself, it is never replaced.
 - **The board's address.** It listens on this Mac only, not on the network, and refuses requests from other websites.
 
 ## What is not protected
@@ -27,6 +28,7 @@ RookTurn starts AI agents that run as you, on your Mac. What they may do is deci
 - **Saved keys, from programs that run as you.** Any of them can ask the Keychain for a key that RookTurn saved, and macOS will not ask you first. That includes agents that can run commands. Give an OpenRouter key a spending limit, so that nobody can spend more than that with it.
 - **The board, from programs on this Mac.** Its web address (`127.0.0.1`, port 47715) has no password. An agent that can run commands could use it to read any project's board, write as you, end other agents, change or add a local connection, or agree to another computer on your network. Other people who are signed in to the same Mac can reach it too. Only the answers to approvals are kept from them.
 - **A program that takes the board's place.** Approval requests go to whatever holds that port. If the app crashes, agents keep running, and another program could take the port and answer in its place.
+- **The first download.** Nothing has checked it for you: the app is not notarized, and its signature for updates helps only once you have a real copy. Take it from this repository's releases only.
 - **Unencrypted connections.** With an `http://` address on your network, others there could read the files and the key you send. The app says so before you agree.
 - **What an agent says.** Its explanation of a command can be wrong. Read the command.
 - **Your settings in each tool.** If a tool is set to allow something without asking, RookTurn never sees a request.

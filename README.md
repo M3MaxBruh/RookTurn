@@ -20,11 +20,23 @@ RookTurn is an independent project. It is not made, endorsed or sponsored by Ant
 ## What you need
 
 - A Mac with macOS 13 or later.
-- Apple's command line tools, to build the app. Type `xcode-select --install` in Terminal if you do not have them.
-- Python 3.9 or later. Apple's command line tools include it.
+- Apple's command line tools. They include the Python that RookTurn needs, 3.9 or later, and the compiler, if you build it yourself. Type `xcode-select --install` in Terminal if you do not have them.
 - At least one of the accounts below, an OpenRouter key, or a local model. You can use one account for several agents.
 
-## Build and open it
+## Install it
+
+You can download the finished app or build it yourself. Both are the same app. The download keeps itself up to date.
+
+### Download it
+
+1. Get `RookTurn-VERSION.zip` from the [newest release](https://github.com/M3MaxBruh/RookTurn/releases/latest) and unpack it by double-click.
+2. Drag RookTurn to your Applications folder. Do this before you open it: from the downloads folder, macOS may run it in a temporary place, and there it cannot update itself.
+3. Open it. macOS stops it, because the app is not notarized: nobody at Apple has checked it. Close the warning. Do not choose Move to Trash.
+4. Open **System Settings**, then **Privacy & Security**, scroll down to Security and click **Open Anyway**. The button is there for about an hour after you tried to open the app. Confirm with your Mac's password.
+
+macOS asks this once. Only do it if you trust where the app came from. Apple describes it in [Safely open apps on your Mac](https://support.apple.com/en-us/102445).
+
+### Build it yourself
 
 Download or clone this repository. In Terminal, go to its folder and type:
 
@@ -33,7 +45,9 @@ Download or clone this repository. In Terminal, go to its folder and type:
 open dist/RookTurn.app
 ```
 
-You can drag `dist/RookTurn.app` to your Applications folder.
+You can drag `dist/RookTurn.app` to your Applications folder. macOS does not stop an app that was built on the same Mac.
+
+### The first time
 
 The first time, the app asks for your name (optional), checks your accounts, looks for local models and helps you start a project.
 
@@ -45,16 +59,25 @@ It starts dark. Choose Light or Match my Mac under Appearance in Settings.
 
 ### Update it
 
-Choose **Quit RookTurn**, then type this in the repository's folder:
+Once a day RookTurn reads one small file on GitHub. If there is a newer version, **Update available** appears in the lower left corner, and the i beside it shows what is new. A click asks first. Then your agents finish what they are on and close, the new version is put in place, RookTurn opens again, and the agents come back. Projects you had paused stay paused.
+
+In Settings you choose:
+
+- **Autoupdate**, off at first. It downloads and checks a new version in the night, and then waits for you to restart.
+- Whether agents come back with their earlier conversations or fresh.
+
+Every download must carry our signature, and it is tried before it is used. If the new version does not start, the one before comes back by itself. GitHub sees your internet address when RookTurn looks, as with any visit, and nothing else about you. `"updates": false` in the [settings file](#settings-file) ends every look.
+
+**If you built it yourself**, RookTurn only tells you about a new version, because yours may contain your own changes. Choose **Quit RookTurn**, then type this in the repository's folder:
 
 ```sh
 git pull
 ./build.sh
 ```
 
-If you keep the app in Applications, replace it there with the new `dist/RookTurn.app`. Open it and click **Reconnect all agents**. Your projects and settings are stored outside the app, so they stay.
+If you keep the app in Applications, replace it there with the new `dist/RookTurn.app`. Open it and click **Reconnect all agents**.
 
-**About RookTurn** in the menu shows the version you have. [What changed](CHANGELOG.md) lists what is new in each.
+Your projects and settings are stored outside the app, so they stay either way. **About RookTurn** in the menu shows the version you have. [What changed](CHANGELOG.md) lists what is new in each.
 
 ## Add your accounts
 
@@ -226,7 +249,9 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 
 ## Known limits
 
-- **Not notarized.** macOS may refuse to open a copy that someone else built and you downloaded. Building it yourself avoids that. Apple explains [how to open such an app](https://support.apple.com/en-us/102445); only do it if you trust where it came from.
+- **Not notarized.** That needs a paid Apple developer account. So macOS stops the downloaded app at its first opening, see [Download it](#download-it). Building it yourself avoids that.
+- **After an update, macOS may ask again** whether RookTurn may use a folder, Terminal or your local network. To macOS each version of an app without a paid certificate is a new app. An agent may wait for your answer.
+- **Updates** have been tried from version to version with test copies. The app replaces itself only where you may change its folder, and only on the same disk as your home folder. Otherwise it only tells you about the new version.
 - **Tried with the real thing:** Claude, from start to finish. Codex's own tool too, but its approvals only with a stand-in for its model. oMLX was found and asked for its key, but no oMLX model has done work in this version yet.
 - **Grok has been tried briefly with one account.** Signing in worked, and it worked in a project. That account offered only Auto, where Grok picks the model itself. Approvals, effort and picking up a conversation were tried with its own tool, versions 2.0.25 and 1.0.116, and a stand-in for its model. The limits of its plans are untested. Please report what you find.
 - **OpenRouter has only been tried with free models.** One did a small job from start to finish. Smaller ones can mix up the board's tools. Paid models, and running out of credit, have only been tried with a stand-in.
@@ -252,7 +277,8 @@ Most things are in Settings. A few are in `~/Library/Application Support/RookTur
   "gemini_args": [],
   "grok_command": "grok",
   "grok_args": [],
-  "windows": false
+  "windows": false,
+  "updates": true
 }
 ```
 
