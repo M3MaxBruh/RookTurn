@@ -25,7 +25,7 @@ RookTurn is an independent project. It is not made, endorsed or sponsored by Ant
 
 ## Install it
 
-You can download the finished app or build it yourself. Both are the same app. The download keeps itself up to date.
+You can download the finished app or build it yourself. The download keeps itself up to date. It contains the app for both kinds of Mac, and a Mac with an Apple chip uses the Apple part.
 
 ### Download it
 
