@@ -642,20 +642,136 @@ function resetSetup(){
 function options(p,selected) {
   return p.roster.map(id=>`<option value="${esc(id)}" ${id===selected?"selected":""}>${esc(label(p,id))}</option>`).join("");
 }
-function projectSheet(p) {
-  sheet(p.name,'<div id="projectControls" class="stack"></div>');
+function projectSheet(p,receipt="") {
+  sheet(p.name,`<div id="projectControls" class="stack">
+    <div><p class="sub">${esc(p.path)}</p>${p.goal?`<p class="info preserve" tabindex="0">${esc(p.goal)}</p>`:""}</div>
+    <section id="vaultPanel" aria-label="Project vault">
+      <p class="vaultReceipt" role="status" tabindex="-1" ${receipt?"":"hidden"}>${esc(receipt)}</p>
+      <div id="vaultTools"></div>
+    </section>
+    <div id="projectActions"></div>
+    <div id="removeOption"></div>
+  </div>`);
   projectControls(p);
+  if(receipt)$("#vaultPanel .vaultReceipt").focus();
 }
 function projectControls(p){
-  put($("#projectControls"),`<p class="sub">${esc(p.path)}</p>
-    ${p.goal?`<p class="info preserve">${esc(p.goal)}</p>`:""}
-    <button data-give="open" ${p.can.open_board?"":"disabled"}>Open the board</button>
-    ${!p.can.open_board?`<p class="sub">${esc(p.why.open_board)}</p>`:""}
+  vaultControls(p);
+  put($("#projectActions"),`<div>
+      <button data-give="open" ${p.can.open_board?"":"disabled"}>Open the board</button>
+      ${!p.can.open_board?`<p class="sub">${esc(p.why.open_board)}</p>`:""}
+    </div>
     <div class="refreshOption">
       <button id="refreshAgents" ${p.can.refresh?"":'disabled aria-describedby="refreshWhy"'}>${icon("restore")}Refresh all agents</button>
       ${p.can.refresh?"":`<p class="sub" id="refreshWhy">${esc(p.why.refresh)}</p>`}
+    </div>`);
+  put($("#removeOption"),`<button class="danger" id="remove" ${p.closing?"disabled":""}>${p.closing?"Ending sessions…":"Remove from board…"}</button>`);
+}
+function vaultControls(p){
+  const el=$("#vaultTools"), v=p.vault, receipt=$("#vaultPanel .vaultReceipt");
+  if(!p.can.open_vault||!v?.there){
+    // The acknowledgment can arrive just before the project update.
+    if(!receipt.hidden&&!el._html)return;
+    receipt.hidden=true;
+    const missing=v&&!v.there;
+    put(el,`${missing?`<p class="missingVault">${esc(p.why.open_vault)}</p>`:""}
+      <button id="addVault" ${p.can.vault?"":"disabled"}>${icon("folder")}Add a vault to this project</button>
+      ${p.can.vault?"":`<p class="sub">${esc(p.why.vault)}</p>`}`);
+    return;
+  }
+  const finder=v.opens==="finder", wasOpen=$("#vaultHelp")?.open;
+  const path=p.path.replace(/\/$/,"")+"/"+v.name;
+  if(put(el,`<div class="row vaultName">${icon("folder")}<strong>${esc(v.name)}</strong></div>
+    <div class="row vaultButtons">
+      <button class="primary" id="openVault" aria-describedby="vaultDestination">${icon("external")}Open vault</button>
+      ${finder?'<span class="sub">Opens in Finder</span>':'<button id="vaultFinder">Show in Finder</button>'}
     </div>
-    <button class="danger" id="remove" ${p.closing?"disabled":""}>${p.closing?"Ending sessions…":"Remove from board…"}</button>`);
+    <span id="vaultDestination" hidden>Opens in ${finder?"Finder":"Obsidian"}</span>
+    <details id="vaultHelp">
+      <summary>${finder?"Folder path":"How to open this folder in Obsidian"}</summary>
+      <p class="sub" ${finder?"hidden":""}>In Obsidian, choose <strong>Open folder as vault</strong> and select this folder. Repeat this step if the folder moves.</p>
+      <div class="row vaultPath">
+        <code id="vaultPath">${esc(path)}</code>
+        <button id="copyVault" type="button">Copy path</button>
+      </div>
+    </details>`)){
+    $("#vaultHelp").open=!!wasOpen;
+  }
+}
+function askVault(p){
+  if(!p.can.vault)return;
+  sheet("Add a vault to this project?",`<div id="vaultPlan" class="stack">
+    <p class="refreshProject row">${icon("folder")}<strong>${esc(p.name)}</strong></p>
+    <p>RookTurn creates a folder for notes inside this project. If a vault is already there, it uses that folder and keeps its notes.</p>
+    <div class="info">
+      <p>${p.director?"The director will fill the vault with what the team has learned so far.":"The two agents will agree on who fills the vault with what they’ve learned so far."}</p>
+      <p class="sub">${p.stop?"This waits until work resumes.":"This starts now."} It uses some of your plan. If the vault already has notes, the agents skip this step.</p>
+    </div>
+    <p id="vaultChanged" class="sub" role="status" hidden></p>
+    <div class="actions"><button data-close>Cancel</button><button class="primary" id="confirmVault">${icon("plus")}Add vault</button></div>
+  </div>`);
+  $("#vaultPlan")._state=vaultState(p);
+  $("#vaultPlan [data-close]").focus({preventScroll:true});
+}
+const vaultState=p=>JSON.stringify([p.path,p.director,p.stop,p.vault?.name,p.vault?.there]);
+function vaultReady(p){
+  const plan=$("#vaultPlan"), hint=$("#vaultChanged");
+  const reason=!p.can.vault?p.why.vault:plan._state!==vaultState(p)?"The project changed. Check it again before adding a vault.":"";
+  if(hint.textContent!==reason)hint.textContent=reason;
+  hint.hidden=!reason;
+  $("#confirmVault").disabled=!!reason||!p.can.vault||!!plan._busy;
+  return !$("#confirmVault").disabled;
+}
+async function addVault(p){
+  const plan=$("#vaultPlan");
+  if(!vaultReady(p))return;
+  plan._busy=true;vaultReady(p);
+  const button=$("#confirmVault");
+  button.textContent="Adding vault…";
+  const active=()=>pick===p.id&&$("#sheet").open&&$("#vaultPlan")===plan;
+  const r=await act("vault",{},p.id,msg=>active()?toast(msg):notice(msg));
+  plan._busy=false;
+  if(!r){
+    if(active()){button.textContent="Add vault";vaultReady(cur())}
+    return;
+  }
+  const task=r.todo==null?"The existing notes are ready.":"Added To Do #"+r.todo+" to fill the vault."+(p.stop?" It waits until work resumes.":"");
+  const message=(r.new?"Created ":"Using the existing folder ")+r.name+". "+task;
+  if(active())projectSheet(cur(),message);
+  else notice(message);
+}
+async function openVault(p,finder){
+  const el=$("#vaultTools");
+  if(!p.can.open_vault||el._busy)return;
+  el._busy=true;
+  el.setAttribute("aria-busy","true");
+  $("#sheet .error").hidden=true;
+  const active=()=>pick===p.id&&$("#sheet").open&&$("#vaultTools")===el&&cur()?.vault?.name===p.vault.name;
+  const r=await act("open-vault",finder?{in:"finder"}:{},p.id,msg=>active()?toast(msg):notice(msg));
+  el._busy=false;
+  el.removeAttribute("aria-busy");
+  if(!r||!active()||!$("#vaultHelp"))return;
+  $("#sheet .error").hidden=true;
+  $("#vaultPath").textContent=r.path;
+  if(r.opened==="obsidian_first"){
+    $("#vaultHelp p").hidden=false;
+    $("#vaultHelp").open=true;
+    $("#vaultHelp summary").focus();
+    $("#vaultHelp").scrollIntoView({block:"nearest"});
+  }
+}
+async function copyVault(b){
+  const code=$("#vaultPath");
+  try{
+    await navigator.clipboard.writeText(code.textContent);
+    b.textContent="Copied";
+    setTimeout(()=>b.textContent="Copy path",1800);
+  }catch{
+    if(!code.isConnected)return;
+    const range=document.createRange();range.selectNodeContents(code);
+    window.getSelection().removeAllRanges();window.getSelection().addRange(range);
+    b.textContent="Press ⌘C";
+  }
 }
 function askRefresh(p){
   if(!p.can.refresh)return;
@@ -1867,6 +1983,7 @@ function render(){
   $("#addAgent").title=p.why.add_agent||"Add an agent to this project";
   if($("#sheet").open){
     if($("#projectControls"))projectControls(p);
+    if($("#vaultPlan"))vaultReady(p);
     if($("#refreshPlan"))refreshReady(p);
     agentControls(p);updateAdd(p);
     const form=$("#taskForm");
@@ -1972,6 +2089,10 @@ document.addEventListener("click",async e=>{
   else if(d.removeAgent)removeAgent(p,d.removeAgent);
   else if(d.tasks){if($(".cols.focus"))$("#wide").click();filter=d.tasks;$("#sheet").close();tasks(p);$("#taskScroll").scrollTop=0}
   else if(b.id==="more")projectSheet(p);
+  else if(b.id==="addVault")askVault(p);
+  else if(b.id==="confirmVault")await addVault(p);
+  else if(b.id==="openVault"||b.id==="vaultFinder")await openVault(p,b.id==="vaultFinder");
+  else if(b.id==="copyVault")await copyVault(b);
   else if(b.id==="refreshAgents")askRefresh(p);
   else if(b.id==="confirmRefresh"&&refreshReady(p)){
     b.disabled=true;
@@ -2337,6 +2458,42 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
 .stack .muted{color:var(--muted);font-weight:400}
 .error{padding:10px 12px;border-radius:9px;color:var(--red);background:var(--dangerFill);overflow-wrap:anywhere;font-size:13px;margin-top:12px}
 .info{background:var(--soft);padding:13px;border-radius:11px;max-height:35vh;overflow:auto}
+#sheet:has(#projectControls),#sheet:has(#vaultPlan){width:min(468px,94vw);max-height:94vh}
+#projectControls .info{margin-top:8px;max-height:14vh}
+#projectActions{display:grid;gap:10px}
+#projectActions button,#removeOption button,#addVault{width:100%}
+#projectActions p,#vaultPlan .info .sub,#addVault+p{margin-top:6px}
+#removeOption{padding-top:14px;border-top:1px solid var(--line)}
+#vaultPanel:has(.vaultName),#vaultPanel:has(.vaultReceipt:not([hidden])){padding:14px;border-radius:14px;background:var(--soft);border:1px solid var(--line)}
+.vaultName{color:var(--accentUI);overflow-wrap:anywhere;font-size:14px}
+.vaultButtons{margin-top:10px;flex-wrap:wrap}
+.vaultButtons button{flex:1;white-space:nowrap}
+.vaultButtons .sub{flex:1;text-align:center}
+.vaultReceipt{margin-bottom:10px;color:var(--accentUI);font-size:13px}
+#addVault{color:var(--accentUI);background:var(--tint)}
+#addVault:hover:enabled{border-color:var(--accentUI)}
+#vaultTools[aria-busy=true] .vaultButtons{opacity:.7;cursor:progress}
+.vaultReceipt:not([hidden])+#vaultTools .vaultName{display:none}
+#vaultHelp{margin-top:8px;padding:0}
+#vaultHelp summary{color:var(--muted);font-size:13px;font-weight:550}
+#vaultHelp summary:hover{color:var(--accentUI)}
+#vaultHelp p,.vaultPath{margin-top:8px}
+.vaultPath{border:1px solid var(--line);padding:8px 10px;border-radius:9px;background:var(--surface)}
+.vaultPath code{font-size:12px;overflow-wrap:anywhere;flex:1;user-select:text;-webkit-user-select:text}
+#copyVault{flex:none;padding:5px 9px;min-height:30px;font-size:12px;color:var(--accentUI)}
+.missingVault,#vaultChanged{color:var(--amber);font-size:13px}
+.missingVault{margin-bottom:10px}
+@media(max-height:700px){
+  #sheet:has(#projectControls){padding:16px 20px}
+  #sheet:has(#projectControls) header{margin-bottom:10px}
+  #projectControls{gap:10px}
+  #projectControls .info{padding:8px 10px;max-height:10vh}
+  #projectControls #vaultPanel:has(.vaultName){padding:10px 12px}
+  #vaultHelp summary{padding:3px 4px}
+  #vaultHelp p,.vaultPath,.vaultButtons{margin-top:6px}
+  #projectActions{gap:7px}
+  #removeOption{padding-top:10px}
+}
 .refreshOption button{width:100%}
 .refreshOption button:enabled,.refreshProject{color:var(--accentUI)}
 .refreshOption button:enabled:hover{background:var(--tint);border-color:var(--accentUI)}
