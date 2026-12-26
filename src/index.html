@@ -52,11 +52,11 @@ const paths = {
   check:"M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM7.5 12l3 3 6-6",
   omlx:"m12 2 9 5v10l-9 5-9-5V7Zm0 20V12L3 7m9 5 9-5m-13-2.8 9 5",
   tensorfold:"m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5",
-  stop:"M7 6h10q1 0 1 1v10q0 1-1 1H7q-1 0-1-1V7q0-1 1-1Z", play:"M7 4v16l13-8Z",
+  pause:"M6 5h3v14H6Zm9 0h3v14h-3Z", play:"M7 4v16l13-8Z",
   terminal:"m5 7 6 5-6 5m8 0h6", down:"m6 9 6 6 6-6"
 };
 function icon(type) {
-  const fill = ["stop","play"].includes(type);
+  const fill = ["pause","play"].includes(type);
   return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${fill ? "currentColor":"none"}" stroke="currentColor" stroke-width="${type==="more"?3.8:1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[type]}"/></svg>`;
 }
 $$("[data-icon]").forEach(e=>e.insertAdjacentHTML("afterbegin", icon(e.dataset.icon)));
@@ -690,7 +690,7 @@ function removeProject(p){
     const rows=results.map(r=>`<div class="target ${r.result==="closed"?"":"warning"}">
       <strong>${esc(r.label)}</strong> · ${esc(r.result==="closed"?"Window closed":r.detail||"Window left open")}</div>`).join("");
     showStep(`<p class="error" role="alert">${esc(text)}</p>`+(rows?`<div class="targets scroll">${rows}</div>
-      <p class="sub">Use the reconnect button on the board to reopen agents that closed.</p>`:""),cancel+retry);
+      <p class="sub">Use ${p.stop?"Resume work":"Reconnect agents"} on the board to reopen agents that closed.</p>`:""),cancel+retry);
     $("#checkRemoval").onclick=check;
   }
   async function check(){
@@ -1061,8 +1061,8 @@ function updateAdd(p){
 }
 function summary(p) {
   if(p.closing)return "Ending sessions…";
-  if(p.stopped) return "Stopped";
-  if(p.stop) return "Stopping";
+  if(p.stopped) return "Paused";
+  if(p.stop) return "Pausing";
   const g=active(p);
   if(!g) return p.todos.length&&p.todos.every(t=>t.status==="done") ? "All To Dos finished" : "Board open";
   if(g.doing)return g.label+" on #"+g.doing;
@@ -1073,8 +1073,9 @@ function needsYou(p) {
   return p.decisions.filter(d=>!d.answered).length+p.errands.filter(e=>!e.finished).length+openApprovals(p).length+outstanding(p).length;
 }
 // Reconnect the saved team once the server has checked which sessions are still running.
-const offline=p=>roster(p).filter(g=>g.state==="offline"||g.state==="failed");
-let restoring=false;
+const offline=p=>p.stop?[]:roster(p).filter(g=>g.state==="offline"||g.state==="failed");
+const closed=g=>g.state==="paused"||g.state==="failed";
+let restoring=false, resuming=null;
 function restoreButtons(p){
   const away=state.projects.filter(q=>offline(q).length), checking=q=>!q.can.restore;
   const content=(wait,text,n)=>wait?icon("clock")+"Checking agents…":icon("restore")+text+` <span class="count">${n}</span>`;
@@ -1090,11 +1091,16 @@ function restoreButtons(p){
   put(one,content(checking(p),state.projects.length===1?"Reconnect all agents":"Reconnect agents",gone.length));
   one.title=p.why.restore||"Reopen and connect "+gone.map(g=>g.label).join(", ");
   $("#addAgent").classList.toggle("primary",one.hidden);
+  const stop=$("#stop");
+  put(stop,resuming===p.id?icon("clock")+"Resuming…":p.stop?icon("play")+"Resume work":icon("pause")+"Pause work");
+  stop.classList.toggle("resume",p.stop);
+  stop.disabled=restoring||p.closing;
+  stop.title=p.stop?"Resume this project":"Let agents finish their current work, then close them";
 }
 // Reconnect one agent, one project or all projects with one decision.
-function reconnectList(all,project,agent){
+function reconnectList(all,project,agent,resume){
   return state.projects.filter(p=>all||p.id===project).flatMap(p=>
-    offline(p).filter(g=>!agent||g.id===agent).map(g=>({
+    (resume&&p.stop?roster(p).filter(closed):offline(p)).filter(g=>!agent||g.id===agent).map(g=>({
       project:p.id,name:p.name,closing:!!p.closing,id:g.id,label:g.label,kind:kind(p,g.id),
       resume:!!g.can.pick_up,reason:g.why.pick_up||""
     }))
@@ -1106,16 +1112,25 @@ function reconnectReason(a){
   if(a.reason==="Its earlier conversation is no longer on this Mac.")return "No longer on this Mac";
   return a.reason||"No saved conversation";
 }
-function askReconnect(list){
+function askReconnect(list,resume){
   const box=$("#reconnect"), projects=new Set(list.map(a=>a.project));
   const multiple=projects.size>1, one=list.length===1;
   const saved=list.filter(a=>a.resume), fresh=list.filter(a=>!a.resume);
   $("#reconnectScope").textContent=multiple?projects.size+" projects":list[0].name;
-  $("#reconnectTitle").textContent="Reconnect "+(one?list[0].label:list.length+" agents")+"?";
+  const who=one?list[0].label:list.length+" agents";
+  $("#reconnectTitle").textContent=resume?"Reopen "+who+" when you resume?":"Reconnect "+who+"?";
+  box.classList.toggle("resuming",resume);
+  $('[data-conversation="none"]').hidden=!resume;
+  $("#leaveLabel").textContent=one?"Leave this agent closed":"Leave these agents closed";
+  $('[data-conversation="pick_up"]').hidden=!saved.length;
   $("#pickUpLabel").textContent=saved.length===1?"Pick up the conversation":"Pick up conversations";
   $("#pickUpDetail").textContent=one?"Keep what the agent worked out. Long chats use more of your plan.":"Keep what agents worked out. Long chats use more of your plan.";
   $("#freshDetail").textContent=one?"The agent rereads the board and uses less of your plan.":"Each agent rereads the board and uses less of your plan.";
   $("#freshEffect").textContent=saved.length===1?"If you start fresh, {{name}} won’t offer this chat again.":"If you start fresh, {{name}} won’t offer these chats again.";
+  if(!saved.length){
+    $("#freshEffect").textContent=one?"No earlier conversation is available.":"No earlier conversations are available.";
+    $("#freshDetail").textContent=one?"The agent opens and reads the board.":"Each agent opens and reads the board.";
+  }
   const group=(title,rows)=>{
     let last=null,html="";
     for(const a of rows){
@@ -1127,8 +1142,8 @@ function askReconnect(list){
     return `<section><h3 class="row">${title}<span class="count">${rows.length}</span></h3>${html}</section>`;
   };
   const detail=$("#reconnectList");
-  detail.hidden=!fresh.length;
-  detail.innerHTML=fresh.length?group("Can pick up",saved)+group("Will start fresh",fresh):"";
+  detail.hidden=!fresh.length&&!resume;
+  detail.innerHTML=(saved.length?group("Can pick up",saved):"")+(fresh.length?group(resume?"Start fresh only":"Will start fresh",fresh):"");
   detail.scrollTop=0;
   box.returnValue="";
   show(box);
@@ -1136,31 +1151,36 @@ function askReconnect(list){
   $("#reconnectTitle").focus({preventScroll:true});
   return new Promise(resolve=>box.addEventListener("close",()=>resolve(box.returnValue),{once:true}));
 }
-async function restore(all,agent){
+async function restore(all,agent,resume=false){
   if(restoring)return;
   const project=pick, controls=agent&&$("#agentControls");
   if(all)$("#sidebar").close();
-  const targets=()=>reconnectList(all,project,agent);
+  const targets=()=>reconnectList(all,project,agent,resume);
   const list=targets();
-  if(!list.length||!$("#lost").hidden)return;
+  if((!resume&&!list.length)||!$("#lost").hidden)return;
   restoring=true;
   restoreButtons(cur());
   try{
-    let conversation="fresh";
-    if(list.some(a=>a.resume)){
-      conversation=await askReconnect(list);
+    let conversation=resume?"pick_up":"fresh";
+    if(list.length&&(resume||list.some(a=>a.resume))){
+      conversation=await askReconnect(list,resume);
       if(!conversation||!$("#lost").hidden)return;
-      if(JSON.stringify(targets())!==JSON.stringify(list)){
-        toast("The agents or their conversations changed. Choose Reconnect again to review them.");
+      if(pick!==project||resume&&!cur()?.stop||JSON.stringify(targets())!==JSON.stringify(list)){
+        toast("The agents or their conversations changed. Choose "+(resume?"Resume work":"Reconnect")+" again to review them.");
         return;
       }
     }
     const seen=list.map(a=>({project:a.project,agent:a.id,pick_up:a.resume}));
+    if(resume){
+      resuming=project;restoreButtons(cur());
+      await act("stop",{on:false,conversation,seen},project);
+      return;
+    }
     const r=all?await send("/api/restore-all",{conversation,seen}):await act("reopen",{agent,conversation,seen},project);
     if(r&&controls&&controls===$("#agentControls"))$("#sheet").close();
     if(r?.problems?.length)toast(r.problems.join(" "));
   }finally{
-    restoring=false;restoreButtons(cur());
+    resuming=null;restoring=false;restoreButtons(cur());
   }
 }
 // Browser only. The Mac app asks the same questions in native panels.
@@ -1207,6 +1227,7 @@ function sidebar(p) {
     ${c.network?`<span class="cut providerHost">${esc(computer(c))}</span>`:""}</button>`).join(""));
 }
 function statusText(p,g) {
+  if(g.state==="paused")return "Closed";
   if(g.state==="trust")return "Folder trust";
   if(g.state==="failed")return "Start failed";
   if(g.state==="looking")return "Read-only review";
@@ -1215,10 +1236,11 @@ function statusText(p,g) {
   if(g.state==="idle")return "Needs help";
   if(g.state==="offline")return "Offline";
   if(g.state==="starting")return "Starting";
-  if(p.stopped)return "Standing by";
+  if(p.stopped)return "Paused";
   return p.turn===g.id?"In control":g.state==="listening"?"Listening":"Working";
 }
 function description(p,g) {
+  if(p.stop&&g.pause&&g.state!=="failed")return g.pause.text;
   if(g.state==="looking"){
     const review=p.looks.find(r=>r.agent===g.id);
     if(review)return "R"+review.num+" · "+(g.activity||review.task);
@@ -1236,12 +1258,59 @@ function description(p,g) {
   if(p.turn==="open")return "Board open";
   return "Waiting for a turn";
 }
+// Pausing is per project. Local agents stay available and cannot be closed.
+const canInterrupt=g=>g.kind!=="local"&&["finishing","opening"].includes(g.pause?.state);
+function pauseSummary(p){
+  const bar=$("#pauseBar");
+  bar.hidden=!p.stop;
+  if(!p.stop)return;
+  const team=roster(p), count=state=>team.filter(g=>g.pause?.state===state).length;
+  const here=count("here"), left=count("closed");
+  const text=p.stopped?
+    (here?left+" closed · "+here+" staying open. No work is running.":"All agents are closed and use no tokens.")+" Your board is saved.":
+    [["finishing","finishing"],["opening","opening to reply"],["closing","closing"],["closed","closed"],["here","staying open"]]
+      .map(([state,label])=>count(state)?count(state)+" "+label:"").filter(Boolean).join(" · ");
+  const status=$("#pauseText");
+  if(status.textContent!==text)status.textContent=text;
+  bar.classList.toggle("settled",p.stopped);
+  $("#closeAll").hidden=p.closing||!team.some(canInterrupt);
+}
+function grace(p){
+  const hint=$("#grace"), seconds=Math.ceil((p.closes_at||0)-Date.now()/1000);
+  hint.hidden=seconds<=0||p.stopped;
+  if(!hint.hidden){
+    const text="Resume within "+seconds+"s to keep agents open.";
+    if(hint.textContent!==text)hint.textContent=text;
+  }
+}
+async function closeNow(p,agent){
+  const box=$("#closeNow");
+  if(restoring||box.open||!p.stop||p.closing||!$("#lost").hidden)return;
+  const targets=q=>roster(q).filter(g=>canInterrupt(g)&&(!agent||g.id===agent))
+    .map(g=>({id:g.id,label:g.label,text:g.pause.text,doing:g.doing}));
+  const list=targets(p);
+  if(!list.length)return;
+  $("#closeTitle").textContent=agent?"Close "+list[0].label+" now?":"Close all agents now?";
+  $("#closeList").innerHTML=list.map(g=>`<li><strong>${esc(g.label)}</strong><p>${esc(g.text)}</p></li>`).join("");
+  $("#closeLocal").hidden=!!agent||!roster(p).some(g=>g.kind==="local");
+  box.returnValue="";
+  show(box);
+  await new Promise(resolve=>box.addEventListener("close",resolve,{once:true}));
+  if(box.returnValue!=="close"||pick!==p.id||!$("#lost").hidden)return;
+  if(!cur()?.stop||cur().closing||JSON.stringify(targets(cur()))!==JSON.stringify(list)){
+    toast("Work changed while you were deciding. Check the board before closing agents.");
+    return;
+  }
+  restoring=true;restoreButtons(cur());
+  try{await act("close-now",{agent},p.id)}finally{restoring=false;restoreButtons(cur())}
+}
 function clockText(seconds) {
   const s=Math.floor(seconds), h=Math.floor(s/3600), m=Math.floor(s/60)%60;
   return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0");
 }
 function tick() {
   const p=cur();if(!p)return;
+  if(p.stop)grace(p);
   for(const face of $$(".face")){
     const g=p.agents[face.dataset.agent];
     if(!g)continue;
@@ -1269,20 +1338,33 @@ window.addEventListener("resize",()=>{
 
 function faces(p) {
   const c=$("#clock");
-  put(c,roster(p).map(g=>{
-    const who=kind(p,g.id), on=g.id===p.turn&&!p.stopped, desc=description(p,g);
+  const focus=c.contains(document.activeElement)?document.activeElement:null;
+  const position=focus?.closest(".seat")?.querySelector(".face").dataset.agent;
+  const replaced=put(c,roster(p).map(g=>{
+    const pause=p.stop&&g.pause;
+    const who=kind(p,g.id), on=g.id===p.turn&&!p.stopped&&(!pause||pause.state==="finishing"), desc=description(p,g);
     const detail=desc, count=g.owes?.length;
     const pending=count?`<span class="owed" title="${count===1?"One note needs a reply":count+" notes need a reply"}">Reply pending</span>`:"";
     const role=g.role==="director"?"Director":g.provider?providerName(g.provider):({claude:"Claude Code",codex:"Codex",gemini:"Antigravity",grok:"Grok Build",openrouter:"OpenRouter"})[g.kind];
     const server=connection(g.provider), config=agentDescription(g);
     const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
-    return `<div class="seat ${on?"on":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
+    const show=g.can.show?showAgent(p.id,g.id,g.shown):"";
+    const close=pause&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
+    const tools=pause&&(show||close)?`<div class="pauseActions row">${show}${close}</div>`:show;
+    const progress=pause?`<span class="pauseDetail ${g.attention?"attention":""}"><i class="dot"></i><span>${esc(g.state==="failed"?"Start failed · ":"")}${esc(pause.text)}</span></span>`:
+      `<span class="row"><span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
+      <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show?"":icon("right")}</span>`;
+    return `<div class="seat ${on?"on":""} ${pause?"pausing":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
       <span class="row">${avatar(who)}<span class="grow"><strong class="cut">${esc(g.label)}</strong><span class="role cut ${g.role==="director"?"director":""}">${esc(role)}</span></span>
-      <span class="timing"><span class="time"></span>${pending}</span></span><span class="configuration cut" title="${esc(detailLine)}">${esc(detailLine)}</span><span class="row">
-      <span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
-      <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show?"":icon("right")}</span></button>${g.can.show?showAgent(p.id,g.id,g.shown):""}</div>`;
+      <span class="timing"><span class="time"></span>${pending}</span></span><span class="configuration cut" title="${esc(detailLine)}">${esc(detailLine)}</span>
+      ${progress}</button>${tools}</div>`;
   }).join(""));
+  if(replaced&&position){
+    const face=$$(".face").find(el=>el.dataset.agent===position);
+    const action=["show","interrupt","reopen"].find(key=>key in focus.dataset);
+    (action&&face?.parentElement.querySelector("[data-"+action+"]")||face)?.focus({preventScroll:true});
+  }
   sizeSlots();tick();
   const key=p.id+":"+p.turn;
   if(c._turn!==key){
@@ -1696,7 +1778,7 @@ function render(){
     if(displayed)drafts.set(displayed,{body:$("#notetext").value,to:pickedRecipient});
     displayed=pick;
     try{localStorage.setItem("project",pick)}catch{}
-    $("#reconnect").close();$("#sheet").close(); filter=""; $("#taskScroll").scrollTop=0;
+    $("#reconnect").close();$("#closeNow").close();$("#sheet").close(); filter=""; $("#taskScroll").scrollTop=0;
     $("#tasks details")?.removeAttribute("open");
   }
   syncRouter();sidebar(p);restoreButtons(p);
@@ -1725,16 +1807,13 @@ function render(){
   $("#name").title=$("#name").textContent=p.name;
   $("#path").title=$("#path").textContent=p.path;
   const phase=$("#phase");
-  phase.textContent=p.stopped?"Stopped":p.stop?"Stopping":p.phase==="planning"?"Planning":p.turn==="open"?"Board open":"Working";
+  phase.textContent=p.stopped?"Paused":p.stop?"Pausing":p.phase==="planning"?"Planning":p.turn==="open"?"Board open":"Working";
   if(p.phase!=="planning"&&!p.stop&&active(p))phase.textContent=label(p,p.turn)+" in control";
   if(p.closing)phase.textContent="Ending sessions…";
   phase.title=phase.textContent;
   phase.classList.toggle("paused",p.stop);
-  const stop=$("#stop");
-  put(stop,p.stop?icon("play")+"Resume work":icon("stop")+"Stop work");
-  stop.classList.toggle("resume",p.stop);
   if(changed){$("#search").value="";$("#searchBar").hidden=true;$("#find").setAttribute("aria-expanded","false")}
-  faces(p);reviews(p);tasks(p);recipients(p,changed);conversation(p);inbox();
+  pauseSummary(p);faces(p);reviews(p);tasks(p);recipients(p,changed);conversation(p);inbox();
   if(changed){fitNote();jump();$("#inboxBody").scrollTop=0;$("#inboxBody .error").hidden=true}
 }
 async function sheetAction(name,data){
@@ -1777,6 +1856,8 @@ document.addEventListener("click",async e=>{
   }
   else if(b.id==="quit")await quitDashboard(b);
   else if(d.conversation)$("#reconnect").close(d.conversation);
+  else if(b.id==="closeAll"||d.interrupt)closeNow(p,d.interrupt);
+  else if(b.id==="confirmClose")$("#closeNow").close("close");
   else if(b.id==="restore"||b.id==="restoreAll")restore(b.id==="restoreAll");
   else if(b.id==="addAgent")addAgent(p);
   else if("connectComputer" in d)editConnection(null,true);
@@ -1816,7 +1897,11 @@ document.addEventListener("click",async e=>{
   else if(d.removeAgent)removeAgent(p,d.removeAgent);
   else if(d.tasks){if($(".cols.focus"))$("#wide").click();filter=d.tasks;$("#sheet").close();tasks(p);$("#taskScroll").scrollTop=0}
   else if(b.id==="more")projectSheet(p);
-  else if(b.id==="stop"){b.disabled=true;await act("stop",{on:!p.stop});b.disabled=false}
+  else if(b.id==="stop"){
+    if(p.stop)return restore(false,null,true);
+    restoring=true;restoreButtons(p);
+    try{await act("stop",{on:true})}finally{restoring=false;restoreButtons(cur())}
+  }
   else if(b.id==="remove")removeProject(p);
   else if(d.agent)agentSheet(p,p.agents[d.agent]);
   else if(b.id==="prev"||b.id==="next")$("#clock").scrollBy({left:(b.id==="prev"?-1:1)*($(".face").offsetWidth+12),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
@@ -1911,7 +1996,7 @@ $("#notetext").addEventListener("keydown",e=>{
 function listen(){
   const es=new EventSource("/api/events");
   es.onmessage=e=>{state=JSON.parse(e.data);at=Date.now();$("#lost").hidden=true;render()};
-  es.onerror=()=>{$("#lost").hidden=false;$("#reconnect").close();es.close();setTimeout(listen,1500)};
+  es.onerror=()=>{$("#lost").hidden=false;$("#reconnect").close();$("#closeNow").close();es.close();setTimeout(listen,1500)};
 }
 // The Mac window reads state and calls these three functions.
 Object.assign(window,{folderChosen,approvalAnswered,selectProject});
@@ -2019,10 +2104,23 @@ main{display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:var(--gap);padd
 #restore:disabled{opacity:1;color:var(--accent);background:var(--soft);border-color:var(--line);box-shadow:none}
 #restore:disabled .count{background:var(--line);color:inherit}
 #path{margin-top:3px;font-size:12.5px}
-#stop.resume{color:var(--accentUI);background:var(--tint);border-color:#bfe7d4}
+#stop.resume{color:var(--accentUI);background:var(--tint);border-color:var(--line)}
+#stop:hover:enabled{border-color:var(--accentUI)}
 .turn{font-size:12px;font-weight:600;color:var(--accentUI);background:var(--tint);border-radius:7px;padding:4px 9px;flex:none}
 .turn.paused{background:var(--cream);color:var(--amber)}
 #team{position:relative}
+#pauseBar{gap:12px;min-height:40px;padding:5px 10px 5px 13px;margin-bottom:11px;color:var(--amber);background:var(--cream);border:1px solid var(--goldLine);border-radius:12px;font-size:13px;font-weight:550}
+#pauseBar.settled{color:var(--muted);background:var(--surface);border-color:var(--line)}
+#pauseBar.settled svg{color:var(--accentUI)}
+#pauseBar svg{width:15px}
+#grace{font-size:12px;font-weight:480;font-variant-numeric:tabular-nums}
+#pauseBar button,.pauseActions button{min-height:28px;font-size:12px;padding:4px 9px;border-radius:8px;color:var(--ink);white-space:nowrap}
+#pauseBar button{border-color:var(--goldLine)}
+#closeList{margin:0;list-style:none;padding:0;max-height:35vh;overflow:auto;overflow-wrap:anywhere}
+#closeList li{padding:10px 12px;background:var(--soft);border-radius:10px}
+#closeList li+li{margin-top:6px}
+#closeList p{color:var(--muted);font-size:13px}
+.clocks{position:relative}
 #clock{display:flex;gap:12px;overflow:auto;scrollbar-width:none;padding:3px;margin:-3px;scroll-snap-type:x proximity}
 #clock::-webkit-scrollbar{display:none}
 .claude{--tone:#a44127;--wash:#fff1e9;--emblem:#d75b32;--accent:#ec8957;--tile:#ffdfca}
@@ -2150,6 +2248,9 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
 #reconnectList{display:grid;grid-template-columns:1fr 1.16fr;max-height:min(43vh,324px);margin:0 0 16px;
   padding:12px 15px;border:1px solid var(--line);border-radius:13px;background:var(--bg);scrollbar-gutter:stable}
 #reconnectList section+section{border-left:1px solid var(--line);padding-left:16px}
+#reconnectList section:only-child{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}
+#reconnectList section:only-child h3,#reconnectList section:only-child .resumeMember:only-of-type{grid-column:1/-1}
+#reconnect.resuming #reconnectList{max-height:clamp(90px,94vh - 396px,300px)}
 #reconnectList section:first-child{padding-right:13px}
 #reconnectList h3{font-size:13px;gap:7px}
 #reconnectList section:first-child .count{background:var(--tint);color:var(--accentUI)}
@@ -2531,6 +2632,25 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 .seat .face{width:100%;flex:auto;scroll-snap-align:none}
 .seat .reveal{position:absolute;right:12px;bottom:13px;background:var(--surface)}
 .seat:has(.reveal) .face>span:last-child{padding-right:67px}
+.pausing .face{justify-content:flex-start}
+.pausing:has(.pauseActions) .face{padding-bottom:48px}
+.pausing:has(.reveal) .face>span:last-child{padding-right:0}
+.pauseDetail{display:flex;align-items:baseline;gap:7px;font-size:13px;line-height:1.35;color:var(--muted);font-weight:500}
+.pauseDetail .dot{opacity:.6}
+.pauseDetail span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.active .pauseDetail,.pauseDetail.attention{color:var(--amber)}
+.active .pauseDetail .dot,.pauseDetail.attention .dot{opacity:1}
+.pauseActions{position:absolute;bottom:11px;left:14px;right:14px;gap:8px;justify-content:space-between}
+.pauseActions .reveal{position:static}
+.pauseActions button{background:var(--soft);border-color:var(--line)}
+.pauseActions button:enabled:hover,#pauseBar button:enabled:hover{border-color:var(--muted)}
+.pauseActions [data-interrupt]{margin-left:auto}
+@media(max-height:720px){
+  #pauseBar{margin-bottom:8px;min-height:32px;padding-block:3px}
+  .pauseActions{bottom:8px}
+  .pausing:has(.pauseActions) .face{padding-bottom:42px}
+  .pauseDetail span{-webkit-line-clamp:2}
+}
 .reveal{gap:3px;font-size:12px;min-height:27px;padding:3px 7px;border-radius:8px}
 .reveal svg{width:14px;height:14px}
 .face.active::before{
@@ -2811,13 +2931,20 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
     <button class="compact" id="showInbox" data-icon="inbox">For you <span class="count" id="pending"></span></button>
     <button class="primary" id="restore" hidden></button>
     <button class="primary" id="addAgent" data-icon="person">Add agent</button>
-    <button id="stop" class="danger"></button>
+    <button id="stop"></button>
     <button class="icon" id="more" title="Project details and controls" aria-label="Project details and controls" data-icon="more"></button>
   </div>
   <section id="team" aria-label="Control and clocks">
-    <div id="clock"></div>
-    <button id="prev" class="step" aria-label="Previous agents" data-icon="left" hidden></button>
-    <button id="next" class="step" aria-label="More agents" data-icon="right" hidden></button>
+    <div class="row" id="pauseBar" data-icon="pause" hidden>
+      <p class="grow" id="pauseText" role="status"></p>
+      <span id="grace" hidden></span>
+      <button id="closeAll" aria-haspopup="dialog" hidden>Close all now</button>
+    </div>
+    <div class="clocks">
+      <div id="clock"></div>
+      <button id="prev" class="step" aria-label="Previous agents" data-icon="left" hidden></button>
+      <button id="next" class="step" aria-label="More agents" data-icon="right" hidden></button>
+    </div>
   </section>
   <div class="cols">
     <section class="panel" aria-label="To Dos">
@@ -2900,6 +3027,15 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
   </form>
   <p class="error" role="alert" hidden></p>
 </dialog>
+<dialog id="closeNow" aria-labelledby="closeTitle" aria-describedby="closeWarning">
+  <div class="stack">
+    <h2 id="closeTitle"></h2>
+    <p id="closeWarning">Closing now interrupts work. Unfinished To Dos go back to Open and may be partly done.</p>
+    <ul id="closeList" tabindex="0" aria-label="Work that would be interrupted"></ul>
+    <p class="sub" id="closeLocal">Local agents stay open.</p>
+    <div class="actions"><button autofocus data-close>Keep waiting</button><button class="danger" id="confirmClose">Close now</button></div>
+  </div>
+</dialog>
 <dialog id="reconnect" aria-labelledby="reconnectTitle" aria-describedby="reconnectScope">
   <header class="row">
     <div class="grow"><p id="reconnectScope"></p><h2 id="reconnectTitle" tabindex="-1" autofocus></h2></div>
@@ -2915,6 +3051,11 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
   <button class="resumeChoice" data-conversation="fresh" aria-describedby="freshEffect">
     <span class="resumeMark" data-icon="newPage"></span>
     <span class="grow"><strong>Start fresh</strong><span id="freshDetail"></span></span>
+    <span data-icon="right"></span>
+  </button>
+  <button class="resumeChoice" data-conversation="none" hidden>
+    <span class="resumeMark" data-icon="moon"></span>
+    <span class="grow"><strong id="leaveLabel"></strong><span>Resume the board now. You can reconnect these agents later.</span></span>
     <span data-icon="right"></span>
   </button>
   <footer class="row"><p class="sub grow" id="freshEffect"></p><button data-close>Cancel</button></footer>
