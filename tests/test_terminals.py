@@ -1,5 +1,5 @@
 """Closing a removed project's Terminal sessions: only the right ones, only as confirmed, and honest about what is left."""
-import json, os, shutil, signal, subprocess, sys, tempfile, time, unittest
+import json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
@@ -9,6 +9,12 @@ import terminals
 FAKE = str(Path(__file__).resolve().parent / "fake_terminal.py")
 
 def every(): return {p["id"]: p for p in json.loads(B.urllib.request.build_opener(B.urllib.request.ProxyHandler({})).open(B.BASE + "/api/state").read())["projects"]}
+def wake(data, pid, agent):
+    """Its call to the board comes back once: it has control for a moment."""
+    p = every()[pid]; other = next(a for a in p["roster"] if a != agent); d = sqlite3.connect(data / "board.db", timeout=20)
+    with d: d.execute("UPDATE projects SET phase='working', turn=? WHERE id=?", (other, pid))
+    d.close(); post("/api/act/control", project=pid, to=agent); until(lambda: every()[pid]["agents"][agent]["state"] != "listening"); post("/api/act/control", project=pid, to=other)
+
 def until(test, seconds=20):
     end = time.time() + seconds
     while time.time() < end:

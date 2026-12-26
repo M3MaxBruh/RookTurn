@@ -2,7 +2,7 @@
  "version": 1,
  "app": {
   "name": "RookTurn",
-  "version": "0.5.0"
+  "version": "0.6.0"
  },
  "projects": [
   {
@@ -20,6 +20,7 @@
    "turn": "claude",
    "stop": false,
    "stopped": false,
+   "closes_at": null,
    "can": {
     "open_board": false,
     "add_agent": true,
@@ -34,16 +35,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798249817.943414,
-     "started": 1798249819.943414
+     "created": 1798289378.926621,
+     "started": 1798289380.926621
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798249817.943414,
-     "started": 1798249818.943414
+     "created": 1798289378.926621,
+     "started": 1798289379.926621
     }
    ],
    "roster": [
@@ -77,6 +78,7 @@
      "quiet": 0,
      "plans": 3,
      "pick": "claude",
+     "pause": null,
      "hidden": true,
      "shown": false,
      "can": {
@@ -119,6 +121,7 @@
      "quiet": 0,
      "plans": 3,
      "pick": "claude",
+     "pause": null,
      "hidden": true,
      "shown": false,
      "can": {
@@ -158,6 +161,7 @@
      "quiet": 0,
      "plans": 0,
      "pick": null,
+     "pause": null,
      "hidden": true,
      "shown": false,
      "can": {
@@ -197,6 +201,7 @@
      "quiet": 12,
      "plans": 0,
      "pick": null,
+     "pause": null,
      "hidden": true,
      "shown": false,
      "can": {
@@ -236,6 +241,7 @@
      "quiet": 0,
      "plans": 0,
      "pick": null,
+     "pause": null,
      "hidden": true,
      "shown": false,
      "can": {
@@ -275,6 +281,7 @@
      "quiet": 0,
      "plans": 0,
      "pick": null,
+     "pause": null,
      "hidden": false,
      "shown": false,
      "can": {
@@ -316,6 +323,7 @@
      "quiet": 0,
      "plans": 0,
      "pick": null,
+     "pause": null,
      "hidden": false,
      "shown": false,
      "can": {
@@ -477,7 +485,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798249847.943414
+     "answered": 1798289408.926621
     }
    ],
    "approvals": [],
@@ -502,7 +510,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798244507.943414,
+     "created": 1798284068.926621,
      "reply": null
     },
     {
@@ -513,7 +521,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798249007.943414,
+     "created": 1798288568.926621,
      "reply": null
     },
     {
@@ -524,7 +532,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798249307.943414,
+     "created": 1798288868.926621,
      "reply": null
     },
     {
@@ -535,11 +543,11 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798249407.943414,
+     "created": 1798288968.926621,
      "reply": {
       "by": "local-1",
       "state": "none",
-      "seen": 1798249427.943414,
+      "seen": 1798288988.926621,
       "answered": null,
       "message": null
      }
@@ -552,7 +560,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798249507.943414,
+     "created": 1798289068.926621,
      "reply": null
     },
     {
@@ -563,7 +571,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798249607.943414,
+     "created": 1798289168.926621,
      "reply": null
     },
     {
@@ -574,7 +582,7 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798249707.943414,
+     "created": 1798289268.926621,
      "reply": null
     },
     {
@@ -585,7 +593,7 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798249757.943414,
+     "created": 1798289318.926621,
      "reply": null
     },
     {
@@ -596,7 +604,7 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798249817.943414,
+     "created": 1798289378.926621,
      "reply": null
     },
     {
@@ -607,7 +615,7 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798249817.943414,
+     "created": 1798289378.926621,
      "reply": null
     },
     {
@@ -618,12 +626,12 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798249827.943414,
+     "created": 1798289388.926621,
      "reply": {
       "by": "claude",
       "state": "answered",
-      "seen": 1798249833.943414,
-      "answered": 1798249847.943414,
+      "seen": 1798289394.926621,
+      "answered": 1798289408.926621,
       "message": 14
      }
     },
@@ -635,7 +643,7 @@
      "kind": "tell",
      "round": null,
      "pick": null,
-     "created": 1798249847.943414,
+     "created": 1798289408.926621,
      "reply": null
     },
     {
@@ -646,11 +654,11 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798249887.943414,
+     "created": 1798289448.926621,
      "reply": {
       "by": "claude",
       "state": "read",
-      "seen": 1798249895.943414,
+      "seen": 1798289456.926621,
       "answered": null,
       "message": null
      }
@@ -663,7 +671,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798249903.943414,
+     "created": 1798289464.926621,
      "reply": {
       "by": "codex",
       "state": "waiting",
@@ -689,6 +697,7 @@
    "turn": "codex",
    "stop": false,
    "stopped": false,
+   "closes_at": null,
    "looks": [],
    "can": {
     "open_board": false,
@@ -723,6 +732,7 @@
      "quiet": 0,
      "plans": 2,
      "pick": "codex",
+     "pause": null,
      "hidden": true,
      "shown": false,
      "can": {
@@ -764,6 +774,7 @@
      "quiet": 0,
      "plans": 1,
      "pick": "codex",
+     "pause": null,
      "hidden": true,
      "shown": false,
      "can": {
@@ -825,7 +836,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798249607.943414,
+     "created": 1798289168.926621,
      "reply": null
     },
     {
@@ -836,7 +847,7 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798249707.943414,
+     "created": 1798289268.926621,
      "reply": null
     }
    ]

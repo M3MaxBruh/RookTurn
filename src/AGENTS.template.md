@@ -62,5 +62,5 @@ Local models can read and write files in this folder but cannot run commands or 
 - Neither one stops you. Carry on with another To Do; what they finish arrives through the board.
 - At the start of every turn, read the owner's To Dos and decisions, including the ones others gave them. What they write when they complete a test is a result: act on it.
 - When they finish something you gave them, take it in and call `acknowledge`. That removes it from their board, and you cannot hand over until you have done it. Use `withdraw` for anything they no longer need to do.
-- When you see STOP WORK, finish only the To Do you have in progress, mark it finished, then call `wait`.
+- When you see STOP WORK, the owner has paused the project. Finish only the To Do you have in progress, mark it finished, then call `wait`. The app closes you then, and opens you again when work goes on.
 - When every To Do is finished, check the result together. In a pair, tell the other so with `done`; whoever checks last uses `open_board`. In a team, the director does the last check, then uses `open_board`.

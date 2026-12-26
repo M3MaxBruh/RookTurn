@@ -35,7 +35,7 @@ def tool(name, text, props=None, required=()):
 
 
 TOOLS = [
-    tool("wait", "Listen to the board. Returns the moment you have something to do: your turn, an open board, a message from the owner, something the owner finished, or Stop Work. It can take minutes or hours; that is normal, so let it run. Never end your turn without calling wait, done or open_board."),
+    tool("wait", "Listen to the board. Returns the moment you have something to do: your turn, an open board, a message from the owner, something the owner finished, or a pause. It can take minutes or hours; that is normal, so let it run. Never end your turn without calling wait, done or open_board."),
     tool("done", "Press your side of the clock: send a message and hand over control. Then listens, and returns when it is your turn again. In a pair it goes to the other agent; if someone directs the team, a member hands back to the director and the director says who with to. A message can have 4,000 characters at most, or 200 during planning. A longer one is refused, not cut.",
          {"message": {"type": "string"}, "to": dict(WHO, description="Director only: the id of the member who takes control"),
           "first_control": dict(WHO, description="Planning in a pair only: the id of who you think should take control first")}, ["message"]),

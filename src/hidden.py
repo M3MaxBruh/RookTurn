@@ -219,6 +219,13 @@ class Hidden:
             for k in self.links.values():
                 k.expected = True
 
+    def expect(self, pid, agents):
+        """These are about to be ended on purpose."""
+        for a in agents:
+            k = self.link(pid, a)
+            if k:
+                k.expected = True
+
     def finish(self, pid, agent):
         """End this agent, if it runs without a window. True once nothing of it is left."""
         k = self.link(pid, agent)

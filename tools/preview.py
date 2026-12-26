@@ -73,7 +73,16 @@ class Sample:
                 for x in p.get("approvals", []):
                     if x["expires"]:
                         self.after(x["expires"] - time.time(), lambda pid=p["id"], num=x["num"]: self.settle(pid, num, "expired"))
+            self.go_on()
             self.changed()
+
+    def go_on(self):
+        """A pause that is under way carries on."""
+        for p in self.state.get("projects", []):
+            for a in p["agents"].values():
+                how = (a.get("pause") or {}).get("state")
+                if how in ("closing", "finishing") and a["state"] != "approve":
+                    self.after(20 if how == "finishing" else 8, lambda p=p, a=a: p["stop"] and a["state"] != "paused" and self.close(p, a, True))
 
     def settle(self, pid, num, outcome):
         """Take a request off the list. False if it is not there any more."""
@@ -88,6 +97,26 @@ class Sample:
         a.update(state="offline" if ends else "listening", detail="Not connected" if ends else "", attention=False)
         self.changed()
         return True
+
+    def reopen(self, p, a, how=None, words=""):
+        a.update(state="starting" if how else "listening", detail="Starting" if how else "", attention=False, pause={"state": how, "text": words} if how else None)
+        a["can"].update(reopen=False, show=a["kind"] != "local")
+        a["why"]["reopen"] = "It is not offline."
+        p["stopped"] = False if how else p["stopped"]
+
+    def close(self, p, a, done=False):
+        """One agent is closed because work is paused. done: its To Do is finished, otherwise that is open again."""
+        t = next((t for t in p["todos"] if t["num"] == a["doing"]), None)
+        if t:
+            t["status"] = "done" if done else "open"
+        a.update(state="paused", detail=samples.CLOSED, attention=False, activity="", quiet=0, running=False, shown=False, doing=None, pause={"state": "closed", "text": samples.CLOSED})
+        a["can"].update(show=False, use_window=False, reopen=bool(a["owes"]))
+        a["why"].update(show="It is not running.", **({} if a["owes"] else {"reopen": samples.PAUSED}))
+        p["approvals"] = [x for x in p["approvals"] if x["agent"] != a["id"]]
+        if p["turn"] == a["id"]:
+            p["turn"] = "open"
+        p["stopped"] = all(x["pause"] and x["pause"]["state"] in ("closed", "here") for x in p["agents"].values())
+        self.changed()
 
     def answer(self, d):
         """What the Mac window does with an answer."""
@@ -217,19 +246,76 @@ class Sample:
             num = max(m["id"] for x in s["projects"] for m in x["messages"]) + 1
             m = {"id": num, "sender": "owner", "recipient": to, "body": body, "kind": "note", "round": None, "pick": None, "created": time.time(), "reply": {"by": by, "state": "waiting", "seen": None, "answered": None, "message": None}}
             p["messages"].append(m)
-            p["agents"][by].setdefault("owes", []).append(num)
+            a = p["agents"][by]
+            a.setdefault("owes", []).append(num)
+            opened = bool(d.get("open") is True and p["stop"] and a["state"] == "paused")
+            if p["stop"] and a["state"] == "paused":
+                a["can"]["reopen"] = True      # to have it answer
+                a["why"].pop("reopen", None)
+                if not opened:      # the message waits until work goes on
+                    self.changed()
+                    return {"ok": True}
+                self.reopen(p, a, "opening", "Opening to answer you")
 
             def read():
+                if opened:
+                    a.update(state="working", pause={"state": "finishing", "text": "Answering you"})
                 m["reply"].update(state="read", seen=time.time())
                 self.changed()
 
             def answer():
                 p["messages"].append({"id": num + 1000, "sender": by, "recipient": "owner", "body": "This is what an answer looks like.", "kind": "tell", "round": None, "pick": None, "created": time.time(), "reply": None})
                 m["reply"].update(state="answered", answered=time.time(), message=num + 1000)
-                p["agents"][by]["owes"].remove(num)
+                a["owes"].remove(num)
+                if opened:
+                    self.after(2, lambda: self.close(p, a))
                 self.changed()
             self.after(2, read)
             self.after(7, answer)
+            if opened:
+                self.changed()
+                return {"opened": 1}
+        elif path == "/api/act/stop":
+            p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
+            if d.get("on"):
+                p.update(stop=True, stopped=False, looks=[], closes_at=time.time() + 5)
+                p["can"]["restore"], p["why"]["restore"] = False, samples.PAUSED
+                for a in p["agents"].values():
+                    ends = "finishing" if a["doing"] or a["state"] == "approve" else "here" if a["kind"] == "local" else "closed" if a["state"] in ("offline", "failed") else "closing"
+                    self.close(p, a) if ends == "closed" else a.update(pause={"state": ends, "text": {"finishing": "Finishing #%s" % a["doing"] if a["doing"] else "Waits for your answer", "here": "Stands by", "closing": "Closes in a moment"}[ends]})
+                    if ends == "closing":
+                        self.after(5, lambda a=a: p["stop"] and self.close(p, a))
+                    elif ends == "finishing":
+                        self.after(20, lambda a=a: p["stop"] and self.close(p, a, True))
+            else:
+                if d.get("conversation") not in (None, "none", "fresh", "pick_up"):
+                    raise Refused("Choose pick_up or fresh.")
+                gone = [a for a in p["agents"].values() if a["state"] in ("paused", "failed")]
+                if d.get("conversation") in ("fresh", "pick_up") and gone and d.get("seen") is not None and {(x["project"], x["agent"], x["pick_up"]) for x in d["seen"]} != {(p["id"], a["id"], a["can"]["pick_up"]) for a in gone}:
+                    raise Refused("The agents or their conversations changed, so nothing was started. Choose Reconnect again to review them.")
+                opens = d.get("conversation") in ("fresh", "pick_up")
+                p.update(stop=False, stopped=False, closes_at=None)
+                for a in gone:
+                    self.reopen(p, a) if opens else a.update(state="offline", detail="Not connected")
+                    if not opens:
+                        a["can"]["reopen"] = True
+                        a["why"].pop("reopen", None)
+                for a in p["agents"].values():
+                    a["pause"] = None
+                p["can"]["restore"] = any(x["state"] in ("offline", "failed") for x in p["agents"].values())
+                p["why"].pop("restore", None) if p["can"]["restore"] else p["why"].update(restore="Nothing to reconnect. Every agent is connected or starting.")
+                self.changed()
+                return {"opened": len(gone) if opens else 0}
+        elif path == "/api/act/close-now":
+            p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
+            if not p["stop"]:
+                raise Refused("Work is not paused.")
+            on = [a for a in p["agents"].values() if a["kind"] != "local" and a["state"] != "paused" and d.get("agent") in (None, a["id"])]
+            if d.get("agent") and not on:
+                raise Refused("%s is not running." % p["agents"][d["agent"]]["label"])
+            for a in on:
+                a["pause"] = {"state": "closing", "text": "Closing"}
+                self.after(2, lambda a=a: self.close(p, a))
         elif path == "/api/act/show" or path == "/api/act/use-window":
             p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
             a, can = (p["agents"].get(d.get("agent")) if p else None), "show" if path.endswith("show") else "use_window"
@@ -239,7 +325,16 @@ class Sample:
         elif path in ("/api/act/reopen", "/api/restore-all"):
             if d.get("conversation") not in (None, "fresh", "pick_up"):
                 raise Refused("Choose pick_up or fresh.")
-            back = [(p, a) for p in s["projects"] if path.endswith("all") or p["id"] == d.get("project") for a in p["agents"].values() if a["state"] in ("offline", "failed") and d.get("agent") in (None, a["id"])]
+            one = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
+            if one and one["stop"]:
+                a = one["agents"].get(d.get("agent"))
+                if not a or not a["owes"]:
+                    raise Refused(samples.PAUSED)
+                self.reopen(one, a, "opening", "Opening to answer you")
+                self.after(4, lambda: (a["owes"].clear(), self.close(one, a)))
+                self.changed()
+                return {"ok": True}
+            back = [(p, a) for p in s["projects"] if not p["stop"] and (path.endswith("all") or p["id"] == d.get("project")) for a in p["agents"].values() if a["state"] in ("offline", "failed") and d.get("agent") in (None, a["id"])]
             if back and d.get("seen") is not None and {(x["project"], x["agent"], x["pick_up"]) for x in d["seen"]} != {(p["id"], a["id"], a["can"]["pick_up"]) for p, a in back}:
                 raise Refused("The agents or their conversations changed, so nothing was started. Choose Reconnect again to review them.")
             if not back:

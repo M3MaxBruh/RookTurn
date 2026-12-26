@@ -5,7 +5,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
 import test_board as B
 from test_board import post
-from test_terminals import every, until, sweep, tried, why, FAKE
+from test_terminals import every, until, sweep, tried, wake, why, FAKE
 import shell, terminals
 
 class Hidden(B.Flow):
@@ -57,7 +57,7 @@ class Hidden(B.Flow):
 
     def test_claude_and_gemini_are_handed_what_the_owner_wrote(self):
         """Through the very commands that their tools run after a step and before a thought."""
-        pid = self.new("claude", "gemini"); launch = self.data / "launch"; [post("/api/act/stop", project=pid, on=on) for on in (True, False)]; self.assertTrue(until(lambda: all(a["state"] == "working" for a in every()[pid]["agents"].values())))
+        pid = self.new("claude", "gemini"); launch = self.data / "launch"; [wake(self.data, pid, a) for a in ("claude", "gemini")]; self.assertTrue(until(lambda: all(a["state"] == "working" for a in every()[pid]["agents"].values())))
         run = lambda command, **d: json.loads(subprocess.run(command, shell=True, input=json.dumps(d), capture_output=True, text=True, timeout=20).stdout); step = lambda **d: run(json.loads((launch / ("%d-claude-settings.json" % pid)).read_text())["hooks"]["PostToolUse"][0]["hooks"][0]["command"], hook_event_name="PostToolUse", tool_name="Bash", **d)
         think = lambda n: run(json.loads((launch / ("%d-gemini" % pid) / ".agents/hooks.json").read_text())["board"]["PreInvocation"][0]["command"], invocationNum=n, conversationId="c", rootConversationId="c"); self.assertEqual((step(), think(1)), ({}, {})); [post("/api/act/note", project=pid, to=a, body="Für %s: how “far” are you?\n2 lines" % a) for a in ("claude", "gemini")]
         self.assertEqual(step(agent_id="helper"), {}); self.assertIn("Owner: Für claude: how “far” are you?\n2 lines", step()["hookSpecificOutput"]["additionalContext"]); self.assertIn("Owner: Für gemini: how", think(2)["injectSteps"][0]["userMessage"]); self.assertEqual((step(), think(3)), ({}, {}))
@@ -68,7 +68,7 @@ class Hidden(B.Flow):
         """In its hidden terminal, while it works, and only where one types to it. A question that is on the screen gets no key at all."""
         (self.term / "box-codex").touch(); ask, keys = self.term / "asks-codex", self.term / "keys-codex"; pid = self.new("claude", "codex"); typed = self.term / "typed-codex"; said = lambda: typed.read_text() if typed.exists() else ""; state = lambda: every()[pid]["messages"][-1]["reply"]["state"]
         ask.write_text("Model limits reached. Go on with a smaller model?\n› Yes, switch\n  No\n"); mode = lambda: every()[pid]["agents"]["codex"]["state"]
-        post("/api/act/stop", project=pid, on=True); self.assertTrue(until(lambda: mode() != "listening")); post("/api/act/stop", project=pid, on=False); self.assertTrue(until(lambda: mode() == "working"), mode())      # its call to the board has come back, and it works
+        wake(self.data, pid, "codex"); self.assertTrue(until(lambda: mode() == "working"), mode())      # its call to the board has come back, and it works
         post("/api/act/note", project=pid, to="codex", body="How far are you?"); num = every()[pid]["messages"][-1]["id"]; time.sleep(3); self.assertEqual((said(), keys.read_bytes()), ("", b"")); ask.unlink()
         self.assertTrue(until(lambda: "(M%d)" % num in said())); self.assertRegex(said(), r"^The owner wrote to you on the board \(M%d\)\. .*just go on\.\n$" % num); self.assertNotIn("How far", said()); time.sleep(1.5); self.assertEqual((said().count("\n"), state()), (1, "waiting"))
 

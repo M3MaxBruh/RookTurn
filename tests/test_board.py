@@ -2,7 +2,7 @@
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time, unittest, unittest.mock as mock, urllib.request, urllib.error
 from pathlib import Path
 APP = Path(os.environ.get("BOARD_APP") or Path(__file__).resolve().parent.parent / "src")
-os.environ.setdefault("BOARD_TOO_SOON", "0")      # stand-ins answer at once
+os.environ.setdefault("BOARD_TOO_SOON", "0"); os.environ.setdefault("BOARD_PAUSE_AFTER", "1")      # stand-ins answer at once, and nobody takes a pause back
 PORT = int(os.environ.get("BOARD_TEST_PORT", "47999"))      # give each run its own port to run several at once
 BASE = "http://127.0.0.1:%d" % PORT
 
@@ -191,10 +191,11 @@ class Flow(unittest.TestCase):
         cw, aw = self.plan("codex"); a.text(aw)
         a.do("start_todo", number=3)
         post("/api/act/stop", project=self.pid, on=True)
-        self.assertIn("STOP WORK", c.text(cw)); cw = c.start("wait"); self.assertTrue(c.pending(cw))
-        self.assertFalse(state()["stopped"])
+        self.assertTrue(c.pending(cw)); self.assertFalse(state()["stopped"])      # it has nothing in progress, so it is not woken
         self.assertIn("STOP WORK", a.do("finish_todo", number=3)); self.assertIn("STOP WORK", a.do("start_todo", number=3))
-        aw = a.start("wait"); self.assertTrue(a.pending(aw)); s = state(); self.assertTrue(s["stopped"]); self.assertFalse(s["agents"]["codex"]["running"])
+        aw = a.start("wait"); self.assertTrue(a.pending(aw)); end = time.time() + 15
+        while not state()["stopped"] and time.time() < end: time.sleep(0.2)
+        s = state(); self.assertTrue(s["stopped"]); self.assertFalse(s["agents"]["codex"]["running"]); self.assertEqual({x["pause"]["state"] for x in s["agents"].values()}, {"here"}); self.assertIn("not from a terminal", s["agents"]["claude"]["pause"]["text"])      # these run nowhere the app could close them
         post("/api/act/stop", project=self.pid, on=False)
         self.assertIn("YOU HAVE CONTROL", a.text(aw)); self.assertTrue(c.pending(cw))
 

@@ -12,7 +12,7 @@ BUSY = "Claude is in the middle of #3."
 def agent(id, label, kind, role, state, **more):
     a = {"id": id, "label": label, "kind": kind, "provider": None, "provider_type": None, "model": None, "role": role, "state": state, "detail": "",
          "activity": "", "attention": state in ("approve", "idle"), "doing": None, "owes": [], "clock": 0, "running": False, "quiet": 0,
-         "plans": 0, "pick": None, "hidden": kind != "local", "shown": False,
+         "plans": 0, "pick": None, "pause": None, "hidden": kind != "local", "shown": False,
          "can": {"give_control": True, "remove": True, "reopen": state == "offline", "pick_up": kind != "local", "direct": role == "member", "show": kind != "local" and state != "offline", "use_window": False}, "why": {}}
     a.update(more)
     a["why"]["use_window"] = "A local model has no window." if kind == "local" else "It can run without a window."
@@ -100,7 +100,7 @@ for a in team.values():
     a["provider_type"] = a["provider"]      # apps found on this Mac have their type as id
 big = {
     "id": 1, "name": "Harbor Notes", "path": "/Users/you/Projects/Harbor Notes", "goal": "A small notes app that works offline.",
-    "phase": "working", "mode": "director", "director": "claude", "planners": ["claude", "codex"], "turn": "claude", "stop": False, "stopped": False,
+    "phase": "working", "mode": "director", "director": "claude", "planners": ["claude", "codex"], "turn": "claude", "stop": False, "stopped": False, "closes_at": None,
     "can": {"open_board": False, "add_agent": True, "restore": True}, "why": {"open_board": BUSY},
     "looks": [{"num": 2, "asker": "claude", "agent": "claude-3", "task": "Review store.py for lost notes when two windows save at once.", "created": NOW - 90, "started": NOW - 88},
               {"num": 3, "asker": "claude", "agent": "local-1", "task": "Review the help text against what the app really does.", "created": NOW - 90, "started": NOW - 89}],
@@ -139,7 +139,7 @@ for one in pair.values():      # from before models could be chosen
     no_remove(one, "A project needs at least two agents. Add another first.")
 small = {
     "id": 2, "name": "Tide <Tables> & Charts", "path": "/Users/you/Projects/Tide", "goal": "", "phase": "planning", "mode": "pair", "director": None, "planners": ["claude", "codex"], "turn": "codex",
-    "stop": False, "stopped": False, "looks": [], "can": {"open_board": False, "add_agent": True, "restore": False}, "why": {"open_board": turn, "restore": "Nothing to restore. Every agent is connected or starting."}, "roster": ["claude", "codex"], "agents": pair,
+    "stop": False, "stopped": False, "closes_at": None, "looks": [], "can": {"open_board": False, "add_agent": True, "restore": False}, "why": {"open_board": turn, "restore": "Nothing to restore. Every agent is connected or starting."}, "roster": ["claude", "codex"], "agents": pair,
     "names": {"claude": name("Claude", "claude"), "codex": name("Codex", "codex")}, "todos": [todo(1, "claude", "Read tide data from the public feed")], "decisions": [], "approvals": [], "settled": [], "errands": [],
     "messages": [msg(7, "system", "Project started. Claude sends the first plan.", "system", ago=300), msg(8, "claude", "I take the data feed, you take the chart. OK?", "plan", "codex", 200, round=1, pick="codex")],
 }

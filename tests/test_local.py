@@ -200,7 +200,7 @@ class Local(unittest.TestCase):
     def test_stop_and_remove_mid_turn(self):
         c = self.team(); c.do("add_todos", items=[{"title": "T", "owner": "local-1"}]); hold = threading.Event()
         self.m.script = [("start_todo", {"number": 1}), lambda r: (hold.wait(10), ("finish_todo", {"number": 1, "result": "ok"}))[1]] + [("write_file", {"path": "late.txt", "content": "x"})] * 9
-        cw = c.start("done", message="go", to="local-1"); self.until(lambda s: s["todos"][0]["status"] == "doing"); self.act("stop", on=True); self.assertIn("STOP WORK", c.text(cw)); cw = c.start("wait"); self.agents["codex"].start("wait"); hold.set()
+        cw = c.start("done", message="go", to="local-1"); self.until(lambda s: s["todos"][0]["status"] == "doing"); self.act("stop", on=True); self.agents["codex"].start("wait"); hold.set()
         self.until(lambda s: s["stopped"]); self.assertEqual(state()["todos"][0]["status"], "done"); time.sleep(0.5); self.assertFalse((self.dir / "late.txt").exists())      # finished its To Do, began nothing new
         hold.clear(); self.m.script = [lambda r: (hold.wait(10), ("write_file", {"path": "late.txt", "content": "x"}))[1]] * 3; self.act("stop", on=False); self.until(lambda s: s["agents"]["local-1"]["activity"] == "Thinking")
         self.assertEqual(self.act("remove-agent", agent="local-1"), {"ok": True}); self.assertIn("The owner removed Example 35B", c.text(cw)); hold.set(); time.sleep(0.7); self.assertFalse((self.dir / "late.txt").exists()); self.assertEqual(state()["turn"], "claude")

@@ -49,10 +49,15 @@ REMINDERS = 3        # times an agent is told that the owner still waits for its
 NUDGES = 6           # reminders before the window says an agent has gone idle
 MAX_AGENTS = 8
 CLOSING = "This project's Terminal windows are being closed."
+PAUSED = "Work is paused. Resume work to open the agents again."
+CLOSED = "Closed while work is paused"
+CLOSES = "You are closed then, and opened again when work goes on."      # what an agent hears about the pause
 QUITTING = "The app is quitting and ending its agents."
 RESERVED = {"owner", "board", "you", "everyone"}      # names the page and the messages already use
 STARTING = 90        # seconds a new terminal gets to connect before it counts as offline
 RETURN_AFTER = float(os.environ.get("BOARD_RETURN_AFTER", "60"))      # seconds before a lost agent's control goes back
+PAUSE_AFTER = float(os.environ.get("BOARD_PAUSE_AFTER", "5"))      # seconds in which a click on Pause can be taken back before the first agent is closed
+STANDS_BY = float(os.environ.get("BOARD_STANDS_BY", "15"))      # seconds an agent may listen with a To Do in progress before it counts as standing by
 SETTLE = float(os.environ.get("BOARD_SETTLE", "10"))      # seconds after opening in which terminals left open reconnect by themselves
 CONVERSATION = re.compile("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")      # how all four tools name one. It goes into a command, so nothing else will do
 LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not connected"
@@ -183,6 +188,7 @@ class Board:
         self.accounts = None  # Claude, Codex, Gemini and Grok on this Mac, set by main
         self.catalog = catalog.Catalog(None, load_config)      # models and effort levels; main gives it the connections and accounts
         self.router = None    # openrouter.py, set by main
+        self.paused_at = {}
         self.on_team = lambda: None      # called when a team changes, so local agents start and stop
 
     # ---------- small helpers ----------
@@ -336,6 +342,7 @@ class Board:
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
             "reminded": {}, "told_of": set(), "typed": 0, "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
+            "closing": False, "now": False, "kept": "", "kept_at": 0.0, "since": 0.0,      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen
             "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
@@ -351,7 +358,13 @@ class Board:
         """(ids of the agents to bring back, why not)"""
         if pid in self.closing:
             return [], CLOSING
-        gone = [a["id"] for a in self.team(pid) if self.mood(pid, a)[0] in ("offline", "failed")]
+        if self.project(pid)["stop"]:
+            return [], PAUSED
+        return self.gone(pid)
+
+    def gone(self, pid):
+        """The same, also while work is paused."""
+        gone = [a["id"] for a in self.team(pid) if self.mood(pid, a)[0] in ("offline", "failed", "paused")]
         if not gone:
             return [], "Nothing to reconnect. Every agent is connected or starting."
         if any(self.settling(pid, a) for a in gone):
@@ -523,7 +536,7 @@ class Board:
     def wake_reason(self, p, agent):
         f = self.facts(p["id"], agent)
         if p["stop"]:
-            return "stop" if f["stop_seen"] != p["stop_epoch"] else None
+            return "stop" if f["stop_seen"] != p["stop_epoch"] and self.todos(p["id"], agent, "doing") else None      # one with nothing in progress is closed without being woken, which would cost a whole request
         if p["turn"] == agent:
             return "turn"
         if self.look_for(p["id"], agent):
@@ -550,6 +563,7 @@ class Board:
         end = time.time() + seconds
         with self.cond:
             f = self.facts(pid, agent)
+            f["since"] = f["since"] if f["waiting"] else time.time()
             f["waiting"] += 1
             f["needs"] = ""
             f["nudges"] = 0
@@ -563,8 +577,8 @@ class Board:
                     p = self.project(pid)
                     if f["cancels"] == cancels:      # not after its goodbye, which also wakes this call
                         f["seen"] = time.time()
-                    why = self.wake_reason(p, agent)
-                    if not why and self.owed(pid, agent):      # the owner's messages come through whoever has control, also after Stop Work
+                    why = None if f["closing"] else self.wake_reason(p, agent)
+                    if not why and not f["closing"] and self.owed(pid, agent):      # the owner's messages come through whoever has control, also after Stop Work
                         self.remind(pid, agent)
                         why = "note" if self.owed(pid, agent) else None
                     if why:
@@ -777,7 +791,7 @@ class Board:
         knows = self.facts(pid, agent)["knows"] if knows is None else knows
         lines = []
         if p["stop"]:
-            lines.append("STOP WORK: The owner has stopped this project. Finish only the To Do you have in progress, then call wait to stand by. Do not start anything new.")
+            lines.append(self.stop_line(pid, agent))
         elif p["phase"] == "planning":
             pair = self.planners(p)
             if p["turn"] == agent:
@@ -843,9 +857,7 @@ class Board:
             out.append(ack)
         if p["stop"]:
             self.facts(pid, agent)["stop_seen"] = p["stop_epoch"]
-            busy = self.todos(pid, agent, "doing")
-            out.append("STOP WORK: The owner has stopped this project. " +
-                       ("Finish #%d, then call wait to stand by." % busy[0]["num"] if busy else "Do not start anything new. Call wait to stand by."))
+            out.append(self.stop_line(pid, agent))
         return "\n\n".join(out)
 
     # ---------- agent tools ----------
@@ -1062,6 +1074,19 @@ class Board:
         self.learn(pid, agent, [r["body"] for r in rows], self.facts(pid, agent)["knows"])
         self.changed()
         return "\n\n".join(["New on the board, from the owner while you work:"] + [clip(r["body"], LIMITS["message"], "M%d" % r["message"]) for r in rows] + [self.owed_line(pid, agent) + " Then go on with what you were doing%s." % (", unless they ask for something else" if self.project(pid)["turn"] == agent else "")])
+
+    def stop_line(self, pid, agent):
+        """What an agent hears while work is paused."""
+        busy = self.todos(pid, agent, "doing")
+        return "STOP WORK: The owner has paused this project. " + ("Finish #%d and nothing else, then call wait. " % busy[0]["num"] if busy else "Start nothing new. Bring what you are on to a safe stop, then call wait. ") + CLOSES
+
+    def in_between(self, pid, agent):
+        """What an agent hears in the middle of its work, beside the result of a step it took anyway: the owner's new messages, and once that they paused the project."""
+        p, f, out = self.project(pid), self.facts(pid, agent), [self.take_notes(pid, agent)]
+        if p["stop"] and f["stop_seen"] != p["stop_epoch"] and not f["waiting"] and time.time() - self.paused_at.get(pid, 0) >= PAUSE_AFTER:      # before that the click may still be taken back
+            f["stop_seen"] = p["stop_epoch"]
+            out.append(self.stop_line(pid, agent))
+        return "\n\n".join(x for x in out if x)
 
     def remind(self, pid, agent):
         """It has the owner's message and goes on without an answer. After a few reminders it may, so that a weak model cannot stop everyone, and the owner sees it."""
@@ -1424,7 +1449,7 @@ class Board:
         if p["turn"] != "open":
             busy = self.todos(pid, p["turn"], "doing")
             if busy:
-                raise BoardError("%s is in the middle of #%d. Use Stop Work, or wait for it to finish." % (self.name(pid, p["turn"]), busy[0]["num"]))
+                raise BoardError("%s is in the middle of #%d. Pause work, or wait for it to finish." % (self.name(pid, p["turn"]), busy[0]["num"]))
         self.set_turn(p, to, None)
         self.say(pid, "system", "The owner opened the board." if to == "open" else "The owner gave %s control." % self.name(pid, to))
         self.changed()
@@ -1434,15 +1459,100 @@ class Board:
         if bool(p["stop"]) == bool(on):
             return
         self.run("UPDATE projects SET stop=?, stop_epoch=stop_epoch+1 WHERE id=?", int(on), pid)
-        self.say(pid, "system", "The owner stopped work. Each agent finishes the current To Do and stands by." if on else "The owner resumed work.")
+        self.say(pid, "system", "The owner paused work. Each agent finishes its current To Do, then closes." if on else "The owner resumed work.")
+        for a in self.ids(pid):
+            self.facts(pid, a).update(now=False, kept="", kept_at=0.0, lost=0.0)
+        self.paused_at[pid] = time.time()
         if on:
-            self.close_looks(pid, "The owner stopped work.")
+            self.close_looks(pid, "The owner paused work.")
             if self.is_stopped(self.project(pid)):
                 self.settle(p)
         else:
             self.ring_open_board(pid)
             self.start_clock(pid)
         self.changed()
+
+    # ---------- while work is paused, nobody stays open ----------
+    def pausing(self, p, a):
+        """How far an agent is with the owner's pause: (state, words). None while work goes on.
+
+        finishing: still at something. closing: about to be closed. closed. opening: to answer the owner. here: it stays, and listens without using anything.
+        """
+        if not p["stop"]:
+            return None
+        pid, aid = p["id"], a["id"]
+        f, on, doing = self.facts(pid, aid), self.connected(pid, aid), self.todos(pid, aid, "doing")
+        if f["closing"] and not f["kept"]:      # one that could not be closed is tried again now and then, without a word
+            return "closing", "Closing"
+        if not on and a["kind"] != "local":
+            if self.mood(pid, a)[0] != "starting":
+                return "closed", CLOSED
+            return ("opening", "Opening to answer you") if self.owed(pid, aid) else ("finishing", "Still starting. It closes right after")
+        if f["needs"] or self.approvals.of(pid, aid):
+            return "finishing", "Waits for your answer"
+        if self.owed(pid, aid) and not f["idle"] and on:
+            return "finishing", "Answering you"
+        if doing and not f["idle"] and on:
+            return "finishing", "Finishing #%d, %s" % (doing[0]["num"], doing[0]["title"])
+        if a["kind"] == "local":
+            return ("here", "Stands by") if f["waiting"] or not on else ("finishing", "Finishing what it is on")
+        if f["kept"]:
+            return "here", f["kept"]
+        return ("closing", "Closes in a moment") if f["waiting"] or f["idle"] else ("finishing", "Finishing what it is on")
+
+    def to_close(self):
+        """The agents that can be closed now, by project, because their work is paused and they are done. They are marked, so nothing wakes them any more."""
+        out = {}
+        for p in self.q("SELECT * FROM projects WHERE archived=0 AND stop=1"):
+            pid, now = p["id"], time.time()
+            if self.quitting or pid in self.closing or now - self.paused_at.get(pid, 0) < PAUSE_AFTER:
+                continue
+            for a in self.team(pid):
+                aid, f = a["id"], self.facts(pid, a["id"])
+                if a["kind"] == "local" or f["closing"] or not self.connected(pid, aid) or now - f["kept_at"] < 60:
+                    continue
+                asks, doing = f["needs"] or self.approvals.of(pid, aid), self.todos(pid, aid, "doing")
+                listens = f["waiting"] and not self.owed(pid, aid) and (not doing or f["stop_seen"] == p["stop_epoch"] and now - f["since"] > STANDS_BY)
+                if f["now"] or not asks and (listens or f["idle"]):
+                    f["closing"] = True
+                    out.setdefault(pid, []).append(aid)
+        if out:
+            self.changed()
+        return out
+
+    def close_now(self, pid, agent=None):
+        """The owner does not want to wait until these are done."""
+        if not self.project(pid)["stop"]:
+            raise BoardError("Work is not paused.")
+        on = [a["id"] for a in self.team(pid) if a["kind"] != "local" and agent in (None, a["id"]) and (self.connected(pid, a["id"]) or self.mood(pid, a)[0] == "starting")]
+        if agent and self.member(pid, agent) and not on:
+            raise BoardError("%s is not running." % self.name(pid, agent))
+        for a in on:
+            self.facts(pid, a).update(now=True, kept="", kept_at=0.0)
+        self.paused_at[pid] = 0
+        self.changed()
+
+    def closed(self, pid, agent, kept=""):
+        """It was closed for the pause, or could not be. What it had in progress is open again."""
+        f = self.facts(pid, agent)
+        f.update(closing=False, now=False, kept=kept, kept_at=time.time() if kept else 0.0)
+        if not kept and agent in self.ids(pid):
+            self.bye(pid, agent)
+            said = self.reopen_work(pid, agent)
+            if said:
+                said = "%s was closed while it was working.%s" % (self.name(pid, agent), said)
+                self.say(pid, "system", said)
+                self.post(pid, agent, said)
+            self.run("UPDATE agents SET away=1 WHERE project=? AND id=?", pid, agent)
+        self.changed()
+
+    def until_closed(self, pid):
+        """One that is just being closed cannot be opened again before that is over."""
+        end = time.time() + 20
+        while any(self.facts(pid, a)["closing"] for a in self.ids(pid)):
+            if time.time() > end:
+                raise BoardError("An agent is still closing. Try again in a moment.")
+            self.cond.wait(0.5)
 
     def note(self, pid, to, body):
         self.project(pid)
@@ -1591,7 +1701,8 @@ class Board:
         if new:      # it is told of a new message however often it was reminded before
             f["idle"] = False
             return new
-        if f["nudges"] >= NUDGES:
+        doing = self.todos(pid, agent, "doing")
+        if f["nudges"] >= NUDGES or p["stop"] and not doing and not self.owed(pid, agent):      # while work is paused it may simply end, and is closed
             f["idle"] = True
             return None
         f["nudges"] += 1
@@ -1600,9 +1711,11 @@ class Board:
         if self.owed(pid, agent):
             num = self.owed(pid, agent)[-1]["id"]
             return KNOCK % (num, num) if brief else self.owed_line(pid, agent) + " Then go on, and end with the board tool %s." % ("done or open_board" if p["turn"] == agent else "wait")
-        if self.look_for(pid, agent) and not p["stop"]:
+        if p["stop"]:
+            return "The owner has paused this project. Finish #%d, call finish_todo, then call the board tool wait. %s" % (doing[0]["num"], CLOSES) if doing else "Call the board tool wait now."
+        if self.look_for(pid, agent):
             return "You were asked to look into something and have not reported yet. Finish looking, then call the board tool report."
-        if p["turn"] == agent and not p["stop"]:
+        if p["turn"] == agent:
             return "You still have control of the board, so %s. Continue your work, or call the board tool done or open_board to hand over." % (
                 "the team is waiting on you" if self.director(pid) == agent else self.name(pid, self.partner(pid, agent)) + " is waiting on you")
         return "You are not listening to the board. Call the board tool wait now so you are woken when it is your turn."
@@ -1720,7 +1833,7 @@ class Board:
             return "A project needs at least two agents. Add another first."
         busy = self.todos(pid, agent, "doing")
         if busy and self.connected(pid, agent):
-            return "%s is on #%d. Wait for it to finish, or use Stop Work." % (self.name(pid, agent), busy[0]["num"])
+            return "%s is on #%d. Wait for it to finish, or pause work." % (self.name(pid, agent), busy[0]["num"])
         return None
 
     def remove_agent(self, pid, agent, director=None):
@@ -1782,6 +1895,8 @@ class Board:
                 return "starting", ("Google asks once whether you trust this folder. Answer in its Terminal window" if a["kind"] == "gemini" and near else "Starting")
             if self.runs_hidden(pid, a["id"]) and not f["reached"]:
                 return "starting", "It is taking long to start"
+            if not self.settling(pid, a["id"]) and self.project(pid)["stop"]:
+                return "paused", CLOSED
             return "offline", "Checking whether it is still running" if self.settling(pid, a["id"]) else "Not connected"
         if self.approvals.resting(pid, a["id"]):
             return "working", "Its model is busy. It tries again by itself"
@@ -1794,6 +1909,8 @@ class Board:
             return "listening", ""
         if f["collecting"]:
             return "working", "Waiting for reports"
+        if f["idle"] and self.project(pid)["stop"] and not f["kept"]:
+            return "listening", ""      # it ended its turn, as it should, and is closed next
         if f["idle"]:
             return "idle", "Stopped without handing over" + ("" if a["kind"] == "local" else ". Type continue in its Terminal window" if near else ". Click Show, then type continue")
         return "working", ""
@@ -1838,7 +1955,10 @@ class Board:
             why["give_control"] = self.reachable(pid, aid)
         if self.cannot_remove(pid, aid):
             why["remove"] = self.cannot_remove(pid, aid)
-        if state != "offline":
+        if state == "paused":
+            if not self.owed(pid, aid):
+                why["reopen"] = PAUSED
+        elif state != "offline":
             why["reopen"] = "It is not offline."
         elif self.settling(pid, aid):
             why["reopen"] = "Checking whether it is still running."
@@ -1856,6 +1976,7 @@ class Board:
                 "model_label": self.catalog.describe(a)["model"], "effort": a["effort"], "effort_label": catalog.effort_name(a["effort"]),
                 "role": "peer" if not d else "director" if d == aid else "member", "state": state, "detail": detail,
                 "activity": f["activity"] if state in ("working", "looking") else "", "attention": state in ("approve", "trust", "idle", "failed"), "hidden": a["kind"] != "local" and not self.window_of(a), "shown": bool(link and link.shown),
+                "pause": dict(zip(("state", "text"), self.pausing(p, a))) if p["stop"] else None,
                 "doing": doing[0]["num"] if doing else None, "owes": [m["id"] for m in self.owed(pid, aid)], "clock": a["clock"] + (now - p["since"] if running else 0), "running": running,
                 "quiet": int(now - f["last_call"]) if state in ("approve", "idle", "working", "looking") and f["last_call"] else 0,
                 "plans": self.plan_count(pid, aid), "pick": a["pick"],
@@ -1898,7 +2019,8 @@ class Board:
             for item in decisions + errands:
                 item["todo"] = next((t["num"] for t in todos if t["id"] == item["todo"]), None)
             out.append({"id": pid, "name": p["name"], "path": p["path"], "goal": p["goal"], "phase": p["phase"],
-                        "turn": p["turn"], "stop": bool(p["stop"]), "stopped": self.is_stopped(p),
+                        "turn": p["turn"], "stop": bool(p["stop"]), "stopped": bool(p["stop"]) and all(a["pause"]["state"] in ("closed", "here") for a in agents.values()),
+                        "closes_at": self.paused_at[pid] + PAUSE_AFTER if p["stop"] and self.paused_at.get(pid) else None,
                         "closing": pid in self.closing, "mode": "director" if d else "pair", "director": d, "planners": self.planners(p),
                         "can": {k: k not in why for k in ("open_board", "add_agent", "restore")}, "why": why,
                         "roster": [a["id"] for a in team], "agents": agents,
@@ -2183,7 +2305,7 @@ def launch(board, p, ids, cfg, pick_up=False):
                     elif board.hidden and not os.environ.get("BOARD_NO_TERMINAL"):
                         threading.Thread(target=start_hidden, args=(board, p["id"], a["id"], script), daemon=True).start()
                 # only once it has opened, so one that failed can be tried again at once
-                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, needs="", resuming=resume, pick_up=pick_up)
+                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0)
                 board.forget(p["id"], a["id"])
                 if not resume:      # it starts another one, so the old one is not offered again
                     board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
@@ -2212,13 +2334,16 @@ def same_as_seen(board, back, seen):
         raise BoardError("The agents or their conversations changed, so nothing was started. Choose Reconnect again to review them.")
 
 
-def restore(board, pid, agent=None, pick_up=False, seen=None):
-    """Bring back the agents this project had: all that are offline, or just one."""
+def restore(board, pid, agent=None, pick_up=False, seen=None, paused=False):
+    """Bring back the agents this project had: all that are offline, or just one. paused: also those the owner's pause closed, since it ends now."""
     cfg, p = load_config(), board.project(pid)
-    gone, why = board.restorable(pid)
+    gone, why = (board.gone if paused else board.restorable)(pid) if pid not in board.closing else ([], CLOSING)
     if agent and pid not in board.closing:
         a = board.member(pid, agent)["id"]
-        gone = [a] if board.mood(pid, board.member(pid, a))[0] in ("offline", "failed") and not board.settling(pid, a) else []
+        if p["stop"] and not paused and not board.owed(pid, a):
+            raise BoardError(PAUSED)
+        gone = [a] if board.mood(pid, board.member(pid, a))[0] in ("offline", "failed", "paused") and not board.settling(pid, a) else []
+        why = "" if p["stop"] else why
     if not gone:
         raise BoardError(why or "It is connected or starting.")
     same_as_seen(board, [(pid, gone)], seen)
@@ -2231,10 +2356,50 @@ def restore(board, pid, agent=None, pick_up=False, seen=None):
     return len(gone)
 
 
+def resume(board, pid, choice=None, seen=None):
+    """Work goes on. choice: pick_up or fresh opens the agents that are closed, none leaves them closed. If they cannot be opened, it stays paused."""
+    if not board.project(pid)["stop"]:
+        return 0
+    since = board.paused_at.get(pid, 0)
+    board.paused_at[pid] = time.time() + 30      # those that are still open stay so
+    try:
+        board.until_closed(pid)
+        opens = choice not in (None, "none") and board.project(pid)["stop"] and board.gone(pid)[0]
+        count = restore(board, pid, None, picks_up(choice), seen, paused=True) if opens else 0
+        board.stop_work(pid, False)
+        return count
+    except Exception:
+        board.paused_at[pid] = since
+        raise
+
+
+def close_paused(board, pid, agents):
+    """Close these agents, whose work is paused, the same way as at quitting. Not under the board's lock: it takes a moment. Never forces one."""
+    kept, folder = {}, DATA / "launch"
+    try:
+        if board.hidden:
+            board.hidden.expect(pid, agents)
+        mine = [s for s in terminals.find(folder, pid) if s["agent"] in agents and s["use"] != "other"]
+        kept = {a: "It is connected, but not from a terminal %s can recognise. It stands by, or close it yourself" % APP_NAME for a in agents if not any(s["agent"] == a and s["use"] == "agent" for s in mine)}
+        for hidden_ones in (True, False):      # a window that cannot be closed does not hold up the others
+            group = [s for s in mine if s["hidden"] == hidden_ones and s["agent"] not in kept]
+            try:
+                kept.update({r["agent"]: r["detail"].rstrip(".") for r in (terminals.close(folder, pid, group, DATA / "run") if group else []) if r["result"] == "still_open"})
+            except terminals.TerminalError as e:
+                kept.update({s["agent"]: str(e).rstrip(".") for s in group})
+    except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
+        kept = {a: ("It could not be closed: %s" % e).rstrip(".") for a in agents}
+    finally:
+        with board.cond:
+            for a in agents:
+                gone = a in kept and not board.connected(pid, a)      # it left by itself in the meantime
+                board.closed(pid, a, "" if gone else kept.get(a, ""))
+
+
 def restore_all(board, pick_up=False, seen=None):
     """The same for every project. One that cannot be restored does not hold up the others."""
     count, problems, pids = 0, [], [p["id"] for p in board.q("SELECT id FROM projects WHERE archived=0 ORDER BY id")]
-    offline = [pid for pid in pids if any(board.mood(pid, a)[0] in ("offline", "failed") for a in board.team(pid))]
+    offline = [pid for pid in pids if not board.project(pid)["stop"] and any(board.mood(pid, a)[0] in ("offline", "failed") for a in board.team(pid))]      # paused boards stay as they are
     for pid in offline:
         if not board.restorable(pid)[0]:
             raise BoardError(board.restorable(pid)[1])
@@ -2768,9 +2933,22 @@ class Handler(BaseHTTPRequestHandler):
             if act == "control":
                 b.give_control(pid, d["to"])
             elif act == "stop":
-                b.stop_work(pid, bool(d["on"]))
+                if d["on"]:
+                    b.stop_work(pid, True)
+                else:
+                    return {"opened": resume(b, pid, d.get("conversation"), d.get("seen"))}
+            elif act == "close-now":
+                b.close_now(pid, d.get("agent"))
             elif act == "note":
                 b.note(pid, d["to"], d["body"])
+                who = b.answers_for(pid) if d["to"] in ("all", "both") else d["to"]
+                if d.get("open") is True and b.project(pid)["stop"] and b.member(pid, who)["kind"] != "local":      # closed for the pause, and the owner wants the answer now
+                    try:
+                        b.until_closed(pid)
+                        if b.mood(pid, b.member(pid, who))[0] in ("paused", "failed"):
+                            return {"opened": restore(b, pid, who, True)}
+                    except BoardError as e:      # the message is on the board all the same
+                        return {"opened": 0, "why": str(e)}
             elif act == "decide":
                 b.decide(pid, int(d["num"]), d["answer"])
             elif act == "complete":
@@ -2785,7 +2963,8 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = load_config()
                 check_folder(b.project(pid))
                 aid = b.add_agent(pid, d)
-                launch(b, b.project(pid), [aid], cfg)
+                if not b.project(pid)["stop"] or b.member(pid, aid)["kind"] == "local":      # while work is paused it joins, and opens when work goes on
+                    launch(b, b.project(pid), [aid], cfg)
                 return {"id": aid}
             elif act == "remove-agent":
                 b.remove_agent(pid, d["agent"], d.get("director"))
@@ -2833,10 +3012,10 @@ class Handler(BaseHTTPRequestHandler):
                 f["needs"] = ""
                 b.changed()
             if d.get("hook_event_name") in ("PostToolUse", "PostToolUseFailure") and not d.get("agent_id") and b.member(pid, agent)["kind"] == "claude":      # Claude reads this beside the result
-                new = b.take_notes(pid, agent)
+                new = b.in_between(pid, agent)
                 return {"hookSpecificOutput": {"hookEventName": d["hook_event_name"], "additionalContext": new}} if new else {}
         elif kind == "seen" and "invocationNum" in d and d.get("conversationId") == d.get("rootConversationId", d.get("conversationId")):      # Gemini, before it asks its model
-            new = b.take_notes(pid, agent)
+            new = b.in_between(pid, agent)
             return {"injectSteps": [{"userMessage": new}]} if new else {}
         elif kind == "notes":      # Grok's go-between, after each step
             return {"text": b.take_notes(pid, agent)} if d.get("take") else {"waiting": bool(b.owed(pid, agent, False))}
@@ -2955,6 +3134,19 @@ def main():
             time.sleep(0.5)
             b.approvals.tick()
     threading.Thread(target=look, daemon=True).start()
+
+    def pause():
+        while True:
+            time.sleep(0.5)
+            try:
+                with b.cond:
+                    now = b.to_close()
+            except Exception as e:      # the others get their own try
+                print("Paused agents could not be looked at: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
+                continue
+            for pid, agents in now.items():
+                threading.Thread(target=close_paused, args=(b, pid, agents), daemon=True).start()
+    threading.Thread(target=pause, daemon=True).start()
 
     def knock():
         while True:

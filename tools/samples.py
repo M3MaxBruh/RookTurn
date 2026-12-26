@@ -170,6 +170,36 @@ def take_away(state, name):
         p["why"].pop("restore", None)
 
 
+PAUSED, CLOSED = "Work is paused. Resume work to open the agents again.", "Closed while work is paused"      # the server's words; a test compares them
+# agent -> (state, detail, how far it is with the pause, its words). See Pausing work in docs/CONTRACT.md
+HALFWAY = {"claude": ("working", "", "finishing", "Finishing #3, Sync when the network returns"), "codex": ("listening", "", "closing", "Closing"),
+           "claude-2": ("approve", "Needs your approval", "finishing", "Waits for your answer"), "claude-3": ("paused", CLOSED, "closed", CLOSED),
+           "codex-2": ("listening", "", "here", "Its window could not be matched with certainty, so it was left alone")}
+
+
+def pause(state, name):
+    """The first project is paused: half way, or with everyone closed. "paused-note": a message waits for one that is closed."""
+    p = state["projects"][0]
+    p.update(stop=True, looks=[], closes_at=time.time() - 60)
+    p["can"]["restore"], p["why"]["restore"] = False, PAUSED
+    for a in p["agents"].values():
+        local = a["kind"] == "local"
+        mode, detail, how, words = (a["state"] if a["state"] == "unavailable" else "listening", a["detail"] if a["state"] == "unavailable" else "", "here", "Stands by") if local else HALFWAY[a["id"]] if name == "pausing" else ("paused", CLOSED, "closed", CLOSED)
+        a.update(state=mode, detail=detail, pause={"state": how, "text": words}, attention=mode == "approve", activity="", quiet=0, running=how == "finishing" and a["running"], doing=a["doing"] if how == "finishing" else None)
+        if how == "closed":
+            a["can"].update(show=False, use_window=False, reopen=bool(a["owes"]))
+            a["why"].update(show="It is not running.")
+            a["why"].pop("reopen", None) if a["owes"] else a["why"].update(reopen=PAUSED)
+        else:
+            a["can"].update(show=not local, reopen=False)
+            a["why"]["reopen"] = "It is not offline."
+    p["stopped"] = all(a["pause"]["state"] in ("closed", "here") for a in p["agents"].values())
+    if p["stopped"]:
+        p["turn"] = "open"
+        for t in p["todos"]:
+            t["status"] = "open" if t["status"] == "doing" else t["status"]
+
+
 NONE, READY = ("missing",) * 4, ("ready",) * 4
 # name -> (what it shows, accounts, connections, something to try)
 SAMPLES = {
@@ -223,7 +253,10 @@ SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("approvals-settled", "Every way a request can end", ""),
     ("hidden-failed", "An agent that could not start without a window", ""),
     ("reconnect", "After a quit: some agents can pick up their conversation, some cannot, and local ones never do", "Reconnect, with either choice. In the first project one conversation is gone and one agent never had any."),
-    ("reconnect-fresh", "After a quit, and nobody has a conversation to pick up", "There is nothing to choose."))})
+    ("reconnect-fresh", "After a quit, and nobody has a conversation to pick up", "There is nothing to choose."),
+    ("pausing", "Work was just paused: one finishes, one waits for an answer, one is closing, one is closed, one cannot be closed", "Close now. Otherwise Claude finishes after 20 seconds."),
+    ("paused", "Work is paused and every agent is closed", "Resume work, with each choice. Write to an agent with and without opening it: it answers after a moment and closes again."))})
+PAUSES = ("pausing", "paused")
 
 
 def gemini_models():
@@ -270,11 +303,13 @@ def build(name, first=None, base=None):
     """The whole state for one sample. first: show it as the first run, or as Settings on a board in use."""
     state = copy.deepcopy(base) if base else json.loads((ROOT / "docs/state.sample.json").read_text(encoding="utf-8"))
     _, who, conns, _ = SAMPLES[name]
-    first = name != "board" and name not in WAITING and name not in AWAY if first is None else first
+    first = name != "board" and name not in WAITING and name not in AWAY and name not in PAUSES if first is None else first
     state.update(setup={"done": not first, "owner_name": "" if first else "Robin", "rules": "" if first else RULES}, accounts=accounts(*who), connections=conns(), connection_types=copy.deepcopy(TYPES), openrouter=openrouter(*ROUTER.get(name, ROUTER["openrouter-ready"] if not first else ROUTER["openrouter-none"]))[0])
     if first:
         state["projects"] = []
     add_hidden(state, name)
     if name in AWAY:
         take_away(state, name)
+    if name in PAUSES and not first:
+        pause(state, name)
     return refresh(state)

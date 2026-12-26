@@ -52,7 +52,7 @@ class Answers(B.Flow):
         self.assertIsNone(wait("claude-2")); self.assertEqual(self.reply(b, num)["state"], "answered")
 
     def test_it_comes_through_after_stop_work_and_on_an_open_board(self):
-        b, pid = self.board(*TEAM, turn="open"); b.run("UPDATE projects SET stop=1, stop_epoch=stop_epoch+1 WHERE id=?", pid); self.assertIn("STOP WORK", b.wait(pid, "claude", 0.01)); self.assertIsNone(b.wait(pid, "claude", 0.01)); self.write(b, pid, "claude"); t = b.wait(pid, "claude", 0.01); self.assertIn(FIRST, t); self.assertIn("STOP WORK", t); b.tell_owner(pid, "claude", "Standing by."); self.assertIsNone(b.wait(pid, "claude", 0.01))
+        b, pid = self.board(*TEAM, turn="open"); b.run("UPDATE projects SET stop=1, stop_epoch=stop_epoch+1 WHERE id=?", pid); self.assertIsNone(b.wait(pid, "claude", 0.01)); self.write(b, pid, "claude"); t = b.wait(pid, "claude", 0.01); self.assertIn(FIRST, t); self.assertIn("STOP WORK", t); b.tell_owner(pid, "claude", "Standing by."); self.assertIsNone(b.wait(pid, "claude", 0.01))
         b, pid = self.board(*TEAM, turn="open"); self.write(b, pid, "claude"); t = b.wait(pid, "claude", 0.01); self.assertIn(FIRST, t); self.assertIn("THE BOARD IS OPEN", t); self.assertIn(FIRST, b.take_control(pid, "claude"))
 
     def test_it_interrupts_waiting_for_reports(self):

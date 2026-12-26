@@ -69,6 +69,17 @@ class Samples(unittest.TestCase):
         with self.assertRaises(preview.Refused): s.post("/api/restore-all", {"seen": [{"project": pid, "agent": "claude", "pick_up": True}]})
         s.state["projects"][0]["agents"]["codex"]["state"] = "failed"; self.assertEqual(s.post("/api/restore-all", {})["restored"], 8); self.assertFalse(any(p["can"]["restore"] for p in s.state["projects"])); self.assertFalse(any(a["can"]["pick_up"] for p in samples.build("reconnect-fresh")["projects"] for a in p["agents"].values()))
 
+    def test_pausing(self):
+        part = CONTRACT.split("### Pausing work")[1].split("\n### ")[0]; named = set(re.findall(r"^\| `(\w+)` \|", part, re.M)); seen = {}
+        for name in samples.PAUSES:
+            p = samples.build(name, False)["projects"][0]; self.assertTrue(p["stop"]); self.assertEqual(p["stopped"], all(a["pause"]["state"] in ("closed", "here") for a in p["agents"].values())); self.assertFalse(p["can"]["restore"])
+            for a in p["agents"].values(): seen[a["pause"]["state"]] = a; self.assertEqual("reopen" in a["why"], not a["can"]["reopen"])
+        self.assertEqual(set(seen) | {"opening"}, named); words = (ROOT / "src/server.py").read_text(encoding="utf-8"); self.assertIn('PAUSED = "%s"' % samples.PAUSED, words); self.assertIn('CLOSED = "%s"' % samples.CLOSED, words)
+        s = preview.Sample("board"); p = s.state["projects"][0]; pid = p["id"]; go = lambda path, **d: s.post("/api/act/" + path, dict(d, project=pid)); self.assertIsNone(p["agents"]["claude"]["pause"]); go("stop", on=True); how = {a["pause"]["state"] for a in p["agents"].values()}; self.assertEqual(how, {"finishing", "closing", "closed", "here"})
+        for a in p["agents"].values(): a["kind"] != "local" and s.close(p, a)
+        self.assertTrue(p["stopped"]); self.assertEqual(p["todos"][2]["status"], "open"); self.assertRaises(preview.Refused, go, "reopen"); self.assertEqual(go("note", to="codex", body="Hm?"), {"ok": True}); self.assertEqual(p["agents"]["codex"]["state"], "paused"); self.assertEqual(go("note", to="codex", body="Hm?", open=True), {"opened": 1}); self.assertEqual(p["agents"]["codex"]["pause"]["state"], "opening")
+        self.assertRaises(preview.Refused, go, "stop", on=False, conversation="latest"); self.assertEqual(go("stop", on=False, conversation="none"), {"opened": 0}); self.assertTrue(p["can"]["restore"]); go("stop", on=True); s.close(p, p["agents"]["codex"]); self.assertEqual(go("stop", on=False, conversation="pick_up"), {"opened": 5}); self.assertEqual({a["pause"] for a in p["agents"].values()}, {None})
+
     def test_what_the_preview_answers(self):
         s = preview.Sample("nothing"); post = lambda path, **d: s.post("/api/connections/" + path, d)
         for bad in ("ftp://127.0.0.1", "http://a:b@127.0.0.1", "http://127.0.0.1/v1?key=x", "http://127.0.0.1/#k", "https://example.com", "http://127.0.0.1:x"):

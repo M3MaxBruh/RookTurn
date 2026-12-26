@@ -5,7 +5,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
 import test_board as B
 from test_board import post
-from test_terminals import every, until
+from test_terminals import every, until, wake
 from test_hidden import Hidden
 from test_approvals import Approvals
 import approvals as A, grok_agent as G
@@ -25,8 +25,8 @@ class Grok(B.Flow):
     def heard(self, key):
         f = self.term / "heard-grok"; return [x[key] for x in map(json.loads, f.read_text().splitlines() if f.exists() else []) if key in x]
     def next(self, pid, *steps):
-        """What it does in its next turn. Stop Work wakes it, and then the board reminds it, because it ended its turn."""
-        f = self.term / "part"; f.write_text(json.dumps(steps)); f.rename(self.term / "do-grok"); [post("/api/act/stop", project=pid, on=on) for on in (False, True)]; self.assertTrue(until(lambda: not (self.term / "do-grok").exists()))
+        """What it does in its next turn. It is woken, and then the board reminds it, because it ended its turn."""
+        f = self.term / "part"; f.write_text(json.dumps(steps)); f.rename(self.term / "do-grok"); wake(self.data, pid, "grok"); self.assertTrue(until(lambda: not (self.term / "do-grok").exists()))
     def end(self, pid):
         for p in [int(f.name[4:]) for f in self.term.glob("pid-*")]:
             if "fake_grok.py" in next((x["command"] for x in G_processes() if x["pid"] == p), ""): os.kill(p, signal.SIGKILL)
@@ -35,7 +35,7 @@ class Grok(B.Flow):
     def test_it_joins_and_asks_before_it_acts(self):
         pid = self.team(model="grok-build", effort="high"); a = self.heard("started")[0]; self.assertEqual(a, ["--no-auto-update", "agent", "--no-leader", "-m", "grok-build", "stdio"]); first = json.loads((self.term / "heard-grok").read_text().splitlines()[0])
         self.assertEqual((first["board_env"], first["terminal"], first["resumed"], first["cwd"]), ([], False, False, every()[pid]["path"])); self.assertEqual((self.heard("set"), self.heard("to")), (["reasoning_effort"], ["high"])); self.assertIn("Your id on the board is grok. Read AGENTS.md in this folder first", self.heard("told")[0]); self.assertEqual(self.waits(pid), [])      # the board's own tools need no permission
-        self.next(pid, {"ask": bash("make release", is_background=True)}, WAIT); self.assertIn("not listening to the board", self.heard("told")[1]); r = self.one(pid); self.assertEqual({k: r[k] for k in ("agent", "kind", "title", "text", "said", "can")}, {"agent": "grok", "kind": "command", "title": "Run a command in the background", "text": "make release", "said": "Do it", "can": {"answer": True, "show": True}})
+        self.next(pid, {"ask": bash("make release", is_background=True)}, WAIT); self.assertRegex(self.heard("told")[1], "not listening to the board|still have control"); r = self.one(pid); self.assertEqual({k: r[k] for k in ("agent", "kind", "title", "text", "said", "can")}, {"agent": "grok", "kind": "command", "title": "Run a command in the background", "text": "make release", "said": "Do it", "can": {"answer": True, "show": True}})
         self.assertEqual(self.state(pid), "approve"); self.assertNotIn("make release", str([x for x, c in zip(self.heard("answered"), self.heard("call")) if "make" in c])); self.assertTrue(self.answer(pid, r["num"], "allow")["ok"]); self.assertTrue(until(lambda: self.state(pid) == "listening")); self.assertEqual(set(self.heard("answered")), {"allow-once"})      # never the answer that allows more than this
         self.next(pid, {"ask": {"title": "Write `a.txt`", "kind": "edit", "rawInput": {"variant": "Write", "file_path": "/tmp/a.txt", "content": "one\ntwo"}}}, {"say": "not reached"}); r = self.one(pid); self.assertEqual((r["kind"], r["title"], r["text"]), ("edit", "Write a whole file", "/tmp/a.txt\n\n+ one\n+ two")); n = len(self.heard("told"))
         self.assertTrue(self.answer(pid, r["num"], "deny")["ok"]); self.assertTrue(until(lambda: len(self.heard("told")) > n)); self.assertEqual(self.heard("told")[n], G.REFUSED % A.NO); self.assertEqual(self.heard("answered")[-2], "reject-once"); self.assertTrue(until(lambda: self.state(pid) == "listening")); self.assertEqual([x[1] for x in self.settled(pid)], ["denied", "allowed"])
@@ -48,7 +48,7 @@ class Grok(B.Flow):
 
     def test_the_owner_reaches_it_after_it_gave_up(self):
         """It ended its turn again and again without the board, so nobody reminds it any more. A message still gets it going."""
-        pid = self.team(); f = self.term / "do-grok"; f.write_text(json.dumps([{"say": "Hm."}])); [post("/api/act/stop", project=pid, on=on) for on in (False, True)]
+        pid = self.team(); f = self.term / "do-grok"; f.write_text(json.dumps([{"say": "Hm."}])); wake(self.data, pid, "grok")
         def quiet():
             if not f.exists(): f.write_text(json.dumps([{"say": "Hm."}]))
             return self.state(pid) == "idle"

@@ -72,6 +72,7 @@ Repeats on the team get a number, such as Example 35B 2, and lose it when no one
 | `approve` | needs approval, or an answer in its own window. See Approvals | yes |
 | `idle` | stopped without handing over; type continue in its Terminal window | yes |
 | `offline` | terminal closed, or never connected | no |
+| `paused` | closed because work is paused. See Pausing work | no |
 | `unavailable` | local agents only: its model or its app has gone away | no |
 
 A local agent is never `approve`. It goes `unavailable` when its app stops or its model is
@@ -122,7 +123,7 @@ director gets the first 300 characters at its next turn.
 
 **The owner's messages.** Each one is for one agent to answer: the agent it is sent to. Of a message to everyone it is the director, connected or not, or in a pair whoever has control. The others get it too, with the name of the one that
 answers.
-- It wakes that agent from `wait`, whoever has control, also while the board is open or after Stop Work. Without control it is told to read and answer only, and to change no files and no To Dos. `get_reports` returns early for it.
+- It wakes that agent from `wait`, whoever has control, also while the board is open or work is paused, as long as it is running. One that a pause closed gets it when it is opened. See Pausing work. Without control it is told to read and answer only, and to change no files and no To Dos. `get_reports` returns early for it.
 - An agent that is working gets it after the step it is on. Claude reads it beside the result of that step (its `PostToolUse` hook), Gemini before its next thought (`PreInvocation`), and a local model between two steps, also while it looks into
   something. Codex and OpenRouter's models are told in their hidden terminal that there is a message, and read it on the board. What the owner wrote is never typed there. A key is pressed only while the place to type holds nothing, or exactly
   that notice, so it cannot answer a question or send what someone else is typing. Grok takes a message only after a turn, so its turn is ended when a step is done and goes on with the message.
@@ -148,10 +149,10 @@ every agent the project ever had, so always look names up there:
 
 `can` holds booleans. For each `false` there is a sentence in `why` under the same key.
 
-- `agent.can`: `give_control`, `remove`, `reopen` (only when it is `offline`), `direct` (can be made
+- `agent.can`: `give_control`, `remove`, `reopen` (only when it is `offline`, or `paused` with a message of the owner to answer), `direct` (can be made
   director: it is a team, and this agent is not the director already)
 - `agent.can.pick_up`: there is an earlier conversation to go on with. `why.pick_up` says why not. It does not depend on the state. See Reconnecting
-- `project.can`: `open_board`, `add_agent`, `restore` (at least one agent is offline and can be brought back)
+- `project.can`: `open_board`, `add_agent`, `restore` (at least one agent is offline and can be brought back, and work is not paused)
 - `project.closing` is true while its Terminal windows are being closed. Adding, restoring and removing are refused meanwhile.
 
 For the first 10 seconds after the board opens, an agent it has not heard from is `offline` but cannot be reopened yet: its
@@ -503,7 +504,7 @@ director also gets the model, effort and size of every member, and the team's or
 
 ## Other project fields
 
-- `id`, `name`, `path`, `goal`, `phase` (`planning` or `working`), `stop` (the owner stopped work), `stopped` (and every agent now stands by).
+- `id`, `name`, `path`, `goal`, `phase` (`planning` or `working`), `stop` (the owner paused work), `stopped` (and nobody is running any more, except those that stay), `closes_at` (`null`, or when the first agents are closed after the click). See Pausing work.
 - `todos[]`: `num`, `owner`, `title`, `status` (`open`, `doing`, `blocked`, `done`), `note`.
 - `looks[]`: questions that are out now: `num`, `asker`, `agent`, `task`, `created`, `started`. Show them as
   R1, R2 and so on. Each leaves the list when its report is in. Several agents can be `looking` at once,
@@ -531,19 +532,53 @@ All of these take `project` (the project id) as well.
 | `/api/act/remove-agent` | `agent`; `director`: an agent id | `director` is required when removing the director leaves three or more. The page should ask for a second click first |
 | `/api/act/reopen` | `agent` optional; `conversation`: `pick_up` or `fresh`; `seen` | without `agent`, every offline agent. This is Reconnect agents. Without `conversation`, fresh. See Reconnecting |
 | `/api/act/control` | `to`: agent id or `open` | |
-| `/api/act/note` | `to`: agent id or `all`; `body` | in a team the director also sees notes to members |
+| `/api/act/note` | `to`: agent id or `all`; `body`; `open` optional | in a team the director also sees notes to members. `open`: see Pausing work |
 | `/api/act/todo` | `owner`, `title` | |
 | `/api/act/edit-todo` | `num`, and any of `owner`, `title`, `status` (`open` or `dropped`) | refused once the To Do is in progress or finished |
-| `/api/act/stop` | `on` | |
+| `/api/act/stop` | `on`; to resume also `conversation` and `seen` | Pause work and Resume work. See Pausing work |
+| `/api/act/close-now` | `agent` optional | while work is paused: closes this agent, or all of them, without waiting until they are done |
 | `/api/act/decide` | `num`, `answer` | |
 | `/api/act/complete` | `num`, `done`, `result` | |
 | `/api/act/removal-plan` | | changes nothing. See Removing a project |
 | `/api/act/remove` | `close`, `token` optional | takes the project off the board. See Removing a project |
 
 Without `project`: `/api/projects` with `path`, `goal`, `agents` and `director` returns `{"id": 3}`;
-`/api/restore-all`, with `conversation` and `seen` as for `reopen`, brings back every offline or failed agent in every project and returns `{"restored": 4, "problems": []}`;
+`/api/restore-all`, with `conversation` and `seen` as for `reopen`, brings back every offline or failed agent in every project that is not paused and returns `{"restored": 4, "problems": []}`;
 `/api/setup/...`, `/api/accounts/...` and `/api/connections/...`: see Setup;
 `/api/choose-folder` returns `{"path": "..."}`.
+
+### Pausing work
+
+`/api/act/stop` with `on: true` pauses a project, and then its agents are closed. An agent that is open but only listens uses nothing, but each restart of the app reopens it, and then it reads its whole conversation again.
+
+- One that only listens is closed without being woken, `BOARD_PAUSE_AFTER` (5) seconds after the click. Until `closes_at` a click on Resume changes nothing at all.
+- One that works finishes the To Do it has in progress and is closed after that. It is told with its next board call, or beside the result of its next step (Claude, Gemini). It also stays until it has answered the owner's messages, and until its request for approval is settled.
+- `close-now` does not wait. What the agent had in progress is `open` again, and the conversation says so. The page should ask for a second click for an agent that is `finishing`.
+- Agents are closed the way quitting closes them: asked, never forced, and only in terminals that are certainly theirs. One that cannot be closed stays and stands by. It is tried again each minute.
+- Local agents stay. They have no program of their own and use nothing while they listen.
+- Conversations are kept. The board stays as it is and can be read and written to. Reconnect agents and Reconnect all agents leave it alone, also after the app was opened again.
+
+`agent.pause` is `null` while work goes on. While it is paused it says how far this agent is:
+
+    "pause": {"state": "finishing", "text": "Finishing #3, Sync when the network returns"}
+
+| state | meaning |
+| --- | --- |
+| `finishing` | not done yet. `text` says with what: a To Do, an answer to the owner, an approval |
+| `closing` | done, and closed in a moment |
+| `closed` | closed. `agent.state` is `paused`, or `failed` if it could not start |
+| `opening` | started again to answer the owner |
+| `here` | it stays open: a local agent, or one that could not be closed. `text` says why |
+
+`stopped` is true once every agent is `closed` or `here`.
+
+**Resume work** is the same call with `on: false`. Offer what Reconnect agents offers, for the agents that are not running (`state` `paused` or `failed`): `conversation` is `pick_up`, `fresh`, or `none` to leave them closed, and `seen` is as under
+Reconnecting. If none has to be opened, there is nothing to ask. Answer: `{"opened": 3}`. If they cannot be opened, the error says why, nothing is started, and work stays paused. While agents are just being closed it waits for that, up to 20 seconds.
+
+**Writing to an agent that is closed.** A note to it stays `waiting` until work goes on. With `open: true` that one agent is opened with its earlier conversation, answers, and is closed again: `{"opened": 1}`. If that fails, the note is on the board all the same,
+and the answer is `{"opened": 0, "why": "..."}`. An agent that already has a note waiting can be opened later with `/api/act/reopen` and its `agent`, for as long as `can.reopen` is true.
+
+An agent added while work is paused joins at once and opens when work goes on.
 
 ### Reconnecting
 
