@@ -633,7 +633,7 @@ function updateSetup(){
     $("#lead").disabled=creating;
   }
   $("#start").disabled=creating||!!setupChoice||!folder||invalid||size<2||(size>2&&!directorChoice);
-  $("#choose").disabled=$("#goal").disabled=creating;
+  $("#choose").disabled=$("#goal").disabled=$("#createVault").disabled=creating;
 }
 function resetSetup(){
   folder="";team.length=0;directorChoice=null;setupChoice=null;editing=null;
@@ -2037,6 +2037,7 @@ document.addEventListener("submit",async e=>{
     updateSetup();
     if($("#start").disabled)return;
     const data={path:folder,goal:$("#goal").value,agents:team.map(choiceData)};
+    if($("#createVault").checked)data.vault=true;
     if(directorChoice)data.director=team.indexOf(directorChoice);
     creating=true;updateSetup();
     const r=await send("/api/projects",data);
@@ -2597,6 +2598,12 @@ button.guidance{display:inline-flex;font-size:12px;min-height:20px;padding:0 2px
 .setupInfo,.setupGrid .catalog{align-content:start}
 .setupInfo{gap:15px}
 .setupInfo #choose{flex:none}
+.vaultChoice{padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--soft)}
+.vaultChoice:has(:checked){background:var(--tint);border-color:var(--accentUI)}
+.vaultChoice label{cursor:pointer;gap:8px}
+.vaultChoice #createVault{flex:none;width:16px;height:16px;margin:0;accent-color:var(--mint)}
+#createVault:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.vaultChoice .sub{margin:4px 0 0 24px;font-size:12px;line-height:1.4}
 .setupInfo #teamHint{margin-top:6px}
 .setupInfo #teamHint.invalid{color:var(--red)}
 .setupInfo #chosen{display:grid;gap:6px;max-height:clamp(116px,22vh,240px);margin-top:10px}
@@ -3139,6 +3146,10 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
         <div class="row"><button type="button" id="choose" data-icon="folder">Choose folder</button>
           <p class="sub cut grow" id="folder">No folder selected</p></div>
         <label>What should they work on? <span class="muted">(optional)</span><textarea id="goal" rows="2" placeholder="Describe the project goal…"></textarea></label>
+        <div class="vaultChoice">
+          <label class="row"><input type="checkbox" id="createVault" aria-describedby="vaultHint">Create a vault for this project</label>
+          <p class="sub" id="vaultHint">Agents add notes to a folder inside this project as they work and read them before searching the internet.</p>
+        </div>
         <div>
           <div class="row"><h3>Your team</h3><span id="teamCount" class="count"></span></div>
           <p id="teamHint" class="sub">Choose at least two agents. You can pick the same one more than once.</p>
