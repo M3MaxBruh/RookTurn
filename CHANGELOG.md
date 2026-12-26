@@ -2,6 +2,11 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.8.1
+
+- **Pause work and Refresh all agents reach an agent in the middle of its work.** Every agent hears of it after the step it is on, also Codex, OpenRouter models, Grok and local models. Before, a busy Codex without a To Do in progress could work on for a long time.
+- Until an agent has heard of the pause, its card says so. A Codex in a Terminal window of its own hears of it only when it next uses the board. **Close now** ends it without waiting.
+
 ## 0.8.0
 
 - **Create a vault for this project**: a folder of notes inside the project's own folder. Agents look there before they search the internet, and write down what the next one needs, so a fresh agent knows its way soon. Choose it for a new project, or add it later with **Add a vault to this project**: then the agents first fill it with what the project has taught so far.

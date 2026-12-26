@@ -417,7 +417,7 @@ class LocalAgent:
             if self.trim(talk):
                 self.forget()
             with self.b.cond:
-                new = self.b.take_notes(self.pid, self.id)      # what the owner wrote since the last step
+                new = self.b.in_between(self.pid, self.id)      # what the owner wrote since the last step, or that they paused work
             if new:
                 talk.append({"role": "user", "content": new})
             try:

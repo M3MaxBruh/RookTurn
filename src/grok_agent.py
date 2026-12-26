@@ -276,7 +276,7 @@ class Agent:
             self.hook("start", {}, 5)
 
     def between(self):
-        """A step is done. Grok takes a new message only after its turn, so if the owner wrote, end the turn here: what it did stays in the conversation, and it goes on with the message."""
+        """A step is done. Grok takes a new message only after its turn, so if the owner wrote or paused work, end the turn here: what it did stays in the conversation, and it goes on with what it is told."""
         if self.busy and not self.running and not self.broke_off and not self.refused and (self.hook("notes", {}, 5) or {}).get("waiting"):
             self.broke_off = True
             self.grok.send({"method": "session/cancel", "params": {"sessionId": self.session}})

@@ -126,7 +126,7 @@ answers.
 - It wakes that agent from `wait`, whoever has control, also while the board is open or work is paused, as long as it is running. One that a pause closed gets it when it is opened. See Pausing work. Without control it is told to read and answer only, and to change no files and no To Dos. `get_reports` returns early for it.
 - An agent that is working gets it after the step it is on. Claude reads it beside the result of that step (its `PostToolUse` hook), Gemini before its next thought (`PreInvocation`), and a local model between two steps, also while it looks into
   something. Codex and OpenRouter's models are told in their hidden terminal that there is a message, and read it on the board. What the owner wrote is never typed there. A key is pressed only while the place to type holds nothing, or exactly
-  that notice, so it cannot answer a question or send what someone else is typing. Grok takes a message only after a turn, so its turn is ended when a step is done and goes on with the message.
+  that notice (there is one for a message and one for a pause), so it cannot answer a question or send what someone else is typing. Grok takes a message only after a turn, so its turn is ended when a step is done and goes on with the message.
 - A Codex or OpenRouter agent in a Terminal window of its own gets it with its next board call. A Claude or Gemini that is `idle`, or that the owner stopped with Escape, gets it when it goes on. Until then the message stays `waiting`.
 - It stays open until the agent answers with `tell_owner`. What it said within a second of being given the message does not count, because that was on its way already. Until then every board answer repeats that the owner waits, and `done` and
   `open_board` are refused. An agent that calls them, or `wait`, a fourth time without an answer may go on, so that a weak model cannot stop everyone, and the conversation says so.
@@ -557,7 +557,7 @@ Without `project`: `/api/projects` with `path`, `goal`, `agents`, `director` and
 `/api/act/stop` with `on: true` pauses a project, and then its agents are closed. An agent that is open but only listens uses nothing, but each restart of the app reopens it, and then it reads its whole conversation again.
 
 - One that only listens is closed without being woken, `BOARD_PAUSE_AFTER` (5) seconds after the click. Until `closes_at` a click on Resume changes nothing at all.
-- One that works finishes the To Do or the report it has in progress and is closed after that. It is told with its next board call, or beside the result of its next step (Claude, Gemini). It also stays until it has answered the owner's messages, and until its request for approval is settled.
+- One that works finishes the To Do or the report it has in progress and is closed after that. It is told with its next board call, and in the middle of its work after the step it is on, by the same ways as a message of the owner: Claude beside the result of that step, Gemini before its next thought, a local model and Grok between two steps, Codex and OpenRouter's models by a fixed notice typed into their hidden terminal that sends them to the board. That notice comes once, only while the agent's screen is moving, and not if a message is waiting for it, because what it reads then says it too. Until it has heard, `text` says "Has not heard of the pause yet". A Codex or OpenRouter agent in a Terminal window of its own hears only with its next board call; `close-now` helps then. It also stays until it has answered the owner's messages, and until its request for approval is settled.
 - An agent that stopped by itself is closed too: at once if it has nothing in progress, otherwise after two minutes without a sign of life. A sign of life is a board call, a step it reports, or any change on its hidden screen. One that nobody saw stop goes after five minutes without one.
   A limit that was reached, or a sign-in that ran out, does not hold it. In a Terminal window of its own, and for Grok, only `close-now` helps then.
 - A report that was asked for but not begun is called off.
@@ -572,7 +572,7 @@ Without `project`: `/api/projects` with `path`, `goal`, `agents`, `director` and
 
 | state | meaning |
 | --- | --- |
-| `finishing` | not done yet. `text` says with what: a To Do, an answer to the owner, an approval |
+| `finishing` | not done yet. `text` says with what: a To Do, an answer to the owner, an approval. Or that it has not heard of the pause yet |
 | `closing` | done, and closed in a moment |
 | `closed` | closed. `agent.state` is `paused`, or `failed` if it could not start |
 | `opening` | started again to answer the owner |

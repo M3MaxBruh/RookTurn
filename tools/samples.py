@@ -172,6 +172,7 @@ def take_away(state, name):
 
 PAUSED, CLOSED = "Work is paused. Resume work to open the agents again.", "Closed while work is paused"      # the server's words; a test compares them
 REFRESHING, AGAIN = "The agents are being refreshed. They come back by themselves.", "Closed. Starts again with an empty context"
+UNHEARD = "Has not heard of the pause yet"
 PAUSED_ALREADY = "Work is paused. Resume it and choose a fresh start."
 # agent -> (state, detail, how far it is with the pause, its words). See Pausing work in docs/CONTRACT.md
 HALFWAY = {"claude": ("working", "", "finishing", "Finishing #3, Sync when the network returns"), "codex": ("listening", "", "closing", "Closing"),
@@ -189,6 +190,7 @@ def pause(state, name):
     for a in p["agents"].values():
         local = a["kind"] == "local"
         mode, detail, how, words = (a["state"] if a["state"] == "unavailable" else "listening", a["detail"] if a["state"] == "unavailable" else "", "here", "Stands by") if local else HALFWAY[a["id"]] if name != "paused" else ("paused", CLOSED, "closed", CLOSED)
+        words = UNHEARD if name == "pausing-unheard" and how == "finishing" and mode == "working" else words
         detail, words = (AGAIN if again and x == CLOSED else x for x in (detail, words))
         a.update(state=mode, detail=detail, pause={"state": how, "text": words}, attention=mode == "approve", activity="", quiet=0, running=how == "finishing" and a["running"], doing=a["doing"] if how == "finishing" else None)
         if how == "closed":
@@ -276,6 +278,7 @@ SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("reconnect", "After a quit: some agents can pick up their conversation, some cannot, and local ones never do", "Reconnect, with either choice. In the first project one conversation is gone and one agent never had any."),
     ("reconnect-fresh", "After a quit, and nobody has a conversation to pick up", "There is nothing to choose."),
     ("pausing", "Work was just paused: one finishes, one waits for an answer, one is closing, one is closed, one cannot be closed", "Close now. Otherwise Claude finishes after 20 seconds."),
+    ("pausing-unheard", "The same moment, but Claude is in the middle of a long step and has not heard of the pause", "Close now is the way to end it without waiting."),
     ("paused", "Work is paused and every agent is closed", "Resume work, with each choice. Write to an agent with and without opening it: it answers after a moment and closes again."),
     ("refreshing", "All agents are being refreshed: the same moment as in pausing, but they come back by themselves", "Close now, or wait: when the last one is closed, all start again. Resume work stops the refresh."),
     ("vault-none", "A project without a vault", "Create a vault. It is made at once, then open it."),
@@ -283,7 +286,7 @@ SAMPLES.update({n: (what, *EVERYTHING, tip) for n, what, tip in (
     ("vault-finder", "A vault on a Mac without Obsidian", "Open vault, which would open in Finder."),
     ("vault-gone", "A vault whose folder was moved or renamed", "Open vault says why not, and a new one can be created."),
     ("vault-fails", "A vault cannot be created", "Create a vault. macOS does not allow it."))})
-PAUSES = ("pausing", "paused", "refreshing")
+PAUSES = ("pausing", "pausing-unheard", "paused", "refreshing")
 
 
 def gemini_models():

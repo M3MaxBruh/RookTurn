@@ -46,6 +46,10 @@ class Grok(B.Flow):
         post("/api/act/note", project=pid, to="grok", body="How far are you?"); self.assertTrue(until(lambda: len(self.heard("told")) >= n + 2)); told = self.heard("told")[n + 1]; self.assertIn("Owner: How far are you?", told); self.assertIn("Then go on with what you were doing", told); self.assertEqual(self.heard("worked"), ["Step one"])
         reply = lambda: next(m["reply"] for m in every()[pid]["messages"] if m["body"] == "How far are you?"); self.assertTrue(until(lambda: reply()["state"] == "answered"), reply()); self.assertTrue(until(lambda: self.state(pid) == "listening")); self.next(pid, {"work": "Step three"}, WAIT); self.assertTrue(until(lambda: self.state(pid) == "listening")); self.assertEqual(self.heard("worked"), ["Step one", "Step three"]); self.assertEqual(len(self.heard("told")), n + 3)      # nothing new, so nothing is broken off
 
+    def test_a_pause_reaches_it_between_two_steps(self):
+        pid = self.team(); n = len(self.heard("told")); self.next(pid, {"work": "Step one", "seconds": 2.5}, {"work": "Step two"}, WAIT); post("/api/act/stop", project=pid, on=True); pause = lambda: every()[pid]["agents"]["grok"]["pause"]; self.assertEqual(pause(), {"state": "finishing", "text": "Has not heard of the pause yet"}); self.assertTrue(until(lambda: len(self.heard("told")) >= n + 2))
+        self.assertIn("STOP WORK", self.heard("told")[n + 1]); self.assertEqual(self.heard("worked"), ["Step one"]); self.assertTrue(until(lambda: pause()["state"] == "closed"), pause()); self.assertEqual(len(self.heard("told")), n + 2)
+
     def test_the_owner_reaches_it_after_it_gave_up(self):
         """It ended its turn again and again without the board, so nobody reminds it any more. A message still gets it going."""
         pid = self.team(); f = self.term / "do-grok"; f.write_text(json.dumps([{"say": "Hm."}])); wake(self.data, pid, "grok")

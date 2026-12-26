@@ -165,7 +165,7 @@ A Codex agent in a Terminal window of its own gets your message when it next use
 
 ### Pause and resume
 
-Click **Pause work** when you want a project to rest. An agent that works finishes its current To Do, then closes. One that only waits closes after five seconds; until then, **Resume work** takes the click back. Each card shows how far its agent is. **Close now** doesn’t wait: an unfinished To Do reopens and may be partly done.
+Click **Pause work** when you want a project to rest. An agent that works finishes its current To Do, then closes. One that only waits closes after five seconds; until then, **Resume work** takes the click back. Agents hear of it after the step they are on, and each card shows how far its agent is. **Close now** doesn’t wait: an unfinished To Do reopens and may be partly done.
 
 A closed agent uses nothing. You can still read the board, add To Dos and write notes. A note to a closed agent waits until you resume. If you tick **Open it to answer**, just that agent opens, answers and closes again. Local models have nothing to close and stay.
 

@@ -1,5 +1,6 @@
 """Pause work closes the agents: who only listens at once and without being woken, who works after its current To Do. Resume work opens them again."""
-import os, sys, time, unittest
+import os, sys, time, types, unittest
+from unittest import mock
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
@@ -41,7 +42,7 @@ class Pause(B.Flow):
             self.assertEqual(b.member(pid, "codex")["away"], 1); self.assertNotIn("was closed while", str(b.q("SELECT body FROM messages")))
 
     def test_who_works_finishes_its_to_do_first(self):
-        b, pid = self.board(*TEAM); self.doing(b, pid, "claude"); self.pause(b, pid, ["codex", "claude-2"]); self.assertEqual(b.to_close(), {pid: ["codex", "claude-2"]}); a = b.snapshot()["projects"][0]["agents"]["claude"]; self.assertEqual(a["pause"], {"state": "finishing", "text": "Finishing #1, Draw the map"})
+        b, pid = self.board(*TEAM); self.doing(b, pid, "claude"); self.pause(b, pid, ["codex", "claude-2"]); self.assertEqual(b.to_close(), {pid: ["codex", "claude-2"]}); how = lambda: b.snapshot()["projects"][0]["agents"]["claude"]["pause"]; self.assertEqual(how(), {"state": "finishing", "text": S.UNHEARD}); self.assertIn("Finish #1", b.in_between(pid, "claude")); self.assertEqual(how(), {"state": "finishing", "text": "Finishing #1, Draw the map"})
         said = b.use("finish_todo", pid, "claude", {"number": 1, "result": "Drawn"})["text"]; self.assertIn("STOP WORK", said); self.assertIn("You are closed then", said); self.assertEqual(b.to_close(), {}); b.facts(pid, "claude").update(waiting=1, since=time.time()); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(b.todos(pid)[0]["status"], "done")
 
     def test_a_to_do_in_progress_wakes_a_listener_once(self):
@@ -60,6 +61,53 @@ class Pause(B.Flow):
         b, pid = self.board(*PAIR); b.stop_work(pid, True); self.assertEqual(b.in_between(pid, "claude"), ""); b.paused_at[pid] -= OLD; t = b.in_between(pid, "claude"); self.assertIn("STOP WORK", t); self.assertIn("Start nothing new", t); self.assertEqual(b.in_between(pid, "claude"), "")
         self.doing(b, pid, "codex"); b.note(pid, "codex", "Thanks"); t = b.in_between(pid, "codex"); self.assertIn("Owner: Thanks", t); self.assertIn("Finish #1 and nothing else", t); b.stop_work(pid, False); self.assertEqual(b.in_between(pid, "codex"), "")
 
+    # ---------- one that works without a word to the board hears of it all the same
+    def codex(self, **more):
+        """Codex works in a hidden terminal: its screen moves, and one can type into it. Returns (board, project, its facts, the keys pressed, what stands where one types)."""
+        b, pid = self.board("claude", "codex", "claude", turn="codex"); keys, box = [], [S.CODEX_READY]
+        def type(p, agent, k, shown, stands):
+            if box[0] != stands: return False
+            if k: keys.append(k); box[0] = k[6:-6] if k.startswith("\x1b[200~") else S.CODEX_READY
+            return True
+        b.hidden = types.SimpleNamespace(type=type, link=lambda *a: types.SimpleNamespace(shown=False)); f = b.facts(pid, "codex"); return b, pid, f, keys, box
+    def works(self, f, seconds=9): now = time.monotonic(); f.update(moves=(now - seconds, now), alive=now)
+    PASTE = "\x1b[200~%s\x1b[201~" % S.KNOCK_PAUSED
+
+    def test_a_busy_codex_is_told_in_its_window(self):
+        b, pid, f, keys, box = self.codex(); how = lambda: b.snapshot()["projects"][0]["agents"]["codex"]["pause"]["text"]; b.stop_work(pid, True); self.works(f); b.knock(); self.assertEqual((keys, how()), ([], S.UNHEARD))      # the click can still be taken back
+        b.paused_at[pid] -= OLD
+        for no in ({"waiting": 1}, {"collecting": 1}, {"needs": "Asks"}, {"idle": True}, {"moves": (0.0, 0.0)}, {"moves": (time.monotonic() - 1, time.monotonic())}): was = {k: f[k] for k in no}; f.update(no); b.knock(); self.assertEqual(keys, [], no); f.update(was)      # one that has stopped, or only drew its window, is closed and not woken
+        b.approvals.of = lambda *a: ["a question"]; b.knock(); del b.approvals.of; box[0] = "Dear Codex"; b.knock(); self.assertEqual(keys, []); box[0] = S.CODEX_READY
+        b.knock(); self.assertEqual(keys, [self.PASTE, "\r"]); self.works(f); b.knock(); self.assertEqual((len(keys), how()), (2, S.UNHEARD)); self.assertEqual(b.to_close(), {}); self.assertIn("STOP WORK", b.status(pid, "codex")); self.assertEqual(how(), "Finishing what it is on"); self.works(f); b.knock(); self.assertEqual(len(keys), 2)      # once, and the card says when it has heard
+        b.stop_work(pid, False); b.refresh(pid); b.paused_at[pid] -= OLD; self.works(f); b.knock(); self.assertEqual(keys[2:], [self.PASTE, "\r"]); self.assertIn("to refresh all agents", b.status(pid, "codex"))
+
+    def test_the_notice_goes_when_work_goes_on(self):
+        b, pid, f, keys, box = self.codex(); real = b.hidden.type; b.hidden.type = lambda p, a, k, *w: k != "\r" and real(p, a, k, *w); b.stop_work(pid, True); b.paused_at[pid] -= OLD; self.works(f); b.knock(); self.assertEqual((keys, box[0], f["typed"]), ([self.PASTE], S.KNOCK_PAUSED, S.KNOCK_PAUSED)); b.stop_work(pid, False); b.hidden.type = real; b.knock()
+        self.assertEqual((keys[1:], box[0], f["typed"]), (["\x7f" * len(S.KNOCK_PAUSED)], S.CODEX_READY, "")); b.knock(); self.assertEqual(len(keys), 2)
+
+    def test_a_message_brings_the_pause_too(self):
+        b, pid, f, keys, box = self.codex(); real = b.hidden.type; b.stop_work(pid, True); b.paused_at[pid] -= OLD; b.note(pid, "codex", "How far?"); num = b.q("SELECT id FROM messages WHERE kind='note'")[-1]["id"]; self.works(f); b.knock(); self.assertEqual(keys, []); b.run("UPDATE messages SET created=created-5"); b.knock(); self.assertEqual(keys, ["\x1b[200~%s\x1b[201~" % (S.KNOCK % (num, num)), "\r"])
+        self.works(f); b.knock(); self.assertEqual(len(keys), 2); t = b.status(pid, "codex", show=["M%d" % num]); self.assertIn("How far?", t); self.assertIn("STOP WORK", t); self.works(f); b.knock(); self.assertEqual(len(keys), 2)      # one notice for both
+        b, pid, f, keys, box = self.codex(); real = b.hidden.type; b.hidden.type = lambda p, a, k, *w: k != "\r" and real(p, a, k, *w); b.stop_work(pid, True); b.paused_at[pid] -= OLD; self.works(f); b.knock(); b.hidden.type = real; b.note(pid, "codex", "How far?"); b.run("UPDATE messages SET created=created-5"); b.knock(); self.works(f); b.knock(); self.assertEqual([k[:14] for k in keys], [self.PASTE[:14], "\x7f" * 14, "\x1b[200~The owne", "\r"]); self.assertIn("wrote to you", keys[2])
+
+    def test_a_project_off_the_board_holds_up_no_other(self):
+        b, gone, *_ = self.codex(); b.run("UPDATE agents SET kind='grok' WHERE project=? AND id='claude'", gone); pid = b.run("INSERT INTO projects(name,path,goal,created,phase,turn) VALUES('Q','/tmp','G',1,'working','codex')"); [b.enroll(pid, dict(dict.fromkeys(("provider", "provider_type", "model", "effort", "label")), kind=k)) for k in PAIR]; keys = []; b.hidden.type = lambda p, a, k, *w: not keys.append((p, k))
+        b.facts(pid, "codex").update(seen=time.time(), met=True); b.stop_work(gone, True); b.stop_work(pid, True); b.paused_at[pid] -= OLD; b.paused_at[gone] -= OLD; [self.works(b.facts(p, "codex")) for p in (gone, pid)]; b.run("UPDATE projects SET archived=1 WHERE id=?", gone); b.knock(); self.assertEqual({p for p, k in keys}, {pid})
+        ask = lambda **d: S.Handler.hook(types.SimpleNamespace(board=b), "notes", gone, "claude", d); self.assertEqual((ask(), ask(take=True)), ({"waiting": False}, {"text": ""}))
+
+    def test_a_screen_that_moves(self):
+        b, pid = self.board(*PAIR); b.approvals = S.approvals.Approvals(b, lambda *a: None); f = b.facts(pid, "codex"); now = [100.0]
+        with mock.patch.object(S.time, "monotonic", lambda: now[0]):
+            for t, want in ((100, (100, 100)), (102, (100, 102)), (104, (100, 104)), (108, (108, 108))): now[0] = t; b.on_screen(pid, "codex", [str(t)]); self.assertEqual(f["moves"], want)
+
+    def test_grok_hears_between_two_steps(self):
+        b, pid = self.board("claude", "grok", turn="grok"); ask = lambda **d: S.Handler.hook(types.SimpleNamespace(board=b), "notes", pid, "grok", d); self.assertEqual(ask(), {"waiting": False}); b.stop_work(pid, True); self.assertEqual(ask(), {"waiting": False}); b.paused_at[pid] -= OLD; f = b.facts(pid, "grok"); f["idle"] = True; self.assertEqual(ask(take=True), {"text": ""})      # one that has stopped is not woken
+        self.assertEqual(ask(), {"waiting": True}); self.assertFalse(f["idle"]); t = ask(take=True)["text"]; self.assertIn("STOP WORK", t); self.assertIn("Start nothing new", t); self.assertEqual((ask(), ask(take=True)), ({"waiting": False}, {"text": ""}))
+
+    def test_every_way_of_hearing_counts(self):
+        for hear in (lambda b, p: b.status(p, "claude"), lambda b, p: b.reply(p, "claude", "Done."), lambda b, p: b.in_between(p, "claude"), lambda b, p: (b.facts(p, "claude").update(last_call=1), b.left_early(p, "claude")), lambda b, p: b.wait(p, "claude", 0.01)):
+            b, pid = self.board(*PAIR); self.doing(b, pid, "claude"); self.pause(b, pid); how = lambda: b.snapshot()["projects"][0]["agents"]["claude"]["pause"]["text"]; self.assertEqual(how(), S.UNHEARD); hear(b, pid); self.assertEqual(how(), "Finishing #1, Draw the map"); self.assertEqual(b.in_between(pid, "claude"), "")
+
     # ---------- found in review
     def quiet(self, b, pid, agent, seconds): b.facts(pid, agent)["alive"] -= seconds
     def test_one_that_was_got_going_again_is_not_closed(self):
@@ -74,7 +122,7 @@ class Pause(B.Flow):
 
     def test_a_report_is_finished_first(self):
         b, pid = self.board(*TEAM); self.doing(b, pid, "claude"); b.ask_members(pid, "claude", [{"member": "codex", "task": "Look at the bridge"}, {"member": "claude-2", "task": "Look at the harbor"}]); b.wait(pid, "codex", 0.01); b.facts(pid, "claude")["collecting"] = 1; self.pause(b, pid, ["claude-2"]); self.assertEqual(b.to_close(), {pid: ["claude-2"]}); b.closed(pid, "claude-2"); self.assertEqual([x["num"] for x in b.looks(pid)], [1])      # one that never began
-        s = b.snapshot()["projects"][0]["agents"]; self.assertEqual((s["codex"]["pause"]["text"], s["claude"]["pause"]["text"]), ("Finishing its report R1", "Finishing #1, Draw the map")); self.assertIn("Finish looking into R1, call report", b.in_between(pid, "codex")); self.assertIn("call the board tool report", (b.facts(pid, "codex").update(last_call=1), b.left_early(pid, "codex"))[1]); b.report(pid, "codex", "It holds."); self.assertIsNone(b.left_early(pid, "codex")); self.assertEqual(b.to_close(), {pid: ["codex"]})
+        self.assertIn("Finish looking into R1, call report", b.in_between(pid, "codex")); s = b.snapshot()["projects"][0]["agents"]; self.assertEqual((s["codex"]["pause"]["text"], s["claude"]["pause"]["text"]), ("Finishing its report R1", S.UNHEARD)); self.assertIn("call the board tool report", (b.facts(pid, "codex").update(last_call=1), b.left_early(pid, "codex"))[1]); b.report(pid, "codex", "It holds."); self.assertIsNone(b.left_early(pid, "codex")); self.assertEqual(b.to_close(), {pid: ["codex"]})
         t = b.get_reports(pid, "claude", 0.01); self.assertIn("It holds.", t); self.assertIn("before it began", t); b.finish_todo(pid, "claude", 1, "Drawn"); self.assertEqual(b.to_close(), {pid: ["claude"]})
 
     def test_a_question_before_it_connected(self):

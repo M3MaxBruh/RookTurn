@@ -78,6 +78,8 @@ SHORT_NOTE = 160     # the same for how a finished To Do went
 NEWS = 600           # characters of the owner's answer for agents of a team that neither asked for it nor wait on it
 CODEX_READY = "Ask Codex to do anything"      # stands in its place to type while that is empty and nothing is being asked
 KNOCK = "The owner wrote to you on the board (M%d). Call the board tool status with show [\"M%d\"] now and answer with tell_owner before you go on. If you have answered it already, just go on."
+KNOCK_PAUSED = "The owner paused work. Call the board tool status now, before you go on, and go by what it says."
+UNHEARD = "Has not heard of the pause yet"
 ANSWER = re.compile(r"[DY]\d+(?:: | completed: | is not done after all: )")      # how the owner's answers stand in the conversation
 NEWS_OF = re.compile(r"The owner (?:decided|completed) ([DY]\d+) \(")
 LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and use the board.",
@@ -366,7 +368,7 @@ class Board:
         return self.live.setdefault((pid, agent), {
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
-            "reminded": {}, "told_of": set(), "typed": 0, "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
+            "reminded": {}, "told_of": set(), "typed": "", "knocked": -1, "moves": (0.0, 0.0), "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
             "closing": False, "now": False, "kept": "", "kept_at": 0.0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
             "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
@@ -561,7 +563,7 @@ class Board:
     def wake_reason(self, p, agent):
         f = self.facts(p["id"], agent)
         if p["stop"]:
-            return "stop" if self.in_force(p) and f["stop_seen"] != p["stop_epoch"] and self.todos(p["id"], agent, "doing") else None      # one with nothing in progress is closed without being woken, which would cost a whole request
+            return "stop" if self.unheard(p, agent) and self.todos(p["id"], agent, "doing") else None      # one with nothing in progress is closed without being woken, which would cost a whole request
         if p["turn"] == agent:
             return "turn"
         if self.look_for(p["id"], agent):
@@ -607,8 +609,6 @@ class Board:
                         self.remind(pid, agent)
                         why = "note" if self.owed(pid, agent) else None
                     if why:
-                        if why == "stop":
-                            f["stop_seen"] = p["stop_epoch"]
                         if why == "open":
                             f["epoch_seen"] = p["epoch"]
                         if why == "look":
@@ -816,6 +816,7 @@ class Board:
         knows = self.facts(pid, agent)["knows"] if knows is None else knows
         lines = []
         if p["stop"]:
+            self.facts(pid, agent)["stop_seen"] = p["stop_epoch"]
             lines.append(self.stop_line(pid, agent))
         elif p["phase"] == "planning":
             pair = self.planners(p)
@@ -1110,10 +1111,14 @@ class Board:
         p = self.project(pid)
         return CLOSES if not p["refresh"] else INTO_VAULT % p["vault"] if self.vault(p) else AFRESH
 
+    def unheard(self, p, agent):
+        """Work is paused and this agent was not told yet. In the first moments the click may still be taken back, so then there is nothing to tell."""
+        return self.in_force(p) and self.facts(p["id"], agent)["stop_seen"] != p["stop_epoch"]
+
     def in_between(self, pid, agent):
         """What an agent hears in the middle of its work, beside the result of a step it took anyway: the owner's new messages, and once that they paused the project."""
         p, f, out = self.project(pid), self.facts(pid, agent), [self.take_notes(pid, agent)]
-        if self.in_force(p) and f["stop_seen"] != p["stop_epoch"] and not f["waiting"]:      # before that the click may still be taken back
+        if self.unheard(p, agent) and not f["waiting"]:
             f["stop_seen"] = p["stop_epoch"]
             out.append(self.stop_line(pid, agent))
         return "\n\n".join(x for x in out if x)
@@ -1140,7 +1145,7 @@ class Board:
             raise BoardError("Nothing was sent yet. " + self.owed_line(pid, agent) + " Then hand over.")
 
     def knock(self):
-        """An agent in Codex's tool takes what is typed into its window after the step it is on. If it is not listening to the board, tell it there that the owner wrote."""
+        """An agent in Codex's tool takes what is typed into its window after the step it is on. If it is not listening to the board, tell it there that the owner wrote, or paused work."""
         due = []
         with self.cond:
             for (pid, agent), f in list(self.live.items()):
@@ -1149,25 +1154,34 @@ class Board:
                 if catalog.TOOL.get(self.member(pid, agent)["kind"], self.member(pid, agent)["kind"]) != "codex" or f["needs"] or self.approvals.of(pid, agent):
                     continue
                 new = [] if f["waiting"] or f["collecting"] else [m["id"] for m in self.owed(pid, agent, False) if m["id"] not in f["told_of"] and m["created"] < time.time() - 0.3]      # it may be just calling the board
-                if new or f["typed"]:
-                    due.append((pid, agent, f, new))
-        for pid, agent, f, new in due:      # as a paste, which no question on the screen takes for an answer; and Return only while exactly this text stands where one types
-            press = lambda keys, box: self.hidden.type(pid, agent, keys, [box], box)
-            num, text = f["typed"], KNOCK % (f["typed"], f["typed"])
-            if num and num not in new:      # it has read the message by itself meanwhile, so take the text out again
-                if press("\x7f" * len(text), text) or not press("", text):
-                    f["typed"] = 0
-                continue
-            if not num:
-                num = new[-1]
-                text = KNOCK % (num, num)
-                if not press("\x1b[200~%s\x1b[201~" % text, CODEX_READY):
+                p, (began, last), now = self.one("SELECT * FROM projects WHERE id=? AND archived=0", pid), f["moves"], time.monotonic()
+                if not p:      # just taken off the board, and its agents are still on their way out
                     continue
-                f["typed"] = num
+                works = not (f["waiting"] or f["collecting"] or f["idle"]) and now - last < 3 and last - began >= 2      # its screen never stands still while it works. One that has stopped is closed, and this would only wake it
+                paused = works and self.unheard(p, agent) and f["knocked"] != p["stop_epoch"] and not self.owed(pid, agent, False)      # what it reads about a message says it too
+                text = f["typed"]
+                if new and not (text and any(text == KNOCK % (m, m) for m in new)):
+                    want = KNOCK % (new[-1], new[-1])
+                else:
+                    want = text if new else KNOCK_PAUSED if paused else ""
+                if want or text:
+                    due.append((pid, agent, f, new, want, p["stop_epoch"]))
+        for pid, agent, f, new, want, epoch in due:      # as a paste, which no question on the screen takes for an answer; and Return only while exactly this text stands where one types
+            press = lambda keys, box: self.hidden.type(pid, agent, keys, [box], box)
+            text = f["typed"]
+            if text and text != want:      # it has read the message by itself meanwhile, or work goes on, so take the text out again
+                if press("\x7f" * len(text), text) or not press("", text):
+                    f["typed"] = ""
+                continue
+            if not text:
+                if not press("\x1b[200~%s\x1b[201~" % want, CODEX_READY):
+                    continue
+                f["typed"] = want
                 time.sleep(0.5)      # right after a paste, Return would only be a new line
-            if press("\r", text):
-                f["typed"] = 0
+            if press("\r", want):
+                f["typed"] = ""
                 f["told_of"].update(new)
+                f["knocked"] = epoch if want == KNOCK_PAUSED else f["knocked"]
                 f.update(idle=False, alive=time.monotonic())      # it goes on now
 
     def tell_director(self, pid, about, text):
@@ -1513,7 +1527,9 @@ class Board:
         """What a hidden agent shows has changed: a sign of life, and perhaps a question."""
         with self.cond:
             if agent in self.ids(pid):
-                self.facts(pid, agent)["alive"] = time.monotonic()
+                f, now = self.facts(pid, agent), time.monotonic()
+                began, last = f["moves"]
+                f.update(alive=now, moves=(began if now - last < 3 else now, now))      # since when it has been moving, and when it last did
         self.approvals.screen(pid, agent, lines)
 
     def in_force(self, p):
@@ -1534,9 +1550,11 @@ class Board:
         """
         pid, aid = p["id"], a["id"]
         f, on, busy, asks = self.facts(pid, aid), self.connected(pid, aid), self.at_hand(pid, aid), self.approvals.of(pid, aid)
+        news = p["stop_epoch"] != f["stop_seen"] and not f["idle"] and not self.owed(pid, aid, None if f["waiting"] else True)      # one that listens gets a message at once
+        at = UNHEARD if news else busy or "Finishing what it is on"
         stuck = any(r.why == approvals.GO_ON for r in asks)      # a limit, or signed out: that is no question, and it does not go on by itself
         if a["kind"] == "local":
-            return ("finishing", busy or "Finishing what it is on", False) if on and not f["idle"] and (busy or not f["waiting"]) else ("here", "Stands by", False)
+            return ("finishing", at, False) if on and not f["idle"] and (busy or not f["waiting"]) else ("here", "Stands by", False)
         if f["closing"] and not f["kept"]:      # one that could not be closed is tried again now and then, without a word
             return "closing", "Closing", False
         if not on and self.mood(pid, a)[0] not in ("starting", "trust", "approve"):
@@ -1557,7 +1575,7 @@ class Board:
             ready = stuck or f["idle"] and (not busy or quiet > QUIET) or bool(seen) and quiet > SILENT and not self.approvals.resting(pid, aid)
         if ready and f["kept"]:
             return "here", f["kept"], time.time() - f["kept_at"] >= 60
-        return ("closing", "Closes in a moment", True) if ready else ("finishing", busy or "Finishing what it is on", False)
+        return ("closing", "Closes in a moment", True) if ready else ("finishing", at, False)
 
     def leaving(self, p, a):
         """Whether an agent is on its way out, so that nothing can be opened in its place yet. One that ended its turn cannot be woken any more, so it counts."""
@@ -1771,7 +1789,7 @@ class Board:
                 self.run("UPDATE inbox SET delivered=0 WHERE id=?", i)
                 self.run("UPDATE messages SET seen=NULL WHERE answered IS NULL AND id=(SELECT message FROM inbox WHERE id=?)", i)
             f["told_of"].clear()
-            f["epoch_seen"] = f["stop_seen"] = -1
+            f["epoch_seen"] = f["stop_seen"] = f["knocked"] = -1
             self.forget(pid, agent)
         self.changed()
 
@@ -1798,6 +1816,7 @@ class Board:
             num = self.owed(pid, agent)[-1]["id"]
             return KNOCK % (num, num) if brief else self.owed_line(pid, agent) + " Then go on, and end with the board tool %s." % ("done or open_board" if p["turn"] == agent else "wait")
         if p["stop"] and not (look and look["started"]):
+            f["stop_seen"] = p["stop_epoch"] if doing else f["stop_seen"]
             return "The owner has paused this project. Finish #%d, call finish_todo, then call the board tool wait. %s" % (doing[0]["num"], self.closes(pid)) if doing else "Call the board tool wait now."
         if look:
             return "You were asked to look into something and have not reported yet. Finish looking, then call the board tool report."
@@ -3235,7 +3254,11 @@ class Handler(BaseHTTPRequestHandler):
             new = b.in_between(pid, agent)
             return {"injectSteps": [{"userMessage": new}]} if new else {}
         elif kind == "notes":      # Grok's go-between, after each step
-            return {"text": b.take_notes(pid, agent)} if d.get("take") else {"waiting": bool(b.owed(pid, agent, False))}
+            p = b.one("SELECT * FROM projects WHERE id=? AND archived=0", pid)
+            if d.get("take"):
+                return {"text": b.take_notes(pid, agent) if f["idle"] or not p else b.in_between(pid, agent)}      # one that has stopped is not woken for a pause
+            f["idle"] = False
+            return {"waiting": bool(b.owed(pid, agent, False) or p and b.unheard(p, agent))}
         elif kind == "stop":
             b.approvals.went_ahead(pid, agent)
             if d.get("terminationReason") == "USER_CANCELED":      # the owner pressed Escape in a Gemini window, so leave it to them
@@ -3375,7 +3398,7 @@ def main():
             try:
                 b.knock()
             except Exception as e:      # the next message gets its own try
-                print("An agent could not be told of a message: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
+                print("An agent could not be told of a message or a pause: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
     threading.Thread(target=knock, daemon=True).start()
     b.opened = time.time()
     settled = threading.Timer(SETTLE + 0.1, models_changed)      # the page can offer Reconnect now

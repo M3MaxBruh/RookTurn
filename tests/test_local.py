@@ -205,6 +205,13 @@ class Local(unittest.TestCase):
         hold.clear(); self.m.script = [lambda r: (hold.wait(10), ("write_file", {"path": "late.txt", "content": "x"}))[1]] * 3; self.act("stop", on=False); self.until(lambda s: s["agents"]["local-1"]["activity"] == "Thinking")
         self.assertEqual(self.act("remove-agent", agent="local-1"), {"ok": True}); self.assertIn("The owner removed Example 35B", c.text(cw)); hold.set(); time.sleep(0.7); self.assertFalse((self.dir / "late.txt").exists()); self.assertEqual(state()["turn"], "claude")
 
+    def test_a_pause_reaches_it_between_two_steps(self):
+        c = self.team(); c.do("add_todos", items=[{"title": "T", "owner": "local-1"}]); n = len(self.m.asked); look = ("read_file", {"path": "notes.md"}); words = lambda: state()["agents"]["local-1"]["pause"]["text"]; seen = []
+        def pause(r): self.act("stop", on=True); seen.append(words()); time.sleep(1.2); return look
+        def after(r): seen.append(words()); return ("finish_todo", {"number": 1, "result": "ok"})
+        self.m.script = [("start_todo", {"number": 1}), pause, after] + [look] * 3; c.start("done", message="go", to="local-1"); self.agents["codex"].start("wait"); self.until(lambda s: s["stopped"]); time.sleep(0.5); asked = self.m.asked[n:]; self.assertEqual(len(asked), 3)
+        self.assertEqual(asked[2]["messages"][-1]["role"], "user"); self.assertIn("Finish #1 and nothing else", asked[2]["messages"][-1]["content"]); self.assertEqual(seen, ["Has not heard of the pause yet", "Finishing #1, T"])
+
     def test_restart_brings_local_agents_back(self):
         c = self.team(); self.srv.kill(); self.srv.wait(); B.Flow.boot(self); self.until(lambda s: s["agents"]["local-1"]["state"] == "listening")
         self.m.script = [("done", {"message": "Still here."})]; self.assertIn("Still here.", c.text(c.start("done", message="go", to="local-1"), 20))
