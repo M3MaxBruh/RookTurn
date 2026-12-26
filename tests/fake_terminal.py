@@ -17,6 +17,9 @@ import fcntl, json, os, pty, select, shlex, signal, subprocess, sys, threading, 
 from pathlib import Path
 
 what, home, rest = sys.argv[1], Path(sys.argv[2]), sys.argv[3:]
+def held(f):      # what a file holds, or None. A test can take it away between a look and the reading, and the stand-in must live on
+    try: return f.read_text()
+    except FileNotFoundError: return None
 home.mkdir(parents=True, exist_ok=True)
 
 
@@ -117,7 +120,7 @@ elif what == "agent":
         if kind == "codex" and (home / ("box-" + me)).exists():      # with a place to type like the real one's, which a question on the screen replaces
             import tty; tty.setraw(0); text, line, ask = "", "─" * 60, home / ("asks-" + me)
             while True:
-                os.write(1, ("\x1b[H\x1b[2J• Working\r\n" + (ask.read_text().replace("\n", "\r\n") if ask.exists() else "%s\r\n› %s\r\n%s\r\n  gpt" % (line, text or "Ask Codex to do anything", line))).encode()); key = b""
+                asked = held(ask); os.write(1, ("\x1b[H\x1b[2J• Working\r\n" + (asked.replace("\n", "\r\n") if asked is not None else "%s\r\n› %s\r\n%s\r\n  gpt" % (line, text or "Ask Codex to do anything", line))).encode()); key = b""
                 if select.select([0], [], [], 0.1)[0]: key = os.read(0, 4096)
                 while key.startswith(b"\x1b[200~") and not key.endswith(b"\x1b[201~"): key += os.read(0, 4096)      # a paste can come in pieces
                 with open(home / ("keys-" + me), "ab") as f: f.write(key)
@@ -139,7 +142,7 @@ elif what == "agent":
     while not (home / ("quit-" + me)).exists():
         time.sleep(0.1)
         for f in home.glob("ask-%s-*" % me): f.rename(f.with_name("doing-" + f.name)); threading.Thread(target=asks, args=(f,), daemon=True).start()
-        look = (home / ("screen-" + me)).read_text() if (home / ("screen-" + me)).exists() else None
+        look = held(home / ("screen-" + me))
         if look != shown: shown = look; print("\x1b[H\x1b[2J" + (look or ""), end="", flush=True)
         if (home / ("run-" + me)).exists():      # something the agent runs in a terminal of its own
             what = (home / ("run-" + me)).read_text(); (home / ("run-" + me)).unlink(); child, fd = pty.fork(); got = b""

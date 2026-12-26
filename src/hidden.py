@@ -187,7 +187,7 @@ class Hidden:
 
     # ---------- using one ----------
     def type(self, pid, agent, keys, while_shown, box=None):
-        """Press keys, but only while all of these texts are still on its screen. True if they were pressed.
+        """Press keys, but only while all of these texts are still on its screen. True if they were pressed, None if nobody said so in time: they may have been.
 
         box: and only while Codex's place to type holds exactly this and nothing else. That has a word of its own, "write", because a
         terminal that is still running from before 0.6.0 cannot look there. It does not know the word and presses nothing.
@@ -197,7 +197,7 @@ class Hidden:
             return False
         with k.answered:
             k.answered.wait_for(lambda: mark in k.answers or k.over, ANSWERS)
-            return k.answers.pop(mark, False)
+            return k.answers.pop(mark, None)
 
     def show(self, pid, agent, title):
         """Open a Terminal window onto a running agent, or bring the open one forward."""

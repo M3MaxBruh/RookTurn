@@ -85,6 +85,14 @@ class Pause(B.Flow):
         b, pid, f, keys, box = self.codex(); real = b.hidden.type; b.hidden.type = lambda p, a, k, *w: k != "\r" and real(p, a, k, *w); b.stop_work(pid, True); b.paused_at[pid] -= OLD; self.works(f); b.knock(); self.assertEqual((keys, box[0], f["typed"]), ([self.PASTE], S.KNOCK_PAUSED, S.KNOCK_PAUSED)); b.stop_work(pid, False); b.hidden.type = real; b.knock()
         self.assertEqual((keys[1:], box[0], f["typed"]), (["\x7f" * len(S.KNOCK_PAUSED)], S.CODEX_READY, "")); b.knock(); self.assertEqual(len(keys), 2)
 
+    def test_a_notice_that_got_stuck_is_not_lost(self):
+        def start():
+            b, pid, f, keys, box = self.codex(); b.note(pid, "codex", "How far?"); b.run("UPDATE messages SET created=created-5"); self.works(f); return b, f, keys, box, b.hidden.type
+        def later(b, f): f["typed_at"] = time.monotonic() - 60; self.works(f); b.knock()
+        b, f, keys, box, real = start(); b.hidden.type = lambda p, a, k, *w: (real(p, a, k, *w), None)[1]; b.knock(); b.hidden.type = real; box[0] = keys[0][6:-6]; later(b, f); self.assertEqual((keys[-1], box[0], len(f["told_of"])), ("\r", S.CODEX_READY, 1))      # pasted, but nobody said so in time: it is sent as it stands there
+        b, f, keys, box, real = start(); b.hidden.type = lambda *a: None; b.knock(); b.hidden.type = real; self.works(f); b.knock(); self.assertEqual(keys, []); later(b, f); later(b, f); self.assertEqual([k[:6] for k in keys], ["\x1b[200~", "\r"])      # it never arrived
+        b, f, keys, box, real = start(); b.hidden.type = lambda p, a, k, *w: k != "\r" and real(p, a, k, *w); b.knock(); b.hidden.type = real; box[0] = "My own words"; later(b, f); self.assertEqual((len(keys), box[0]), (1, "My own words")); box[0] = S.CODEX_READY; later(b, f); later(b, f); self.assertEqual(([k[:6] for k in keys], len(f["told_of"])), (["\x1b[200~"] * 2 + ["\r"], 1))      # someone wrote there instead: their words stay, and it comes when they are gone
+
     def test_a_message_brings_the_pause_too(self):
         b, pid, f, keys, box = self.codex(); real = b.hidden.type; b.stop_work(pid, True); b.paused_at[pid] -= OLD; b.note(pid, "codex", "How far?"); num = b.q("SELECT id FROM messages WHERE kind='note'")[-1]["id"]; self.works(f); b.knock(); self.assertEqual(keys, []); b.run("UPDATE messages SET created=created-5"); b.knock(); self.assertEqual(keys, ["\x1b[200~%s\x1b[201~" % (S.KNOCK % (num, num)), "\r"])
         self.works(f); b.knock(); self.assertEqual(len(keys), 2); t = b.status(pid, "codex", show=["M%d" % num]); self.assertIn("How far?", t); self.assertIn("STOP WORK", t); self.works(f); b.knock(); self.assertEqual(len(keys), 2)      # one notice for both

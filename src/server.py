@@ -78,6 +78,7 @@ LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not conne
 SHORT = 300          # characters an older message between agents keeps in a status that is not full
 SHORT_NOTE = 160     # the same for how a finished To Do went
 NEWS = 600           # characters of the owner's answer for agents of a team that neither asked for it nor wait on it
+TYPED_AGAIN = 5      # seconds after which a notice that no longer stands where it was typed is typed again
 CODEX_READY = "Ask Codex to do anything"      # stands in its place to type while that is empty and nothing is being asked
 KNOCK = "The owner wrote to you on the board (M%d). Call the board tool status with show [\"M%d\"] now and answer with tell_owner before you go on. If you have answered it already, just go on."
 KNOCK_PAUSED = "The owner paused work. Call the board tool status now, before you go on, and go by what it says."
@@ -373,7 +374,7 @@ class Board:
         return self.live.setdefault((pid, agent), {
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
-            "reminded": {}, "told_of": set(), "typed": "", "knocked": -1, "moves": (0.0, 0.0), "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
+            "reminded": {}, "told_of": set(), "typed": "", "typed_at": 0.0, "knocked": -1, "moves": (0.0, 0.0), "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
             "closing": False, "now": False, "kept": "", "kept_at": 0.0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
             "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
@@ -1177,19 +1178,21 @@ class Board:
             press = lambda keys, box: self.hidden.type(pid, agent, keys, [box], box)
             text = f["typed"]
             if text and text != want:      # it has read the message by itself meanwhile, or work goes on, so take the text out again
-                if press("\x7f" * len(text), text) or not press("", text):
+                if press("\x7f" * len(text), text) or not press("", text) is False:
                     f["typed"] = ""
                 continue
             if not text:
-                if not press("\x1b[200~%s\x1b[201~" % want, CODEX_READY):
+                if press("\x1b[200~%s\x1b[201~" % want, CODEX_READY) is False:
                     continue
-                f["typed"] = want
+                f["typed"], f["typed_at"] = want, time.monotonic()      # also without an answer: it may stand there all the same
                 time.sleep(0.5)      # right after a paste, Return would only be a new line
             if press("\r", want):
                 f["typed"] = ""
                 f["told_of"].update(new)
                 f["knocked"] = epoch if want == KNOCK_PAUSED else f["knocked"]
                 f.update(idle=False, alive=time.monotonic())      # it goes on now
+            elif time.monotonic() - f["typed_at"] > TYPED_AGAIN and press("", CODEX_READY):
+                f["typed"] = ""      # nothing stands there: it never arrived, or someone took it out. So it is typed anew. Hearing of a message twice does no harm, never does
 
     def tell_director(self, pid, about, text):
         """In a team the director hears what the owner says to a member, since only the director acts on an open board."""
