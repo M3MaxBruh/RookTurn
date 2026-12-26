@@ -124,5 +124,9 @@ class Answers(B.Flow):
         d = sqlite3.connect(f); [d.execute("ALTER TABLE messages DROP COLUMN " + c) for c in ("asks", "seen", "answered", "answer")]; d.execute("ALTER TABLE inbox DROP COLUMN message"); d.execute("INSERT INTO messages(project,sender,recipient,body,kind,created) VALUES(?,'owner','claude','Old words','note',1)", (pid,)); d.execute("INSERT INTO inbox(project,agent,body,created) VALUES(?,'claude','The owner: Old words',1)", (pid,)); d.commit(); d.close()
         b = S.Board(f); self.addCleanup(b.db.close); m = b.snapshot()["projects"][0]["messages"][-1]; self.assertEqual((m["body"], m["reply"]), ("Old words", None)); self.assertIn("Old words", b.brief(pid, "claude")); self.assertEqual(b.owed(pid, "claude"), []); b.cond.acquire(); b.done(pid, "claude", "Go"); self.assertEqual(b.project(pid)["turn"], "codex")
 
+    def test_a_message_an_older_version_handed_out_wakes_only_once(self):
+        """Someone went back to 0.5.0, which knows nothing of answers, and then on to this version again."""
+        b, pid = self.board(*TEAM, turn="codex"); b.wait(pid, "claude", 0.01); num = self.write(b, pid, "claude"); b.run("UPDATE inbox SET delivered=1"); t = b.wait(pid, "claude", 0.01); self.assertIn(FIRST, t); self.assertIn("How far are you?", t); self.assertEqual(self.reply(b, num)["state"], "read"); self.assertIn("counts as your answer", b.use("tell_owner", pid, "claude", {"message": "Half way."})["text"]); self.assertIsNone(b.wait(pid, "claude", 0.01))
+
 
 if __name__ == "__main__": unittest.main()

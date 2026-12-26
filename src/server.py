@@ -378,7 +378,7 @@ class Board:
         if rows:
             self.run("UPDATE inbox SET delivered=1 WHERE project=? AND agent=? AND delivered=0", pid, agent)
         self.facts(pid, agent)["last_mail"] = [r["id"] for r in rows]
-        self.has_seen(r["message"] for r in rows)
+        self.has_seen([r["message"] for r in rows] + [m["id"] for m in self.owed(pid, agent, False)])      # also one that version 0.5.0 handed out after someone went back to it, or it would wake the agent for ever
         return [r["body"] for r in rows]
 
     def has_mail(self, pid, agent):
