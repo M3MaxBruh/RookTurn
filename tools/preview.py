@@ -211,7 +211,7 @@ class Sample:
         elif path == "/api/act/note":      # it is read after two seconds and answered after five more
             p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
             body, to = str(d.get("body") or "").strip(), d.get("to")
-            by = (p["director"] or p["roster"][0]) if to == "all" else to
+            by = (p["director"] or (p["turn"] if p["turn"] in p["roster"] else p["roster"][0])) if to == "all" else to
             if not body or by not in p["agents"]:
                 raise Refused("Write a note first." if not body else "There is no such agent.")
             num = max(m["id"] for x in s["projects"] for m in x["messages"]) + 1
