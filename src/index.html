@@ -1121,19 +1121,11 @@ function askReconnect(list,resume){
   const saved=list.filter(a=>a.resume), fresh=list.filter(a=>!a.resume);
   $("#reconnectScope").textContent=multiple?projects.size+" projects":list[0].name;
   const who=one?list[0].label:list.length+" agents";
-  $("#reconnectTitle").textContent=resume?"Reopen "+who+" when you resume?":"Reconnect "+who+"?";
-  box.classList.toggle("resuming",resume);
-  $('[data-conversation="none"]').hidden=!resume;
-  $("#leaveLabel").textContent=one?"Leave this agent closed":"Leave these agents closed";
-  $('[data-conversation="pick_up"]').hidden=!saved.length;
+  $("#reconnectTitle").textContent=resume?"Pick up earlier conversations or start fresh?":"Reconnect "+who+"?";
   $("#pickUpLabel").textContent=saved.length===1?"Pick up the conversation":"Pick up conversations";
   $("#pickUpDetail").textContent=one?"Keep what the agent worked out. Long chats use more of your plan.":"Keep what agents worked out. Long chats use more of your plan.";
   $("#freshDetail").textContent=one?"The agent rereads the board and uses less of your plan.":"Each agent rereads the board and uses less of your plan.";
   $("#freshEffect").textContent=saved.length===1?"If you start fresh, {{name}} won’t offer this chat again.":"If you start fresh, {{name}} won’t offer these chats again.";
-  if(!saved.length){
-    $("#freshEffect").textContent=one?"No earlier conversation is available.":"No earlier conversations are available.";
-    $("#freshDetail").textContent=one?"The agent opens and reads the board.":"Each agent opens and reads the board.";
-  }
   const group=(title,rows)=>{
     let last=null,html="";
     for(const a of rows){
@@ -1146,7 +1138,7 @@ function askReconnect(list,resume){
   };
   const detail=$("#reconnectList");
   detail.hidden=!fresh.length&&!resume;
-  detail.innerHTML=(saved.length?group("Can pick up",saved):"")+(fresh.length?group(resume?"Start fresh only":"Will start fresh",fresh):"");
+  detail.innerHTML=group("Can pick up",saved)+(fresh.length?group("Will start fresh",fresh):"");
   detail.scrollTop=0;
   box.returnValue="";
   show(box);
@@ -1167,8 +1159,8 @@ async function restore(all,agent,resume=false){
   restoring=true;
   restoreButtons(cur());
   try{
-    let conversation=resume||reply?"pick_up":"fresh";
-    if(!reply&&list.length&&(resume||list.some(a=>a.resume))){
+    let conversation=reply||!list.length?"pick_up":"fresh";
+    if(!reply&&list.some(a=>a.resume)){
       conversation=await askReconnect(list,resume);
       if(!conversation||!$("#lost").hidden)return;
       if(pick!==project||resume&&!cur()?.stop||JSON.stringify(targets())!==JSON.stringify(list)){
@@ -2291,7 +2283,6 @@ dialog h2{font-size:19px;overflow-wrap:anywhere}
 #reconnectList section+section{border-left:1px solid var(--line);padding-left:16px}
 #reconnectList section:only-child{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}
 #reconnectList section:only-child h3,#reconnectList section:only-child .resumeMember:only-of-type{grid-column:1/-1}
-#reconnect.resuming #reconnectList{max-height:clamp(90px,94vh - 396px,300px)}
 #reconnectList section:first-child{padding-right:13px}
 #reconnectList h3{font-size:13px;gap:7px}
 #reconnectList section:first-child .count{background:var(--tint);color:var(--accentUI)}
@@ -3113,11 +3104,6 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
   <button class="resumeChoice" data-conversation="fresh" aria-describedby="freshEffect">
     <span class="resumeMark" data-icon="newPage"></span>
     <span class="grow"><strong>Start fresh</strong><span id="freshDetail"></span></span>
-    <span data-icon="right"></span>
-  </button>
-  <button class="resumeChoice" data-conversation="none" hidden>
-    <span class="resumeMark" data-icon="moon"></span>
-    <span class="grow"><strong id="leaveLabel"></strong><span>Resume the board now. You can reconnect these agents later.</span></span>
     <span data-icon="right"></span>
   </button>
   <footer class="row"><p class="sub grow" id="freshEffect"></p><button data-close>Cancel</button></footer>
