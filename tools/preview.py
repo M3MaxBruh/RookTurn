@@ -102,6 +102,7 @@ class Sample:
         a.update(state="starting" if how else "listening", detail="Starting" if how else "", attention=False, pause={"state": how, "text": words} if how else None)
         a["can"].update(reopen=False, show=a["kind"] != "local")
         a["why"]["reopen"] = "It is not offline."
+        a["why"].pop("show", None) if a["can"]["show"] else None
         p["stopped"] = False if how else p["stopped"]
 
     def close(self, p, a, done=False):
@@ -111,7 +112,7 @@ class Sample:
             t["status"] = "done" if done else "open"
         a.update(state="paused", detail=samples.CLOSED, attention=False, activity="", quiet=0, running=False, shown=False, doing=None, pause={"state": "closed", "text": samples.CLOSED})
         a["can"].update(show=False, use_window=False, reopen=bool(a["owes"]))
-        a["why"].update(show="It is not running.", **({} if a["owes"] else {"reopen": samples.PAUSED}))
+        a["why"].update(show="It is not running.", use_window="It can run without a window.", **({} if a["owes"] else {"reopen": samples.PAUSED}))
         p["approvals"] = [x for x in p["approvals"] if x["agent"] != a["id"]]
         if p["turn"] == a["id"]:
             p["turn"] = "open"

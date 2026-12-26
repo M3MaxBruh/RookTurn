@@ -552,9 +552,12 @@ Without `project`: `/api/projects` with `path`, `goal`, `agents` and `director` 
 `/api/act/stop` with `on: true` pauses a project, and then its agents are closed. An agent that is open but only listens uses nothing, but each restart of the app reopens it, and then it reads its whole conversation again.
 
 - One that only listens is closed without being woken, `BOARD_PAUSE_AFTER` (5) seconds after the click. Until `closes_at` a click on Resume changes nothing at all.
-- One that works finishes the To Do it has in progress and is closed after that. It is told with its next board call, or beside the result of its next step (Claude, Gemini). It also stays until it has answered the owner's messages, and until its request for approval is settled.
+- One that works finishes the To Do or the report it has in progress and is closed after that. It is told with its next board call, or beside the result of its next step (Claude, Gemini). It also stays until it has answered the owner's messages, and until its request for approval is settled.
+- An agent that stopped by itself is closed too: at once if it has nothing in progress, otherwise after two minutes without a sign of life. A sign of life is a board call, a step it reports, or any change on its hidden screen. One that nobody saw stop goes after five minutes without one.
+  A limit that was reached, or a sign-in that ran out, does not hold it. In a Terminal window of its own, and for Grok, only `close-now` helps then.
+- A report that was asked for but not begun is called off.
 - `close-now` does not wait. What the agent had in progress is `open` again, and the conversation says so. The page should ask for a second click for an agent that is `finishing`.
-- Agents are closed the way quitting closes them: asked, never forced, and only in terminals that are certainly theirs. One that cannot be closed stays and stands by. It is tried again each minute.
+- Agents are closed the way quitting closes them: asked, never forced, and only in terminals that are certainly theirs. What they started in the background ends with them. One that cannot be closed stays and stands by. Without a window it is tried again each minute.
 - Local agents stay. They have no program of their own and use nothing while they listen.
 - Conversations are kept. The board stays as it is and can be read and written to. Reconnect agents and Reconnect all agents leave it alone, also after the app was opened again.
 
@@ -573,12 +576,12 @@ Without `project`: `/api/projects` with `path`, `goal`, `agents` and `director` 
 `stopped` is true once every agent is `closed` or `here`.
 
 **Resume work** is the same call with `on: false`. Offer what Reconnect agents offers, for the agents that are not running (`state` `paused` or `failed`): `conversation` is `pick_up`, `fresh`, or `none` to leave them closed, and `seen` is as under
-Reconnecting. If none has to be opened, there is nothing to ask. Answer: `{"opened": 3}`. If they cannot be opened, the error says why, nothing is started, and work stays paused. While agents are just being closed it waits for that, up to 20 seconds.
+Reconnecting. If none has to be opened, there is nothing to ask. Answer: `{"opened": 3}`. If they cannot be opened, the error says why, nothing is started, and work stays paused. While agents are just being closed it waits for that, up to 20 seconds. One that ended its turn while work was paused is closed and opened again, because nothing else can wake it.
 
 **Writing to an agent that is closed.** A note to it stays `waiting` until work goes on. With `open: true` that one agent is opened with its earlier conversation, answers, and is closed again: `{"opened": 1}`. If that fails, the note is on the board all the same,
-and the answer is `{"opened": 0, "why": "..."}`. An agent that already has a note waiting can be opened later with `/api/act/reopen` and its `agent`, for as long as `can.reopen` is true.
+and the answer is `{"opened": 0, "why": "..."}`. If it is still running, it gets the note there: `{"opened": 0}`. An agent that already has a note waiting can be opened later with `/api/act/reopen` and its `agent`, for as long as `can.reopen` is true.
 
-An agent added while work is paused joins at once and opens when work goes on.
+An agent added while work is paused joins at once and opens when work goes on. Control can be given to an agent that is closed; it has it when it is opened again.
 
 ### Reconnecting
 

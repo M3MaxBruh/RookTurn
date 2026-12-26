@@ -193,6 +193,7 @@ def pause(state, name):
         else:
             a["can"].update(show=not local, reopen=False)
             a["why"]["reopen"] = "It is not offline."
+            a["why"].update(show="A local model has no window.") if local else a["why"].pop("show", None)
     p["stopped"] = all(a["pause"]["state"] in ("closed", "here") for a in p["agents"].values())
     if p["stopped"]:
         p["turn"] = "open"

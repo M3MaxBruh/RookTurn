@@ -192,7 +192,9 @@ class Team(B.Flow):
         c.do("ask_members", tasks=[{"member": "codex", "task": "Again?"}]); a.text(w["codex"]); self.assertIn("have not reported yet", post("/api/hook/stop?project=%d&agent=codex" % self.pid)["reason"])
         self.assertIn("LOOK", a.do("wait")); aw = a.start("wait"); self.assertIn("It gave no report", c.text(c.start("get_reports"))); self.assertTrue(a.pending(aw))
         c.do("ask_members", tasks=[{"member": "codex", "task": "More?"}]); a.text(aw); a.p.stdin.close(); a.p.wait(5); self.assertIn("It is not connected", c.text(c.start("get_reports"), 8))
-        c.do("ask_members", tasks=[{"member": "local-1", "task": "Hm?"}]); self.assertIn("R5 is withdrawn", c.do("withdraw", item="r5")); c.do("ask_members", tasks=[{"member": "local-1", "task": "Hm?"}]); self.act("stop", on=True); self.assertEqual(state()["looks"], []); self.assertIn("The owner paused work", c.do("status"))
+        c.do("ask_members", tasks=[{"member": "local-1", "task": "Hm?"}]); self.assertIn("R5 is withdrawn", c.do("withdraw", item="r5")); c.do("ask_members", tasks=[{"member": "local-1", "task": "Hm?"}]); self.act("stop", on=True); end = time.time() + 10
+        while state()["looks"] and time.time() < end: time.sleep(0.2)
+        self.assertEqual(state()["looks"], []); self.assertIn("The owner paused work before it began", c.do("status"))
 
     def test_side_task_in_a_pair_and_removal(self):
         self.new("claude", "codex"); w = self.plan_all(); c, a = self.agents["claude"], self.agents["codex"]; c.text(w["claude"])

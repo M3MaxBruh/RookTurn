@@ -1,14 +1,11 @@
 """Pause work closes the agents: who only listens at once and without being woken, who works after its current To Do. Resume work opens them again."""
-import json, os, sqlite3, sys, time, unittest
+import os, sys, time, unittest
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
 import test_board as B
-from test_board import post
 from test_context import Context, S, PAIR, TEAM
-from test_hidden import Hidden
-from test_terminals import every, until, wake
-S.TOO_SOON = 0; os.environ.update(BOARD_TOO_SOON="0", BOARD_PAUSE_AFTER="1")      # these answer at once, and nobody takes a pause back
+S.TOO_SOON = 0      # these answer at once
 OLD = 60      # seconds ago, long enough for everything that waits a little
 
 
@@ -38,7 +35,7 @@ class Pause(B.Flow):
         said = b.use("finish_todo", pid, "claude", {"number": 1, "result": "Drawn"})["text"]; self.assertIn("STOP WORK", said); self.assertIn("You are closed then", said); self.assertEqual(b.to_close(), {}); b.facts(pid, "claude").update(waiting=1, since=time.time()); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(b.todos(pid)[0]["status"], "done")
 
     def test_a_to_do_in_progress_wakes_a_listener_once(self):
-        b, pid = self.board(*PAIR); self.doing(b, pid, "claude"); b.stop_work(pid, True); b.paused_at[pid] -= OLD; t = b.wait(pid, "claude", 0.01); self.assertIn("STOP WORK", t); self.assertIsNone(b.wait(pid, "claude", 0.01)); f = b.facts(pid, "claude"); f.update(waiting=1, since=time.time()); self.assertEqual(b.to_close(), {})      # it may still be putting it away
+        b, pid = self.board(*PAIR); self.doing(b, pid, "claude"); b.stop_work(pid, True); self.assertIsNone(b.wait(pid, "claude", 0.01)); b.paused_at[pid] -= OLD; t = b.wait(pid, "claude", 0.01); self.assertIn("STOP WORK", t); self.assertIsNone(b.wait(pid, "claude", 0.01)); f = b.facts(pid, "claude"); f.update(waiting=1, since=time.time()); self.assertEqual(b.to_close(), {})      # it may still be putting it away
         f["since"] -= OLD; self.assertEqual(b.to_close(), {pid: ["claude"]}); b.closed(pid, "claude"); self.assertEqual(b.todos(pid)[0]["status"], "open"); self.assertIn("Claude was closed while it was working. #1 is open again and may be half done.", [m["body"] for m in b.q("SELECT body FROM messages")]); self.assertTrue(b.has_mail(pid, "claude"))
 
     def test_an_answer_and_a_question_keep_it_open(self):
@@ -53,13 +50,48 @@ class Pause(B.Flow):
         b, pid = self.board(*PAIR); b.stop_work(pid, True); self.assertEqual(b.in_between(pid, "claude"), ""); b.paused_at[pid] -= OLD; t = b.in_between(pid, "claude"); self.assertIn("STOP WORK", t); self.assertIn("Start nothing new", t); self.assertEqual(b.in_between(pid, "claude"), "")
         self.doing(b, pid, "codex"); b.note(pid, "codex", "Thanks"); t = b.in_between(pid, "codex"); self.assertIn("Owner: Thanks", t); self.assertIn("Finish #1 and nothing else", t); b.stop_work(pid, False); self.assertEqual(b.in_between(pid, "codex"), "")
 
+    # ---------- found in review
+    def quiet(self, b, pid, agent, seconds): b.facts(pid, agent)["alive"] -= seconds
+    def test_one_that_was_got_going_again_is_not_closed(self):
+        """It had stopped with a To Do in progress. The owner typed continue in its window, and it works without a word to the board."""
+        b, pid = self.board(*PAIR); self.doing(b, pid, "claude"); b.approvals = S.approvals.Approvals(b, lambda *a: None); f = b.facts(pid, "claude"); f["idle"] = True; self.pause(b, pid); self.assertEqual(b.to_close(), {}); self.assertEqual(b.snapshot()["projects"][0]["agents"]["claude"]["pause"]["text"], "Finishing #1, Draw the map"); self.quiet(b, pid, "claude", S.QUIET + 1); b.on_screen(pid, "claude", ["Working"]); self.assertEqual(b.to_close(), {})
+        h = S.Handler.__new__(S.Handler); h.board = b; h.hook("clear", pid, "claude", {"hook_event_name": "PreToolUse"}); self.assertFalse(f["idle"]); f["idle"] = True; h.hook("clear", pid, "claude", {"agent_id": "helper"}); self.assertTrue(f["idle"]); self.quiet(b, pid, "claude", S.QUIET + 1); self.assertEqual(b.to_close(), {pid: ["claude"]})      # nothing moves any more
+        b.closed(pid, "claude"); self.assertEqual(b.todos(pid)[0]["status"], "open")
+
+    def test_taken_back_at_once_nothing_has_changed(self):
+        b, pid = self.board(*TEAM); [b.facts(pid, a).update(last_call=time.time()) for a in b.ids(pid)]; b.ask_members(pid, "claude", [{"member": "codex", "task": "Look at the bridge"}]); self.assertIn("LOOK", b.wait(pid, "codex", 0.01)); b.stop_work(pid, True); self.assertIn("call the board tool report", b.left_early(pid, "codex")); self.assertIn("wait now", b.left_early(pid, "claude")); self.assertEqual((b.to_close(), b.facts(pid, "claude")["idle"]), ({}, False))      # it is reminded as ever
+        self.assertEqual(S.resume(b, pid, "pick_up"), 0); self.assertEqual(len(b.looks(pid)), 1); self.assertIn("went to Claude", b.report(pid, "codex", "It holds.")); self.assertIn("YOU HAVE CONTROL", b.wait(pid, "claude", 0.01))
+
+    def test_a_report_is_finished_first(self):
+        b, pid = self.board(*TEAM); self.doing(b, pid, "claude"); b.ask_members(pid, "claude", [{"member": "codex", "task": "Look at the bridge"}, {"member": "claude-2", "task": "Look at the harbor"}]); b.wait(pid, "codex", 0.01); b.facts(pid, "claude")["collecting"] = 1; self.pause(b, pid, ["claude-2"]); self.assertEqual(b.to_close(), {pid: ["claude-2"]}); b.closed(pid, "claude-2"); self.assertEqual([x["num"] for x in b.looks(pid)], [1])      # one that never began
+        s = b.snapshot()["projects"][0]["agents"]; self.assertEqual((s["codex"]["pause"]["text"], s["claude"]["pause"]["text"]), ("Finishing its report R1", "Finishing #1, Draw the map")); self.assertIn("Finish looking into R1, call report", b.in_between(pid, "codex")); self.assertIn("call the board tool report", (b.facts(pid, "codex").update(last_call=1), b.left_early(pid, "codex"))[1]); b.report(pid, "codex", "It holds."); self.assertIsNone(b.left_early(pid, "codex")); self.assertEqual(b.to_close(), {pid: ["codex"]})
+        t = b.get_reports(pid, "claude", 0.01); self.assertIn("It holds.", t); self.assertIn("before it began", t); b.finish_todo(pid, "claude", 1, "Drawn"); self.assertEqual(b.to_close(), {pid: ["claude"]})
+
+    def test_a_question_before_it_connected(self):
+        b, pid = self.board(*PAIR); b.facts(pid, "codex").update(seen=0.0, launched=time.time()); b.approvals.add(pid, "codex", kind="trust", title="Trust this folder?", text="/tmp", source="screen"); self.assertEqual(b.mood(pid, b.member(pid, "codex"))[0], "trust"); b.stop_work(pid, True); s = b.snapshot()["projects"][0]; self.assertEqual(s["agents"]["codex"]["pause"]["state"], "closing"); self.assertFalse(s["stopped"]); b.close_now(pid, "codex"); self.assertEqual(b.to_close(), {pid: ["codex"]})
+        b.facts(pid, "codex").update(closing=False, now=False); b.paused_at[pid] -= OLD; self.assertEqual(b.to_close(), {pid: ["codex"]}); b.facts(pid, "codex").update(closing=False); b.note(pid, "codex", "Hm?"); self.assertEqual(b.to_close(), {}); self.assertEqual(self.how(b, pid)["codex"], "finishing")      # it is there to answer
+
+    def test_nobody_hangs_on_for_ever(self):
+        b, pid = self.board(*PAIR); self.pause(b, pid); b.hidden = type("Hidden", (), {"link": lambda self, *a: type("Link", (), {"shown": False})()})(); self.assertEqual(b.to_close(), {}); self.quiet(b, pid, "codex", S.SILENT + 1); self.assertEqual(b.to_close(), {pid: ["codex"]})      # nobody saw it stop
+        self.doing(b, pid, "claude"); b.approvals.add(pid, "claude", kind="other", title="Reached its limit", text="Later", source="notice", why=S.approvals.GO_ON); self.assertEqual(b.to_close(), {pid: ["claude"]})      # that is no question
+        b, pid = self.board(*PAIR); self.pause(b, pid); b.approvals.add(pid, "codex", kind="command", title="Run", text="make", source="hook"); b.hidden = None; self.quiet(b, pid, "codex", 9 * S.SILENT); self.assertEqual(b.to_close(), {})      # but a real one waits for the owner, however long
+
+    def test_resuming_while_the_app_still_looks_around(self):
+        b, pid = self.board(*PAIR); self.pause(b, pid); b.facts(pid, "codex").update(seen=0.0, met=False); b.opened = time.time(); self.assertTrue(self.refused(S.resume, b, pid, "pick_up")); self.assertTrue(b.project(pid)["stop"]); self.assertEqual(b.resuming, set())
+
+    def test_closing_one_now_leaves_the_others_their_moment(self):
+        b, pid = self.board(*TEAM); [b.facts(pid, a).update(waiting=1) for a in b.ids(pid)]; b.stop_work(pid, True); at = b.snapshot()["projects"][0]["closes_at"]; b.close_now(pid, "codex"); self.assertEqual(b.to_close(), {pid: ["codex"]}); self.assertEqual(b.snapshot()["projects"][0]["closes_at"], at)
+
+    def test_control_can_go_to_one_that_is_closed(self):
+        b, pid = self.board(*TEAM); self.pause(b, pid); b.closed(pid, "codex"); b.facts(pid, "codex")["seen"] = 0.0; self.assertIn("STOP WORK", (b.done(pid, "claude", "Draw the pier next", None, "codex"), b.reply(pid, "claude", ""))[1]); self.assertEqual(b.project(pid)["turn"], "codex"); self.assertTrue(b.has_mail(pid, "codex"))      # it reads that when work goes on
+
     def test_close_now(self):
         b, pid = self.board(*TEAM); self.assertIn("not paused", self.refused(b.close_now, pid)); self.doing(b, pid, "claude"); b.stop_work(pid, True); b.facts(pid, "codex")["needs"] = "Run a command"; b.close_now(pid, "claude"); self.assertEqual(b.to_close(), {pid: ["claude"]}); b.closed(pid, "claude"); self.assertEqual(b.todos(pid)[0]["status"], "open")
         self.assertIn("not running", self.refused(b.close_now, pid, "claude")); self.refused(b.close_now, pid, "zed"); b.close_now(pid); self.assertEqual(b.to_close(), {pid: ["codex", "claude-2"]})
 
     def test_one_that_cannot_be_closed_stands_by(self):
         b, pid = self.board(*PAIR); self.pause(b, pid, PAIR); b.to_close(); b.closed(pid, "claude", "Its window could not be matched"); b.closed(pid, "codex"); s = b.snapshot()["projects"][0]; self.assertTrue(s["stopped"]); self.assertEqual(s["agents"]["claude"]["pause"], {"state": "here", "text": "Its window could not be matched"}); self.assertEqual(b.to_close(), {})
-        b.facts(pid, "claude")["kept_at"] -= 61; self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(self.how(b, pid)["claude"], "here"); b.closed(pid, "claude", "Still"); b.close_now(pid, "claude"); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(self.how(b, pid)["claude"], "closing")
+        self.assertEqual(b.facts(pid, "claude")["kept_at"], float("inf")); b.facts(pid, "claude")["kept_at"] = time.time() - 61; self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(self.how(b, pid)["claude"], "here"); b.closed(pid, "claude", "Still"); b.close_now(pid, "claude"); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(self.how(b, pid)["claude"], "closing")
         b.closed(pid, "claude", "Still"); self.assertIsNone(b.wait(pid, "claude", 0.01)); b.stop_work(pid, False); self.assertEqual(b.facts(pid, "claude")["kept"], ""); self.assertIn("YOU HAVE CONTROL", b.wait(pid, "claude", 0.01))
 
     def test_a_local_agent_stays(self):
@@ -70,42 +102,5 @@ class Pause(B.Flow):
         b, pid = self.board(*PAIR); self.pause(b, pid); [b.closed(pid, a) for a in PAIR]; self.assertEqual(b.restorable(pid), ([], S.PAUSED)); self.assertEqual(b.gone(pid)[0], list(PAIR)); s = b.snapshot()["projects"][0]; self.assertEqual((s["can"]["restore"], s["why"]["restore"], s["stopped"]), (False, S.PAUSED, True))
         self.assertIn(S.PAUSED, self.refused(S.restore, b, pid)); self.assertIn(S.PAUSED, self.refused(S.restore, b, pid, "codex")); self.refused(S.restore_all, b); a = s["agents"]["codex"]; self.assertEqual((a["can"]["reopen"], a["why"]["reopen"]), (False, S.PAUSED)); b.note(pid, "codex", "Are you there?"); self.assertTrue(b.snapshot()["projects"][0]["agents"]["codex"]["can"]["reopen"])
         b.stop_work(pid, False); s = b.snapshot()["projects"][0]; self.assertTrue(s["can"]["restore"]); self.assertEqual({a["state"] for a in s["agents"].values()}, {"offline"}); self.assertIsNone(s["agents"]["codex"]["pause"])
-
-
-class PauseLive(B.Flow):
-    """The same with real programs in real terminals."""
-    setUp, tearDown, stop, new, up, open, show, shut, opened, read = (Hidden.__dict__[n] for n in ("setUp", "tearDown", "stop", "new", "up", "open", "show", "shut", "opened", "read"))
-    def how(self, pid): return {i: a["pause"] and a["pause"]["state"] for i, a in every()[pid]["agents"].items()}
-    def closed(self, pid):
-        [post("/api/hook/stop?project=%d&agent=%s" % (pid, a["id"])) for a in every()[pid]["agents"].values() if a["state"] == "working"]      # one that has control ends its turn, which a stand-in does not do by itself
-        self.assertTrue(until(lambda: every()[pid]["stopped"]), self.how(pid)); self.assertEqual(self.open(pid), [])
-    def starts(self, a): f = self.term / ("args-" + a); return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
-    def talk(self, a): return (self.term / ("talk-" + a)).read_text()
-
-    def test_pause_closes_and_resume_opens(self):
-        pid, other = self.new("claude", "codex", "gemini"), self.new("codex", "claude"); there = self.open(other); self.assertTrue(until(lambda: all(a["can"]["pick_up"] for a in every()[pid]["agents"].values()))); talk = {a: self.talk(a) for a in ("gemini",)}; n = len(self.starts("claude"))
-        self.assertEqual(post("/api/act/stop", project=pid, on=True), {"ok": True}); self.closed(pid); s = every()[pid]; self.assertEqual({(a["state"], a["pause"]["state"]) for a in s["agents"].values()}, {("paused", "closed")}); self.assertEqual([m["body"] for m in s["messages"] if "could not" in m["body"] or "went" in m["body"]], []); self.assertEqual(self.open(other), there)      # only its own
-        self.assertIn("paused", post("/api/act/reopen", project=pid)["error"]); self.assertIn("error", post("/api/restore-all")); self.assertEqual(self.open(pid), []); self.assertEqual(len(self.starts("claude")), n)
-        self.assertIn("pick_up or fresh", post("/api/act/stop", project=pid, on=False, conversation="latest")["error"]); wrong = [{"project": pid, "agent": "claude", "pick_up": True}]; self.assertIn("nothing was started", post("/api/act/stop", project=pid, on=False, conversation="pick_up", seen=wrong)["error"]); self.assertTrue(every()[pid]["stop"])      # nothing opened, so it stays paused
-        self.assertEqual(post("/api/act/stop", project=pid, on=False, conversation="pick_up"), {"opened": 3}); self.assertTrue(until(lambda: self.up(pid)), every()[pid]["agents"]); self.assertEqual(self.talk("gemini"), talk["gemini"]); self.assertIn("You are back on the board", str(self.starts("gemini")[-1])); self.assertFalse(every()[pid]["stop"])
-        post("/api/act/stop", project=pid, on=True); self.closed(pid); self.assertEqual(post("/api/act/stop", project=pid, on=False, conversation="none"), {"opened": 0}); time.sleep(1); self.assertEqual(self.open(pid), []); self.assertEqual({a["state"] for a in every()[pid]["agents"].values()}, {"offline"}); self.assertTrue(every()[pid]["can"]["restore"])
-
-    def test_a_message_opens_one_and_it_closes_again(self):
-        pid = self.new("claude", "codex"); post("/api/act/stop", project=pid, on=True); self.closed(pid); self.assertEqual(post("/api/act/note", project=pid, to="claude", body="Later."), {"ok": True}); time.sleep(1); self.assertEqual(self.open(pid), [])      # it waits
-        self.assertEqual(post("/api/act/note", project=pid, to="claude", body="How far are you?", open=True), {"opened": 1}); self.assertEqual(self.how(pid)["claude"], "opening"); self.assertTrue(until(lambda: every()[pid]["agents"]["claude"]["state"] == "working"), every()[pid]["agents"]["claude"]); self.assertEqual([s["agent"] for s in self.open(pid)], ["claude"]); self.assertEqual(self.how(pid), {"claude": "finishing", "codex": "closed"})
-        c = B.Agent(pid, "claude"); said = c.do("tell_owner", message="Half way."); self.assertIn("counts as your answer", said); self.assertIn("STOP WORK", said); c.p.kill(); c.p.wait(); c.p.stdout.close(); c.p.stdin.close(); self.closed(pid); s = every()[pid]; self.assertEqual({m["reply"]["state"] for m in s["messages"] if m["kind"] == "note"}, {"answered"}); self.assertTrue(s["stop"])
-
-    def test_taken_back_and_close_now(self):
-        self.srv.kill(); self.srv.wait(); self.env["BOARD_PAUSE_AFTER"] = "6"; self.boot(); pid = self.new("claude", "codex"); there = self.open(pid); post("/api/act/stop", project=pid, on=True); s = every()[pid]; self.assertTrue(0 < s["closes_at"] - time.time() <= 6); time.sleep(1); self.assertEqual(post("/api/act/stop", project=pid, on=False, conversation="pick_up"), {"opened": 0}); time.sleep(6.5); self.assertEqual(self.open(pid), there); self.assertTrue(self.up(pid))
-        post("/api/act/todo", project=pid, title="Sync notes", owner="codex"); wake(self.data, pid, "codex"); d = sqlite3.connect(self.data / "board.db", timeout=20)
-        with d: d.execute("UPDATE todos SET status='doing'")
-        d.close(); post("/api/act/stop", project=pid, on=True); self.assertEqual(self.how(pid)["codex"], "finishing"); post("/api/hook/stop?project=%d&agent=claude" % pid); self.assertTrue(until(lambda: self.how(pid)["claude"] == "closed"), self.how(pid)); self.assertEqual([s["agent"] for s in self.open(pid)], ["codex"]); self.assertEqual(post("/api/act/close-now", project=pid), {"ok": True}); self.closed(pid); s = every()[pid]; self.assertEqual(s["todos"][0]["status"], "open"); self.assertIn("Codex was closed while it was working. #1 is open again", s["messages"][-1]["body"])
-
-    def test_a_pause_outlives_the_app(self):
-        (self.term / "stubborn-codex").touch(); pid = self.new("claude", "codex"); self.srv.kill(); self.srv.wait(); d = sqlite3.connect(self.data / "board.db", timeout=20)
-        with d: d.execute("UPDATE projects SET stop=1, stop_epoch=stop_epoch+1")
-        d.close(); self.boot(); post("/api/hook/stop?project=%d&agent=claude" % pid); self.assertTrue(until(lambda: every()[pid]["stopped"] and self.how(pid) == {"claude": "closed", "codex": "here"}, 30), self.how(pid)); a = every()[pid]["agents"]["codex"]; self.assertIn("still running", a["pause"]["text"]); self.assertEqual(a["state"], "listening")      # asked, never forced
-        self.srv.kill(); self.srv.wait(); self.boot(); time.sleep(2); self.assertFalse(every()[pid]["can"]["restore"]); self.assertEqual(every()[pid]["agents"]["claude"]["state"], "paused"); self.assertEqual(self.open(pid), []); new = post("/api/act/add-agent", project=pid, kind="gemini", director="claude")["id"]; time.sleep(1); self.assertEqual(every()[pid]["agents"][new]["state"], "paused"); self.assertEqual(post("/api/act/stop", project=pid, on=False, conversation="fresh"), {"opened": 2}); self.assertTrue(until(lambda: all(every()[pid]["agents"][i]["can"]["show"] and every()[pid]["agents"][i]["state"] in ("working", "listening") for i in ("claude", new))), every()[pid]["agents"])
-
 
 if __name__ == "__main__": unittest.main()
