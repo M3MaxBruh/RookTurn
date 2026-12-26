@@ -119,7 +119,7 @@ class Closing(B.Flow):
         pid = self.new("claude", "codex"); p = self.plan(pid); r = self.remove(pid, close=True, token=p["token"]); self.assertTrue(r["removed"], why(r))
         self.assertIn("no longer on the board", self.plan(pid)["error"]); self.assertIn("no longer on the board", self.remove(pid)["error"])
         pid = self.new("claude", "codex"); [(self.term / ("quit-" + a)).touch() for a in ("claude", "codex")]
-        self.assertTrue(until(lambda: self.plan(pid)["can"]["remove"], 8)); self.assertTrue(self.remove(pid)["removed"]); self.assertEqual(self.windows(), 2)      # windows stay unless he asks
+        self.assertTrue(until(lambda: self.plan(pid)["can"]["remove"], 45)); self.assertTrue(self.remove(pid)["removed"]); self.assertEqual(self.windows(), 2)      # on a busy Mac their goodbye can get lost, and the board notices after 25 seconds. Windows stay unless he asks
 
     def test_starting_and_unknown(self):
         env = self.env; self.srv.kill(); self.srv.wait(); self.env = dict(env, BOARD_NO_TERMINAL="1"); self.boot()

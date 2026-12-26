@@ -67,7 +67,8 @@ class Hidden(B.Flow):
     def test_codex_is_told_that_the_owner_wrote(self):
         """In its hidden terminal, while it works, and only where one types to it. A question that is on the screen gets no key at all."""
         (self.term / "box-codex").touch(); ask, keys = self.term / "asks-codex", self.term / "keys-codex"; pid = self.new("claude", "codex"); typed = self.term / "typed-codex"; said = lambda: typed.read_text() if typed.exists() else ""; state = lambda: every()[pid]["messages"][-1]["reply"]["state"]
-        ask.write_text("Model limits reached. Go on with a smaller model?\n› Yes, switch\n  No\n"); [post("/api/act/stop", project=pid, on=on) for on in (True, False)]; self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "working"))      # it took its call to the board back and works
+        ask.write_text("Model limits reached. Go on with a smaller model?\n› Yes, switch\n  No\n"); mode = lambda: every()[pid]["agents"]["codex"]["state"]
+        post("/api/act/stop", project=pid, on=True); self.assertTrue(until(lambda: mode() != "listening")); post("/api/act/stop", project=pid, on=False); self.assertTrue(until(lambda: mode() == "working"), mode())      # its call to the board has come back, and it works
         post("/api/act/note", project=pid, to="codex", body="How far are you?"); num = every()[pid]["messages"][-1]["id"]; time.sleep(3); self.assertEqual((said(), keys.read_bytes()), ("", b"")); ask.unlink()
         self.assertTrue(until(lambda: "(M%d)" % num in said())); self.assertRegex(said(), r"^The owner wrote to you on the board \(M%d\)\. .*just go on\.\n$" % num); self.assertNotIn("How far", said()); time.sleep(1.5); self.assertEqual((said().count("\n"), state()), (1, "waiting"))
 

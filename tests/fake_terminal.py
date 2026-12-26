@@ -119,6 +119,7 @@ elif what == "agent":
             while True:
                 os.write(1, ("\x1b[H\x1b[2J• Working\r\n" + (ask.read_text().replace("\n", "\r\n") if ask.exists() else "%s\r\n› %s\r\n%s\r\n  gpt" % (line, text or "Ask Codex to do anything", line))).encode()); key = b""
                 if select.select([0], [], [], 0.1)[0]: key = os.read(0, 4096)
+                while key.startswith(b"\x1b[200~") and not key.endswith(b"\x1b[201~"): key += os.read(0, 4096)      # a paste can come in pieces
                 with open(home / ("keys-" + me), "ab") as f: f.write(key)
                 if ask.exists(): continue
                 if key.startswith(b"\x1b[200~"): text += key[6:-6].decode()
