@@ -22,6 +22,11 @@ def until(test, seconds=20):
         time.sleep(0.1)
     return False
 
+def settled():
+    """Nobody is still starting, or it would outlive the test: the sweep cannot see it yet. Not for ever, and not if the board is gone."""
+    try: until(lambda: not any(a["state"] == "starting" for p in every().values() for a in p["agents"].values()), 6)
+    except (OSError, ValueError, KeyError): pass
+
 def sweep(tmp):
     """End every stand-in of one test. By ps, which has the whole command of those that outlived their window, too."""
     for p in terminals.listed_by_ps().values():
@@ -56,7 +61,7 @@ class Closing(B.Flow):
         self.boot()
     def tearDown(self): pass
     def stop(self):
-        self.srv.kill(); self.srv.wait()
+        settled(); self.srv.kill(); self.srv.wait()
         for pid in range(1, 9):
             procs = terminals.processes()
             for s in terminals.find(self.data / "launch", pid, procs):

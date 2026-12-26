@@ -5,7 +5,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
 import test_board as B
 from test_board import post
-from test_terminals import every, until, sweep, tried, wake, why, FAKE
+from test_terminals import every, until, settled, sweep, tried, wake, why, FAKE
 import shell, terminals
 
 class Hidden(B.Flow):
@@ -16,7 +16,7 @@ class Hidden(B.Flow):
         self.env.update(BOARD_PORT=str(B.PORT), BOARD_DATA=str(self.data), BOARD_NO_LOCAL_AGENTS="1", BOARD_HOME=h, HOME=h, ZDOTDIR=h, BOARD_SETTLE="1", BOARD_OPEN=str(self.term / "note"), BOARD_OSASCRIPT="/usr/bin/false", BOARD_CLOSE_WAIT="3,1"); self.boot()
     def tearDown(self): pass
     def stop(self):
-        self.srv.kill(); self.srv.wait()
+        settled(); self.srv.kill(); self.srv.wait()
         sweep(self.tmp)      # their keepers end by themselves
         shutil.rmtree(self.tmp, ignore_errors=True)
     def new(self, *kinds, wait=True):
