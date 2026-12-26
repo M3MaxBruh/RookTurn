@@ -58,8 +58,9 @@ AFRESH = "You are closed then and start again with an empty context. What is onl
 INTO_VAULT = AFRESH.replace("the To Do's result or the project's files", "the vault, %s")
 NEW_VAULT = "The owner created a vault for this project. AGENTS.md has this about it now:\n\n"
 REFRESHING = "The agents are being refreshed. They come back by themselves."
-FILL = ("The owner wants the vault filled with what this project has taught so far. Look through the board (status with show and \"messages\", \"todos\" or \"owner\"), the project's own notes and files, and what you know from this conversation. "
-        "Write what a fresh agent needs, not a history: what the project is and how it is built, how things are done here, what the owner wants, decisions and why, what didn't work. Check it against the files, and leave out what is no longer true.")
+TAUGHT = "the vault with what this project has taught so far"
+FILL = ("How to fill it: look through the board (status with show and \"messages\", \"todos\" or \"owner\"), the project's own notes and files, and what you know from this conversation. "
+        "Write what a fresh agent needs, not a history. That is what the project is and how it is built, how things are done here, what the owner wants, decisions and why, what didn't work. Check it against the files, and leave out what is no longer true.")
 NO_VAULT = "The folder %s is no longer in the project's folder. Put it back under that name, or create a new vault."
 QUITTING = "The app is quitting and ending its agents."
 RESERVED = {"owner", "board", "you", "everyone"}      # names the page and the messages already use
@@ -1193,7 +1194,7 @@ class Board:
             self.run("UPDATE todos SET status='doing', started=?, finished=NULL WHERE id=?", time.time(), t["id"])
         self.changed()
         spare = self.director(pid) == agent and t["created_by"] != "owner" and any(a["id"] != agent and a["kind"] != "local" and not self.reachable(pid, a["id"]) for a in self.team(pid))      # a local model may not be able to do it. What the owner gave to the director is for the director
-        return "Started #%d %s. The owner can see you are on it." % (num, t["title"]) + ("\n" + YOU_DIRECT if spare else "")
+        return "Started #%d %s. The owner can see you are on it." % (num, t["title"]) + ("\n" + YOU_DIRECT if spare else "") + ("\n" + FILL if t["created_by"] == "owner" and TAUGHT in t["title"] else "")      # here, so that it reaches whoever does it, also after a refresh
 
     def finish_todo(self, pid, agent, num, note=""):
         t = self.todo(pid, num)
@@ -2654,13 +2655,11 @@ def add_vault(board, pid):
         who = board.answers_for(pid)
         fill = not vault.has_notes(p["path"], name)      # one from an earlier time knows something already
         for a in board.team(pid):
-            text = [] if a["kind"] == "local" else [NEW_VAULT + vault.about(name)]      # a local model reads that at each turn
-            text += [FILL] if fill and (not boss or a["id"] == who) else []
-            board.run("DELETE FROM inbox WHERE project=? AND agent=? AND delivered=0 AND (body LIKE ? OR body=?)", pid, a["id"], NEW_VAULT + "%", FILL)      # only the newest counts
-            if text:
-                board.post(pid, a["id"], "\n\n".join(text), wakes=False)
+            if a["kind"] != "local":      # a local model reads it at each turn
+                board.run("DELETE FROM inbox WHERE project=? AND agent=? AND delivered=0 AND body LIKE ?", pid, a["id"], NEW_VAULT + "%")      # only the newest counts
+                board.post(pid, a["id"], NEW_VAULT + vault.about(name), wakes=False)
         if fill:
-            job = "Fill the vault with what this project has taught so far" if boss else "Agree with %s which of you fills the vault with what this project has taught so far. Then do it, or give this To Do to the other one with edit_todo" % board.name(pid, board.partner(pid, who))
+            job = "Fill %s" % TAUGHT if boss else "Agree with %s which of you fills %s. Then do it, or give this To Do to the other one with edit_todo" % (board.name(pid, board.partner(pid, who)), TAUGHT)
             board.add_todos(pid, "owner", [{"title": job, "owner": who}])
             todo = board.one("SELECT MAX(num) n FROM todos WHERE project=?", pid)["n"]
         board.run("COMMIT")
