@@ -47,12 +47,26 @@ class Vault(unittest.TestCase):
         b, pid, d = self.new("Harbor #1 [new]` & 'co' {{GOAL}} @[x]"); name = b.project(pid)["vault"]; self.assertTrue((d / name / "Start here.md").is_file()); t = self.says(d); self.assertEqual(t.count("Map the harbor"), 1); self.assertIn("`%s`" % name, t); self.assertTrue(S.already_loaded(str(d), "gemini"))
 
     def test_later(self):
-        b, pid, d = self.new(notes=False); (d / "AGENTS.md").write_text("# Mine\n\n" + self.says(d), encoding="utf-8"); b.enroll(pid, {"kind": "omlx", "provider": "omlx", "provider_type": "omlx", "model": "m", "effort": None, "label": "Local"}); [b.drain(pid, a) for a in b.ids(pid)]; b.version = 1
-        self.assertEqual(S.add_vault(b, pid), {"name": "Harbor Notes Vault", "new": True}); self.assertGreater(b.version, 1); t = self.says(d); self.assertTrue(t.startswith("# Mine\n\n")); self.assertIn("## The vault", t); self.assertFalse(any(b.has_mail(pid, a) for a in b.ids(pid)))      # nobody is woken
-        for a in ("claude", "codex"): self.assertIn("The owner created a vault for this project.", str(b.drain(pid, a)))
-        self.assertNotIn("vault", str(b.drain(pid, "local-1"))); self.assertIn("created a vault", b.q("SELECT * FROM messages")[-1]["body"]); agent = local_agent.LocalAgent.__new__(local_agent.LocalAgent); agent.b, agent.pid, agent.id = b, pid, "local-1"; said = agent.rules(local_agent.Files(str(d)), None)
+        b, pid, d = self.new(notes=False); (d / "AGENTS.md").write_text("# Mine\n\n" + self.says(d), encoding="utf-8"); b.enroll(pid, {"kind": "local", "provider": "omlx", "provider_type": "omlx", "model": "m", "effort": None, "label": "Local"}); b.appoint(pid, "claude"); self.assertEqual(b.ids(pid)[2], "local-1"); [b.drain(pid, a) for a in b.ids(pid)]; b.version = 1
+        self.assertEqual(S.add_vault(b, pid), {"name": "Harbor Notes Vault", "new": True, "todo": 1}); self.assertGreater(b.version, 1); t = self.says(d); self.assertTrue(t.startswith("# Mine\n\n")); self.assertIn("## The vault", t); said = {a: str(b.drain(pid, a)) for a in b.ids(pid)}
+        for a in ("claude", "codex"): self.assertIn("The owner created a vault for this project.", said[a])
+        self.assertNotIn("## The vault", said["local-1"]); self.assertIn("created a vault", b.q("SELECT * FROM messages")[-1]["body"]); agent = local_agent.LocalAgent.__new__(local_agent.LocalAgent); agent.b, agent.pid, agent.id = b, pid, "local-1"; said = agent.rules(local_agent.Files(str(d)), None)
         self.assertEqual((said.count("## The vault"), "# Mine" in said), (1, True))      # a local model gets it with its instructions
         self.assertEqual(self.says(d), t); S.write_agents_md(str(d), "Map the harbor", b.owner(), b.rules(), b.vault(b.project(pid))); self.assertEqual(self.says(d), t)      # and it stays with the next start
+
+    def test_the_agents_fill_it(self):
+        extra = {"kind": "gemini", "provider": None, "provider_type": None, "model": None, "effort": None, "label": None}
+        for team, turn in ((False, "codex"), (True, "codex"), (True, "open"), (False, "open")):
+            b, pid, d = self.new("P %s %s" % (team, turn), notes=False); team and (b.enroll(pid, extra), b.appoint(pid, "claude")); b.run("UPDATE projects SET phase='working', turn=? WHERE id=?", turn, pid); [b.facts(pid, a).update(seen=S.time.time(), met=True, launched=0.0) for a in b.ids(pid)]; [b.drain(pid, a) for a in b.ids(pid)]
+            r = S.add_vault(b, pid); t = b.q("SELECT * FROM todos WHERE project=?", pid); who = "claude" if team or turn == "open" else "codex"; self.assertEqual([(x["num"], x["owner"], x["status"], x["created_by"]) for x in t], [(r["todo"], who, "open", "owner")]); self.assertEqual([a for a in b.ids(pid) if b.has_mail(pid, a)], [who])      # one is woken
+            self.assertEqual(t[0]["title"].startswith("Agree with "), not team); told = {a: str(b.drain(pid, a)) for a in b.ids(pid)}; self.assertEqual({a for a in told if "filled with what this project has taught" in told[a]}, {"claude"} if team else {"claude", "codex"}); self.assertIn("#1 is to fill it", b.q("SELECT * FROM messages")[-1]["body"])
+            b.run("UPDATE projects SET turn=? WHERE id=?", who, pid); self.assertNotIn(S.YOU_DIRECT, b.start_todo(pid, who, 1))      # the owner wants the director to do this one
+            if team: b.add_todos(pid, who, ["More"]); b.edit_todo(pid, who, 1, status="open"); self.assertIn(S.YOU_DIRECT, b.start_todo(pid, who, 2))
+            else: b.edit_todo(pid, who, 1, status="open"); b.edit_todo(pid, who, 1, owner=b.partner(pid, who)); self.assertEqual(b.todos(pid, b.partner(pid, who), "open")[0]["num"], 1)
+
+    def test_one_with_notes_is_not_filled_again(self):
+        b, pid, d = self.new(notes=False); v = d / "Harbor Notes Vault"; v.mkdir(); (v / "Start here.md").write_text("# Old"); (v / "Tides.md").write_text("x"); [b.drain(pid, a) for a in b.ids(pid)]; self.assertEqual(S.add_vault(b, pid), {"name": "Harbor Notes Vault", "new": False, "todo": None}); self.assertEqual(b.todos(pid), []); self.assertNotIn("filled with", str(b.drain(pid, "claude"))); self.assertFalse(b.has_mail(pid, "codex"))
+        b, pid, d = self.new("Paused", notes=False); b.run("UPDATE projects SET phase='working', turn='open'"); b.stop_work(pid, True); S.add_vault(b, pid); self.assertIsNone(b.wake_reason(b.project(pid), "claude")); b, pid, d = self.new("Fresh"); self.assertEqual(b.todos(pid), [])      # a pause stays one, and a project that starts with a vault has nothing to fill in yet
 
     # ---------- what was there before
     def test_a_folder_that_was_there(self):
@@ -69,7 +83,7 @@ class Vault(unittest.TestCase):
         b, pid, d = self.new(); v = d / "Harbor Notes Vault"; away = Path(self.tmp) / "away"; v.rename(away)
         for put in (lambda: None, lambda: v.symlink_to(away)):
             put(); notes, can, why = self.view(b, pid); self.assertEqual((notes["there"], can["vault"], can["open_vault"]), (False, True, False)); self.assertIn("no longer in the project's folder", why["open_vault"]); self.assertIn("no longer", self.refused(S.open_vault, b.project(pid))); self.assertEqual(b.vault(b.project(pid)), "")
-        S.write_agents_md(str(d), "", "", "", b.vault(b.project(pid))); self.assertNotIn("## The vault", self.says(d)); self.assertEqual(S.add_vault(b, pid), {"name": "Harbor Notes Vault 2", "new": True}); self.assertEqual(len(self.files(away)), 3)
+        S.write_agents_md(str(d), "", "", "", b.vault(b.project(pid))); self.assertNotIn("## The vault", self.says(d)); self.assertEqual(S.add_vault(b, pid), {"name": "Harbor Notes Vault 2", "new": True, "todo": 1}); v.unlink(); (d / "Harbor Notes Vault 2").rename(d / "Moved"); S.add_vault(b, pid); self.assertEqual(str(b.drain(pid, "codex")).count("## The vault"), 1); self.assertEqual(len(self.files(away)), 3)
 
     # ---------- nothing half done
     @unittest.skipIf(os.geteuid() == 0, "root may write anywhere")

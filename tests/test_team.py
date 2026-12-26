@@ -221,7 +221,7 @@ class Team(B.Flow):
     @unittest.skipUnless(DOCS.exists(), "the sample is not shipped with the app")
     def test_a_vault_through_the_page(self):
         d = Path(self.tmp) / "Harbor"; d.mkdir(); two = [{"kind": "claude"}, {"kind": "codex"}]; r = post("/api/projects", path=str(d), agents=two, vault=True); self.pid = r["id"]; self.assertEqual(state()["vault"]["name"], "Harbor Vault"); self.assertTrue((d / "Harbor Vault/Start here.md").is_file()); self.assertIn("has a vault", self.act("vault")["error"])
-        s = self.new("claude", "codex", connect=False); self.assertIsNone(s["vault"]); self.assertIn("no vault yet", self.act("open-vault")["error"]); r = self.act("vault"); self.assertEqual((r["new"], state()["vault"]["there"]), (True, True)); self.assertTrue((self.dirs[self.pid] / r["name"]).is_dir())
+        s = self.new("claude", "codex", connect=False); self.assertIsNone(s["vault"]); self.assertIn("no vault yet", self.act("open-vault")["error"]); r = self.act("vault"); self.assertEqual((r["new"], r["todo"], state()["vault"]["there"], state()["todos"][0]["owner"]), (True, 1, True, "claude")); self.assertTrue((self.dirs[self.pid] / r["name"]).is_dir())
         self.assertEqual(self.act("open-vault", **{"in": "finder"}), {"opened": "finder", "path": os.path.realpath(self.dirs[self.pid] / r["name"])})
 
     def test_state_matches_the_sample(self):

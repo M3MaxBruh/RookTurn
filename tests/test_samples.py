@@ -87,7 +87,7 @@ class Samples(unittest.TestCase):
             if ok: self.assertEqual(go("open-vault"), {"opened": opens, "path": p["path"] + "/Harbor Notes Vault"}); self.assertEqual(go("open-vault", **{"in": "finder"})["opened"], "finder"); self.assertRaises(preview.Refused, go, "vault")
             else: self.assertRaises(preview.Refused, go, "open-vault")
             if name == "vault-fails": self.assertRaisesRegex(preview.Refused, "could not be created", go, "vault"); self.assertIsNone(p["vault"])
-            elif not ok: self.assertEqual(go("vault"), {"name": "Harbor Notes Vault", "new": True}); self.assertTrue(p["can"]["open_vault"])
+            elif not ok: r = go("vault"); self.assertEqual((r["name"], r["new"], p["todos"][-1]["num"], p["todos"][-1]["owner"]), ("Harbor Notes Vault", True, r["todo"], "claude")); self.assertTrue(p["can"]["open_vault"])
         import vault, server; self.assertEqual(samples.NO_VAULT, server.NO_VAULT); self.assertEqual(vault.name_for("Tide <Tables> & Charts"), "Tide Tables & Charts Vault"); s = preview.Sample("nothing", True); s.post("/api/projects", {"vault": True}); self.assertEqual(s.state["projects"][0]["vault"]["name"], "Tide Tables & Charts Vault")
 
     def test_what_the_preview_answers(self):

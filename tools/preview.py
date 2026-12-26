@@ -331,7 +331,10 @@ class Sample:
                 raise Refused(NOT_ALLOWED)
             samples.give_vault(p)
             self.changed()
-            return {"name": p["vault"]["name"], "new": True}
+            num = max([t["num"] for t in p["todos"]] or [0]) + 1
+            who = p["director"] or (p["turn"] if p["turn"] in p["roster"] else p["roster"][0])
+            p["todos"].append({**p["todos"][0], "id": 900 + num, "num": num, "owner": who, "status": "open", "note": "", "title": "Fill the vault with what this project has taught so far" if p["director"] else "Agree with the other agent which of you fills the vault with what this project has taught so far"})
+            return {"name": p["vault"]["name"], "new": True, "todo": num}
         elif path == "/api/act/close-now":
             p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
             if not p["stop"]:

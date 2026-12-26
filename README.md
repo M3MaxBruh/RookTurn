@@ -181,7 +181,7 @@ Long conversations fill up an agent’s context and use more of your plan. **Ref
 
 A vault is a folder of notes inside the project's own folder. Agents look there before they search the internet, and before they hand over they write down what the next one needs: a decision and why, how something works, what didn't work. An agent that starts with an empty context then knows its way much sooner.
 
-Tick **Create a vault for this project** when you create one, or choose **Create a vault** in the project's three-dots menu later. **Open vault** shows it in Obsidian if you have it, or in Finder. The first time, choose **Open folder as vault** in Obsidian and pick the folder.
+Tick **Create a vault for this project** when you create one, or choose **Add a vault to this project** in the project's **⋯** menu later. Then the agents fill it with what the project has taught so far, which uses some of your plan. With a director, that's the director's To Do; in a pair, the two agree on who does it. **Open vault** shows it in Obsidian if you have it, or in Finder. The first time, choose **Open folder as vault** in Obsidian and pick the folder.
 
 The notes are ordinary Markdown files, and you can write some yourself. Git leaves the folder out; if you want the notes in Git, delete the hidden files `.gitignore` and `.ignore` in it. Removing the project from RookTurn leaves the vault where it is.
 

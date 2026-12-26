@@ -539,7 +539,7 @@ All of these take `project` (the project id) as well.
 | `/api/act/edit-todo` | `num`, and any of `owner`, `title`, `status` (`open` or `dropped`) | refused once the To Do is in progress or finished |
 | `/api/act/stop` | `on`; to resume also `conversation` and `seen` | Pause work and Resume work. See Pausing work |
 | `/api/act/refresh` | | Refresh all agents: each starts again with an empty context. For as long as `can.refresh` is true, otherwise `why.refresh` says why not. See Pausing work |
-| `/api/act/vault` | | Create a vault for this project, as long as `can.vault` is true. See The vault |
+| `/api/act/vault` | | Add a vault to this project, and have the agents fill it, as long as `can.vault` is true. See The vault |
 | `/api/act/open-vault` | `in`: `finder` optional | Open vault, as long as `can.open_vault` is true. See The vault |
 | `/api/act/close-now` | `agent` optional | while work is paused: closes this agent, or all of them, without waiting until they are done |
 | `/api/act/decide` | `num`, `answer` | |
@@ -604,8 +604,11 @@ It can be opened in Obsidian, but needs nothing from it. The owner chooses it wh
 - `can.vault` and `can.open_vault`, with the reason in `why.vault` and `why.open_vault`, to show as it is.
 
 **Creating.** With a new project, send `vault: true`. The project, its AGENTS.md and the vault come together or not at all. Later it is `/api/act/vault`, at any time, also while agents work or work is paused. Both take a moment. The answer to `/api/act/vault` is
-`{"name": "Harbor Notes Vault", "new": true}`. `new` is false if the folder was there already, with its `Start here.md`: then it is used as it is. A folder of that name without that file is left alone, and the vault is called "Harbor Notes Vault 2". Nothing is ever overwritten.
-An error says why, and leaves nothing half done. An agent that is open already hears of a new vault with its next board call, and is not woken for it.
+`{"name": "Harbor Notes Vault", "new": true, "todo": 12}`. `new` is false if the folder was there already, with its `Start here.md`: then it is used as it is. A folder of that name without that file is left alone, and the vault is called "Harbor Notes Vault 2". Nothing is ever overwritten.
+An error says why, and leaves nothing half done. An agent that is open already hears of a new vault with its next board call.
+
+**Filling.** A vault that is added to a project later and has no notes yet gets a To Do from the owner, `todo` in the answer: to fill it with what the project has taught so far. With a director it is the director's. In a pair one of them gets it, to agree with the other on who does it.
+It wakes that agent, unless work is paused; then it waits. `todo` is `null` if the vault had notes already. A project that starts with a vault gets no such To Do: its agents write as they go. The page should say beforehand that the agents fill it, which uses some of the owner's plan.
 
 **Opening.** The answer to `/api/act/open-vault` is `{"opened": "obsidian", "path": "/Users/you/Projects/Harbor Notes/Harbor Notes Vault"}`, with the same three words as `opens`. After `obsidian_first`, Obsidian shows its list of vaults. The page then says what to do, once: choose
 "Open folder as vault" and pick the folder at `path`, which the page should let the owner copy. Obsidian then keeps a folder `.obsidian` in the vault, which is how the app knows. If the project was moved or copied since, Obsidian may not know the folder all the same, and the owner opens it there once more; so keep those steps within reach. `in: "finder"` always opens it in Finder.
