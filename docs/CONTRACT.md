@@ -608,7 +608,7 @@ It can be opened in Obsidian, but needs nothing from it. The owner chooses it wh
 An error says why, and leaves nothing half done. An agent that is open already hears of a new vault with its next board call, and is not woken for it.
 
 **Opening.** The answer to `/api/act/open-vault` is `{"opened": "obsidian", "path": "/Users/you/Projects/Harbor Notes/Harbor Notes Vault"}`, with the same three words as `opens`. After `obsidian_first`, Obsidian shows its list of vaults. The page then says what to do, once: choose
-"Open folder as vault" and pick the folder at `path`, which the page should let the owner copy. Obsidian then keeps a folder `.obsidian` in the vault, which is how the app knows. `in: "finder"` always opens it in Finder.
+"Open folder as vault" and pick the folder at `path`, which the page should let the owner copy. Obsidian then keeps a folder `.obsidian` in the vault, which is how the app knows. If the project was moved or copied since, Obsidian may not know the folder all the same, and the owner opens it there once more; so keep those steps within reach. `in: "finder"` always opens it in Finder.
 
 **What is in it.** `Start here.md`: the project's name and goal, how notes are kept, and the list of notes. Two hidden files keep it out of Git and let the agents' searches find it all the same. Whoever wants the notes in Git deletes both. Removing a project leaves the vault where it is.
 

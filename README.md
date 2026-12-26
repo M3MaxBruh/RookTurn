@@ -177,6 +177,14 @@ A closed agent uses nothing. You can still read the board, add To Dos and write 
 
 Long conversations fill up an agent’s context and use more of your plan. **Refresh all agents**, in the project’s **⋯** menu, gives the whole team a new start: every agent finishes its current To Do, closes and comes back by itself with an empty context. To Dos, messages and decisions stay on the board, and the agents read there what was done so far. What an agent only knew from its conversation is lost, so RookTurn asks once before it starts.
 
+### Give a project a vault
+
+A vault is a folder of notes inside the project's own folder. Agents look there before they search the internet, and before they hand over they write down what the next one needs: a decision and why, how something works, what didn't work. An agent that starts with an empty context then knows its way much sooner.
+
+Tick **Create a vault for this project** when you create one, or choose **Create a vault** in the project's three-dots menu later. **Open vault** shows it in Obsidian if you have it, or in Finder. The first time, choose **Open folder as vault** in Obsidian and pick the folder.
+
+The notes are ordinary Markdown files, and you can write some yourself. Git leaves the folder out; if you want the notes in Git, delete the hidden files `.gitignore` and `.ignore` in it. Removing the project from RookTurn leaves the vault where it is.
+
 ### Quit and reconnect
 
 Choose **Quit RookTurn** to end the agents in all projects and close their Terminal windows. If agents are running, RookTurn lists them and any work in progress. Choose **Cancel** to keep working, or **Quit and end agents** to continue. Pending approvals are denied. Interrupted To Dos reopen and may be partly finished.
