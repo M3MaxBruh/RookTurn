@@ -65,10 +65,11 @@ class Hidden(B.Flow):
         self.assertEqual([m["reply"]["state"] for m in every()[pid]["messages"] if m["kind"] == "note"], ["read"] * 3)
 
     def test_codex_is_told_that_the_owner_wrote(self):
-        """In its hidden terminal, while it works, and only where one types to it."""
-        pid = self.new("claude", "codex"); typed = self.term / "typed-codex"; said = lambda: typed.read_text() if typed.exists() else ""; [post("/api/act/stop", project=pid, on=on) for on in (True, False)]; self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "working"))      # it took its call to the board back and works
-        (self.term / "screen-codex").write_text("Allow this command?\n› 1. Yes\n  2. No\n"); post("/api/act/note", project=pid, to="codex", body="How far are you?"); num = every()[pid]["messages"][-1]["id"]; time.sleep(3); self.assertEqual(said(), "")
-        (self.term / "screen-codex").write_text("• Working\n› Ask Codex to do anything\n"); self.assertTrue(until(lambda: "(M%d)" % num in said())); self.assertIn("answer with tell_owner", said()); self.assertNotIn("How far", said()); time.sleep(2.5); self.assertEqual(said().count("(M%d)" % num), 1); self.assertEqual(every()[pid]["messages"][-1]["reply"]["state"], "waiting")
+        """In its hidden terminal, while it works, and only where one types to it. A question that is on the screen gets no key at all."""
+        (self.term / "box-codex").touch(); ask, keys = self.term / "asks-codex", self.term / "keys-codex"; pid = self.new("claude", "codex"); typed = self.term / "typed-codex"; said = lambda: typed.read_text() if typed.exists() else ""; state = lambda: every()[pid]["messages"][-1]["reply"]["state"]
+        ask.write_text("Model limits reached. Go on with a smaller model?\n› Yes, switch\n  No\n"); [post("/api/act/stop", project=pid, on=on) for on in (True, False)]; self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "working"))      # it took its call to the board back and works
+        post("/api/act/note", project=pid, to="codex", body="How far are you?"); num = every()[pid]["messages"][-1]["id"]; time.sleep(3); self.assertEqual((said(), keys.read_bytes()), ("", b"")); ask.unlink()
+        self.assertTrue(until(lambda: "(M%d)" % num in said())); self.assertRegex(said(), r"^The owner wrote to you on the board \(M%d\)\. .*just go on\.\n$" % num); self.assertNotIn("How far", said()); time.sleep(1.5); self.assertEqual((said().count("\n"), state()), (1, "waiting"))
 
     def test_picking_up_a_conversation(self):
         read = lambda what, a: (self.term / ("%s-%s" % (what, a))).read_text(); started = lambda a: json.loads(read("args", a).splitlines()[-1]); can = lambda pid: {i: (a["can"]["pick_up"], a["why"].get("pick_up", "")) for i, a in every()[pid]["agents"].items()}; kinds = ("claude", "codex", "gemini")

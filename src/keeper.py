@@ -186,7 +186,7 @@ class Keeper:
         elif d["do"] == "type":      # only while the question it answers is still on the screen
             self.read()
             now = squeeze("".join(self.screen.text()))
-            ok = all(squeeze(w) in now for w in d["while"])
+            ok = all(squeeze(w) in now for w in d["while"]) and ("box" not in d or typing_box(self.screen.text()) == squeeze("›" + d["box"]))
             if ok:
                 self.typed += d["keys"].encode()
             self.tell({"typed": d["id"], "ok": ok})
@@ -284,6 +284,15 @@ class Keeper:
             except OSError:
                 pass
             c.sock.close()
+
+
+def typing_box(lines):
+    """What stands in Codex's place to type, from its mark to the line below. A question has the mark at its options instead, and what was said earlier stands further up."""
+    at = max((i for i, x in enumerate(lines) if x.startswith("›")), default=None)
+    if at is None:
+        return None
+    end = next((i for i in range(at + 1, len(lines)) if len(lines[i].strip()) > 10 and set(lines[i].strip()) == {"─"}), None)
+    return squeeze("".join(lines[at:end])) if end else None
 
 
 def squeeze(text):

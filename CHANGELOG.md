@@ -2,6 +2,14 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.6.0
+
+- **Your messages reach an agent while it works**, right after the step it is on. Before, they waited until it next used the board. They also wake an agent that waits for its turn or for a report, and get through after Stop Work.
+- **Every message gets an answer.** An agent cannot hand over or open the board while you wait for one. If you write to everyone, the director answers, or in a pair the agent that has control.
+- You see on each of your messages whether it is waiting, read or answered.
+- If an agent still gives no answer after three reminders, it may go on, so that it cannot stop the others. The conversation tells you.
+- Tried with the real Claude Code, Codex and Grok, with stand-ins for their models. For Gemini it follows Google's documents and has not been tried with the real one.
+
 ## 0.5.0
 
 - **Models through OpenRouter can join a project**, with your own key. About 300 models of many companies, some of them free. You search by name or maker and see about what a small job costs before you add one. They run in the Codex tool, and ask in For you like Codex.
@@ -12,7 +20,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 
 ## 0.4.0
 
-- **Grok can join a project**, through SpaceXSI's Grok Build. It takes turns on the board like the others. What needs your permission appears in For you, and your Allow counts for that one action. It can pick up its earlier conversation, and you choose its model and effort.
+- **Grok can join a project**, through SpaceXSI's Grok Build. It collaborates on the board like the others. What needs your permission appears in For you, and your Allow counts for that one action. It can pick up its earlier conversation, and you choose its model and effort.
 - If Grok reaches a limit or its sign-in ends, a card in For you says so and tells you how to go on.
 - Grok has not been tried with a real account yet. The README says what has been tried.
 

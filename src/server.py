@@ -44,6 +44,7 @@ NAME = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "grok": "Grok"
 PLAN_TURNS = 3
 PLAN_CHARS = 200
 OPEN_GRACE = 30      # seconds the other agent gets first pick of an open board
+TOO_SOON = float(os.environ.get("BOARD_TOO_SOON", "1"))      # seconds after an agent was given a message in which nothing it says can be the answer yet
 REMINDERS = 3        # times an agent is told that the owner still waits for its answer, before it may go on without one
 NUDGES = 6           # reminders before the window says an agent has gone idle
 MAX_AGENTS = 8
@@ -334,7 +335,7 @@ class Board:
         return self.live.setdefault((pid, agent), {
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
-            "reminded": {}, "knocked": 0, "typed": 0, "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
+            "reminded": {}, "told_of": set(), "typed": 0, "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
             "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
@@ -813,7 +814,7 @@ class Board:
         mail = self.drain(pid, agent)
         self.learn(pid, agent, mail, knows)
         if self.owed(pid, agent):
-            lines.insert(0, self.owed_line(pid, agent) + ("" if p["turn"] == agent else " Read what you need for it, but without control you change no files and no To Dos. Then call wait again.") + "\n")
+            lines.insert(0, self.owed_line(pid, agent) + ("" if p["turn"] == agent or self.look_for(pid, agent) else " Then call wait again.") + "\n")
         if mail:
             lines += ["", "New for you:"] + ["- " + m for m in mail]
         short = bool(d) and d != agent and not full      # the director hands out the work, so a member needs only its own
@@ -1045,7 +1046,10 @@ class Board:
 
     def owed_line(self, pid, agent):
         rows = self.owed(pid, agent)
-        return "ANSWER THE OWNER FIRST: They wait for your answer to %s. Give it with tell_owner now, before you go on, even if it is one line." % self.quoted(rows)
+        more = [m for m in rows if clip_line(m["body"]) != " ".join(m["body"].split())]
+        return "ANSWER THE OWNER FIRST: They wait for your answer to %s. Give it with tell_owner now, before you go on, even if it is one line.%s%s" % (
+            self.quoted(rows), " status with show %s repeats it in full." % json.dumps(["M%d" % m["id"] for m in more]) if more else "",
+            "" if self.project(pid)["turn"] == agent else " You do not have control: read what you need for it, but change no files and no To Dos.")
 
     def take_notes(self, pid, agent):
         """What the owner wrote to an agent that is in the middle of its work, and that it has not been given yet. Empty: nothing."""
@@ -1057,7 +1061,7 @@ class Board:
         self.has_seen(r["message"] for r in rows)
         self.learn(pid, agent, [r["body"] for r in rows], self.facts(pid, agent)["knows"])
         self.changed()
-        return "\n\n".join(["New on the board, from the owner while you work:"] + [clip(r["body"], LIMITS["message"], "M%d" % r["message"]) for r in rows] + [self.owed_line(pid, agent) + " Then go on with what you were doing, unless they ask for something else."])
+        return "\n\n".join(["New on the board, from the owner while you work:"] + [clip(r["body"], LIMITS["message"], "M%d" % r["message"]) for r in rows] + [self.owed_line(pid, agent) + " Then go on with what you were doing%s." % (", unless they ask for something else" if self.project(pid)["turn"] == agent else "")])
 
     def remind(self, pid, agent):
         """It has the owner's message and goes on without an answer. After a few reminders it may, so that a weak model cannot stop everyone, and the owner sees it."""
@@ -1085,20 +1089,30 @@ class Board:
         due = []
         with self.cond:
             for (pid, agent), f in list(self.live.items()):
-                if f["waiting"] or f["collecting"] or f["needs"] or not self.connected(pid, agent) or not self.runs_hidden(pid, agent) or agent not in self.ids(pid):
+                if agent not in self.ids(pid) or not self.connected(pid, agent) or not self.runs_hidden(pid, agent):
                     continue
-                if catalog.TOOL.get(self.member(pid, agent)["kind"], self.member(pid, agent)["kind"]) != "codex" or self.approvals.of(pid, agent):
+                if catalog.TOOL.get(self.member(pid, agent)["kind"], self.member(pid, agent)["kind"]) != "codex" or f["needs"] or self.approvals.of(pid, agent):
                     continue
-                new = [m for m in self.owed(pid, agent, False) if m["id"] > f["knocked"] and m["created"] < time.time() - 0.3]      # it may be just calling the board
-                if new:
-                    due.append((pid, agent, new[-1]["id"], f["typed"]))
-        for pid, agent, num, typed in due:      # as a paste, which no question on the screen takes for an answer; and Enter only while this very text stands there
-            text = KNOCK % (num, num)
-            if typed == num or self.hidden.type(pid, agent, "\x1b[200~%s\x1b[201~" % text, [CODEX_READY]):
-                self.facts(pid, agent)["typed"] = num
+                new = [] if f["waiting"] or f["collecting"] else [m["id"] for m in self.owed(pid, agent, False) if m["id"] not in f["told_of"] and m["created"] < time.time() - 0.3]      # it may be just calling the board
+                if new or f["typed"]:
+                    due.append((pid, agent, f, new))
+        for pid, agent, f, new in due:      # as a paste, which no question on the screen takes for an answer; and Return only while exactly this text stands where one types
+            press = lambda keys, box: self.hidden.type(pid, agent, keys, [box], box)
+            num, text = f["typed"], KNOCK % (f["typed"], f["typed"])
+            if num and num not in new:      # it has read the message by itself meanwhile, so take the text out again
+                if press("\x7f" * len(text), text) or not press("", text):
+                    f["typed"] = 0
+                continue
+            if not num:
+                num = new[-1]
+                text = KNOCK % (num, num)
+                if not press("\x1b[200~%s\x1b[201~" % text, CODEX_READY):
+                    continue
+                f["typed"] = num
                 time.sleep(0.5)      # right after a paste, Return would only be a new line
-                if self.hidden.type(pid, agent, "\r", [text]):
-                    self.facts(pid, agent)["knocked"] = num
+            if press("\r", text):
+                f["typed"] = 0
+                f["told_of"].update(new)
 
     def tell_director(self, pid, about, text):
         """In a team the director hears what the owner says to a member, since only the director acts on an open board."""
@@ -1168,7 +1182,7 @@ class Board:
         p, message, d = self.project(pid), fits(message, "message"), self.director(pid)
         if not message:
             raise BoardError("Write what the owner should know.")
-        waited = self.owed(pid, agent, True)      # not one that arrives with the answer to this call
+        waited = [m for m in self.owed(pid, agent, True) if time.time() - m["seen"] >= TOO_SOON or self.member(pid, agent)["kind"] == "local"]      # not one that comes with the answer to this call, or came to a call made together with it. A local model makes one at a time
         num = self.say(pid, agent, message, "owner", "tell")
         for m in waited:
             self.run("UPDATE messages SET answered=?, answer=? WHERE id=?", time.time(), num, m["id"])
@@ -1560,6 +1574,7 @@ class Board:
             for i in f["last_mail"]:
                 self.run("UPDATE inbox SET delivered=0 WHERE id=?", i)
                 self.run("UPDATE messages SET seen=NULL WHERE answered IS NULL AND id=(SELECT message FROM inbox WHERE id=?)", i)
+            f["told_of"].clear()
             f["epoch_seen"] = f["stop_seen"] = -1
             self.forget(pid, agent)
         self.changed()
@@ -1572,15 +1587,16 @@ class Board:
         self.changed()
         if not p or f["waiting"] or agent not in self.ids(pid):
             return None
+        new = "" if brief or not f["last_call"] else self.take_notes(pid, agent)
+        if new:      # it is told of a new message however often it was reminded before
+            f["idle"] = False
+            return new
         if f["nudges"] >= NUDGES:
             f["idle"] = True
             return None
         f["nudges"] += 1
         if not f["last_call"]:      # reading the file also refreshes its list of tools
             return "Read AGENTS.md in this folder now, then call the board tool wait."
-        new = "" if brief else self.take_notes(pid, agent)
-        if new:
-            return new
         if self.owed(pid, agent):
             num = self.owed(pid, agent)[-1]["id"]
             return KNOCK % (num, num) if brief else self.owed_line(pid, agent) + " Then go on, and end with the board tool %s." % ("done or open_board" if p["turn"] == agent else "wait")
@@ -2723,7 +2739,7 @@ class Handler(BaseHTTPRequestHandler):
             with b.cond:
                 out = self.hook(path.rsplit("/", 1)[1], pid, agent, d)
                 tries = b.facts(pid, agent)["nudges"]
-            if out.get("reason"):
+            if out.get("reason") and tries:
                 time.sleep(min(tries, 5) - 0.8)     # its board tools may still be loading
             return out
         pid = int(d["project"])

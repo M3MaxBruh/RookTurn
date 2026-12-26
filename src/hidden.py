@@ -186,10 +186,13 @@ class Hidden:
         return threads
 
     # ---------- using one ----------
-    def type(self, pid, agent, keys, while_shown):
-        """Press keys, but only while all of these texts are still on its screen. True if they were pressed."""
+    def type(self, pid, agent, keys, while_shown, box=None):
+        """Press keys, but only while all of these texts are still on its screen. True if they were pressed.
+
+        box: and only while Codex's place to type holds exactly this and nothing else.
+        """
         k, mark = self.link(pid, agent), secrets.token_hex(8)
-        if not k or not k.send(**{"do": "type", "id": mark, "keys": keys, "while": list(while_shown)}):
+        if not k or not k.send(**{"do": "type", "id": mark, "keys": keys, "while": list(while_shown), **({"box": box} if box is not None else {})}):
             return False
         with k.answered:
             k.answered.wait_for(lambda: mark in k.answers or k.over, ANSWERS)

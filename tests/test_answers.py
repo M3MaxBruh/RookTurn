@@ -8,6 +8,8 @@ from test_board import post
 from test_context import Context, S, PAIR, TEAM
 from test_hidden import Hidden
 from test_terminals import every, until
+import keeper as K
+S.TOO_SOON = 0      # these answer at once
 FIRST = "ANSWER THE OWNER FIRST"
 
 
@@ -44,7 +46,7 @@ class Answers(B.Flow):
 
     # ---------- an agent that waits
     def test_it_wakes_an_agent_without_control(self):
-        b, pid = self.board(*TEAM, turn="codex"); wait = lambda who: b.wait(pid, who, 0.01); self.assertIsNone(wait("claude")); num = self.write(b, pid, "claude"); t = wait("claude"); self.assertTrue(t.startswith(FIRST), t); self.assertIn("without control you change no files", t); self.assertIn("Owner: How far are you?", t); self.assertIn("Codex has control", t)
+        b, pid = self.board(*TEAM, turn="codex"); wait = lambda who: b.wait(pid, who, 0.01); self.assertIsNone(wait("claude")); num = self.write(b, pid, "claude"); t = wait("claude"); self.assertTrue(t.startswith(FIRST), t); self.assertIn("change no files and no To Dos", t); self.assertIn("Owner: How far are you?", t); self.assertIn("Codex has control", t)
         self.assertIsNone(wait("claude-2")); self.assertIn(FIRST, wait("claude")); b.tell_owner(pid, "claude", "Codex is half way."); self.assertIsNone(wait("claude")); self.write(b, pid, "claude-2"); self.assertIn(FIRST, wait("claude-2")); self.assertIsNone(wait("claude"))      # a member too, and the director is not woken for that
         for _ in range(S.REMINDERS): self.assertIn(FIRST, wait("claude-2"))
         self.assertIsNone(wait("claude-2")); self.assertEqual(self.reply(b, num)["state"], "answered")
@@ -87,18 +89,34 @@ class Answers(B.Flow):
         self.assertEqual(self.reply(b, num)["state"], "waiting"); self.assertIn("How far are you?", b.use("status", pid, "codex", {"show": ["M%d" % num]})["text"]); self.assertEqual(self.reply(b, num)["state"], "read")
 
     def test_codex_is_told_in_its_window_and_only_when_nothing_is_asked(self):
-        b, pid = self.board(*TEAM); typed, screen = [], [S.CODEX_READY]
-        def type(p, agent, keys, while_shown):
-            if not all(w in screen[0] for w in while_shown): return False
-            typed.append((agent, keys)); screen[0] = keys[6:-6] if keys != "\r" else S.CODEX_READY; return True
-        b.hidden = types.SimpleNamespace(type=type, link=lambda *a: types.SimpleNamespace(shown=False)); b.approvals.of = mock.Mock(return_value=[])
+        b, pid = self.board(*TEAM); keys, screen, line = [], ["", S.CODEX_READY, ""], "─" * 60      # what was said, the place to type, what stands there instead of it
+        def shows(): return [*screen[0].split("\n"), *([line, "› " + screen[1], line, "  gpt"] if not screen[2] else screen[2].split("\n"))]
+        def type(p, agent, k, while_shown, box=None):
+            if K.typing_box(shows()) != K.squeeze("›" + box): return False
+            if k: keys.append((agent, k)); screen[1] = k[6:-6] if k.startswith("\x1b[200~") else S.CODEX_READY
+            return True
+        b.hidden = types.SimpleNamespace(type=type, link=lambda *a: types.SimpleNamespace(shown=False)); b.approvals.of = mock.Mock(return_value=[]); f = b.facts(pid, "codex"); paste = lambda n: "\x1b[200~%s\x1b[201~" % (S.KNOCK % (n, n))
         def later(): b.run("UPDATE messages SET created=created-5"); b.knock()
-        num = self.write(b, pid, "codex"); b.knock(); self.assertEqual(typed, []); f = b.facts(pid, "codex")      # it may be calling the board at this moment
+        num = self.write(b, pid, "codex"); b.knock(); self.assertEqual(keys, [])      # it may be calling the board at this moment
         for no in ({"waiting": 1}, {"needs": "Asks"}, {"collecting": 1}): was = {k: f[k] for k in no}; f.update(no); later(); f.update(was)
-        b.approvals.of.return_value = ["a question"]; later(); b.approvals.of.return_value = []; screen[0] = "Allow this command? 1. Yes 2. No"; later(); self.assertEqual(typed, [])      # what is typed must never answer a question
-        screen[0] = S.CODEX_READY; later(); self.assertEqual(typed, [("codex", "\x1b[200~%s\x1b[201~" % (S.KNOCK % (num, num))), ("codex", "\r")]); later(); self.assertEqual(len(typed), 2); self.assertNotIn("How far", str(typed)); self.assertEqual(self.reply(b, num)["state"], "waiting")
-        self.write(b, pid, "claude"); later(); self.assertEqual(len(typed), 2); two = self.write(b, pid, "codex", "And now?"); later(); self.assertIn("(M%d)" % two, typed[2][1]); self.assertEqual(len(typed), 4)
-        real = b.hidden.type; three = self.write(b, pid, "codex", "Third"); b.hidden.type = lambda p, a, keys, w: keys != "\r" and real(p, a, keys, w); later(); self.assertEqual(len(typed), 5); b.hidden.type = real; later(); self.assertEqual((len(typed), typed[-1][1]), (6, "\r"))      # Return failed the first time, so the text is not typed twice
+        b.approvals.of.return_value = ["a question"]; later(); b.approvals.of.return_value = []; self.assertEqual(keys, [])
+        ask = "Allow this command?\n› 1. Yes, proceed\n  2. No\n" + line; screen[2] = ask; later(); screen[2] = ""; screen[1] = "Dear Codex, please"; screen[0] = "› " + S.CODEX_READY; later(); self.assertEqual(keys, [])      # neither an answer to a question nor something behind the owner's own words, also when Codex just printed that text
+        screen[:] = ["", S.CODEX_READY, ""]; later(); self.assertEqual(keys, [("codex", paste(num)), ("codex", "\r")]); later(); self.assertEqual(len(keys), 2); self.assertNotIn("How far", str(keys)); self.assertEqual(self.reply(b, num)["state"], "waiting")
+        self.write(b, pid, "claude"); later(); self.assertEqual(len(keys), 2); two = self.write(b, pid, "codex", "And now?"); real = b.hidden.type; b.hidden.type = lambda p, a, k, w, box=None: k != "\r" and real(p, a, k, w, box); later(); self.assertEqual(keys[2:], [("codex", paste(two))]); b.hidden.type = real      # Return could not be pressed
+        screen[0], screen[2] = "› " + S.KNOCK % (two, two), ask; later(); self.assertEqual(len(keys), 3); screen[2] = ""; later(); self.assertEqual(keys[3:], [("codex", "\r")])      # and is not pressed at a question that comes up instead, but later, without the text a second time
+        three = self.write(b, pid, "codex", "Third"); b.hidden.type = lambda p, a, k, w, box=None: k != "\r" and real(p, a, k, w, box); later(); b.hidden.type = real; b.drain(pid, "codex"); later(); self.assertEqual(keys[4:], [("codex", paste(three)), ("codex", "\x7f" * len(S.KNOCK % (three, three)))]); later(); self.assertEqual((len(keys), f["typed"]), (6, 0))      # it read that one by itself, so the text is taken out again
+        b.remove_agent(pid, "claude-2"); old = self.write(b, pid, "claude"); b.run("UPDATE messages SET asks='codex' WHERE id=?", num); b.run("UPDATE messages SET seen=NULL, answered=NULL WHERE id=?", num); f["told_of"].discard(num); later(); self.assertEqual(keys[6:], [("codex", paste(num)), ("codex", "\r")])      # one that is older than the last
+
+    def test_a_new_message_gets_through_after_the_last_reminder(self):
+        b, pid = self.board(*TEAM); f = b.facts(pid, "claude"); f["last_call"] = 1.0; [self.hook(b, "stop", pid, "claude") for _ in range(S.NUDGES + 1)]; self.assertTrue(f["idle"]); self.assertEqual(self.hook(b, "stop", pid, "claude"), {}); self.write(b, pid, "claude"); self.assertIn("How far are you?", self.hook(b, "stop", pid, "claude")["reason"]); self.assertFalse(f["idle"])
+
+    def test_what_was_said_together_with_another_call_is_no_answer(self):
+        b, pid = self.board(*TEAM); num = self.write(b, pid, "claude"); self.hook(b, "clear", pid, "claude", hook_event_name="PostToolUse")
+        with mock.patch.object(S, "TOO_SOON", 1.0): self.assertIn(FIRST, b.use("tell_owner", pid, "claude", {"message": "The map is ready."})["text"]); self.assertEqual(self.reply(b, num)["state"], "read"); b.run("UPDATE messages SET seen=seen-2"); self.assertIn("counts as your answer", b.use("tell_owner", pid, "claude", {"message": "Half way."})["text"])
+
+    def test_without_control_it_is_told_to_change_nothing(self):
+        b, pid = self.board(*TEAM, turn="codex"); step = lambda who: self.hook(b, "clear", pid, who, hook_event_name="PostToolUse")["hookSpecificOutput"]["additionalContext"]; self.write(b, pid, "claude", "Please fix the typo"); t = step("claude"); self.assertIn("change no files and no To Dos", t); self.assertNotIn("unless they ask for something else", t)
+        b.tell_owner(pid, "claude", "Yes"); b.done(pid, "codex", "Yours"); self.write(b, pid, "claude", "And this one " * 30); t = step("claude"); self.assertNotIn("change no files", t); self.assertIn("unless they ask for something else", t); self.assertRegex(t, r'status with show \["M\d+"\] repeats it in full')
 
     # ---------- older boards
     def test_a_board_from_before_keeps_its_messages(self):

@@ -2,6 +2,7 @@
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time, unittest, unittest.mock as mock, urllib.request, urllib.error
 from pathlib import Path
 APP = Path(os.environ.get("BOARD_APP") or Path(__file__).resolve().parent.parent / "src")
+os.environ.setdefault("BOARD_TOO_SOON", "0")      # stand-ins answer at once
 PORT = int(os.environ.get("BOARD_TEST_PORT", "47999"))      # give each run its own port to run several at once
 BASE = "http://127.0.0.1:%d" % PORT
 

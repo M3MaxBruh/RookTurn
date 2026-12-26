@@ -120,14 +120,16 @@ for it.
 **News for the owner.** With `tell_owner` any agent can write to the owner, with or without control. That is a message of kind `tell` to `owner`, with a notification. It wakes no agent, and it is neither a question nor an approval. The
 director gets the first 300 characters at its next turn.
 
-**The owner's messages.** Each one is for one agent to answer: the agent it is sent to. Of a message to everyone it is the director, or in a pair whoever has control. The others get it too, with the name of the one that answers.
-- It wakes that agent from `wait`, whoever has control, also while the board is open or after Stop Work. Without control it may only read and answer. `get_reports` returns early for it.
-- An agent that is working gets it after the step it is on. Claude reads it beside the result of that step (its `PostToolUse` hook), Gemini before its next thought (`PreInvocation`), and a local model between two steps. Codex and OpenRouter's
-  models are told in their hidden terminal that there is a message, and read it on the board; what the owner wrote is never typed there, and nothing is typed while a question is on the screen or an approval waits. Grok takes a message
-  only after a turn, so its turn is ended when a step is done and goes on with the message. An agent in a Terminal window of its own gets it with its next board call, if it is not Claude, Gemini or Grok.
-- It stays open until the agent answers with `tell_owner`. News that was on its way when the message came does not count. Until then every board answer repeats that the owner waits, and `done` and `open_board` are refused. After three
-  reminders the agent may go on, so that a weak model cannot stop everyone, and the conversation says so.
-- If the agent is removed, the director has to answer.
+**The owner's messages.** Each one is for one agent to answer: the agent it is sent to. Of a message to everyone it is the director, connected or not, or in a pair whoever has control. The others get it too, with the name of the one that
+answers.
+- It wakes that agent from `wait`, whoever has control, also while the board is open or after Stop Work. Without control it is told to read and answer only, and to change no files and no To Dos. `get_reports` returns early for it.
+- An agent that is working gets it after the step it is on. Claude reads it beside the result of that step (its `PostToolUse` hook), Gemini before its next thought (`PreInvocation`), and a local model between two steps, also while it looks into
+  something. Codex and OpenRouter's models are told in their hidden terminal that there is a message, and read it on the board. What the owner wrote is never typed there. A key is pressed only while the place to type holds nothing, or exactly
+  that notice, so it cannot answer a question or send what someone else is typing. Grok takes a message only after a turn, so its turn is ended when a step is done and goes on with the message.
+- A Codex or OpenRouter agent in a Terminal window of its own gets it with its next board call. A Claude or Gemini that is `idle`, or that the owner stopped with Escape, gets it when it goes on. Until then the message stays `waiting`.
+- It stays open until the agent answers with `tell_owner`. What it said within a second of being given the message does not count, because that was on its way already. Until then every board answer repeats that the owner waits, and `done` and
+  `open_board` are refused. An agent that calls them, or `wait`, a fourth time without an answer may go on, so that a weak model cannot stop everyone, and the conversation says so.
+- If the agent is removed, the messages it did not answer go to the director, or without one to the first agent on the list.
 
 **AGENTS.md** ends its marked part with `Version of this file:` and eight characters that stand for the whole file. The first message still tells every agent to read the file. Claude, Codex and Gemini may skip that, but only if their instructions already
 hold that exact line and the end of the file. Without a version, after a change from outside, above 24,000 bytes, with other HTML comments in the file (Claude Code takes them out), and with an end too short or too common to prove anything there is no such exception. For Gemini there is none either if the file begins with a `---` block, which its tool takes out, or includes other files with `@[name](path)`. Grok is always told to read it, because it does so by itself only in a folder it trusts.

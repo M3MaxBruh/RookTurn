@@ -46,6 +46,15 @@ class Grok(B.Flow):
         post("/api/act/note", project=pid, to="grok", body="How far are you?"); self.assertTrue(until(lambda: len(self.heard("told")) >= n + 2)); told = self.heard("told")[n + 1]; self.assertIn("Owner: How far are you?", told); self.assertIn("Then go on with what you were doing", told); self.assertEqual(self.heard("worked"), ["Step one"])
         reply = lambda: next(m["reply"] for m in every()[pid]["messages"] if m["body"] == "How far are you?"); self.assertTrue(until(lambda: reply()["state"] == "answered"), reply()); self.assertTrue(until(lambda: self.state(pid) == "listening")); self.next(pid, {"work": "Step three"}, WAIT); self.assertTrue(until(lambda: self.state(pid) == "listening")); self.assertEqual(self.heard("worked"), ["Step one", "Step three"]); self.assertEqual(len(self.heard("told")), n + 3)      # nothing new, so nothing is broken off
 
+    def test_the_owner_reaches_it_after_it_gave_up(self):
+        """It ended its turn again and again without the board, so nobody reminds it any more. A message still gets it going."""
+        pid = self.team(); f = self.term / "do-grok"; f.write_text(json.dumps([{"say": "Hm."}])); [post("/api/act/stop", project=pid, on=on) for on in (False, True)]
+        def quiet():
+            if not f.exists(): f.write_text(json.dumps([{"say": "Hm."}]))
+            return self.state(pid) == "idle"
+        self.assertTrue(until(quiet, 40), every()[pid]["agents"]["grok"]); f.write_text(json.dumps([{"tool": "tell_owner", "args": {"message": "Here I am."}}, WAIT])); post("/api/act/note", project=pid, to="grok", body="Are you there?"); self.assertTrue(until(lambda: self.state(pid) == "listening")); self.assertIn("Owner: Are you there?", self.heard("told")[-1])
+        self.assertEqual(next(m["reply"]["state"] for m in every()[pid]["messages"] if m["body"] == "Are you there?"), "answered")
+
     def test_a_closed_app_means_no(self):
         pid = self.team(); self.next(pid, {"ask": bash("make release")}, WAIT); self.one(pid); n = len(self.heard("told")); self.srv.kill(); self.srv.wait(); self.assertTrue(until(lambda: "reject-once" in self.heard("answered"))); time.sleep(1.5); self.assertEqual(len(self.heard("told")), n)      # it is not sent on to ask again while nobody can answer
         self.boot(); self.assertTrue(until(lambda: len(self.heard("told")) > n)); self.assertIn("The app that asks the owner is closed", self.heard("told")[n]); self.assertTrue(until(lambda: self.state(pid) == "listening")); self.assertEqual(self.waits(pid), [])

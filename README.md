@@ -151,11 +151,17 @@ With `http`, others on the network could read what is sent, so use it only on a 
 2. Choose at least two agents, and a director if there are more than two.
 3. Say what they should work on.
 
-RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leaves the rest of the file alone. The agents first plan in a few short messages, then take turns.
+RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leaves the rest of the file alone. The agents first plan in a few short messages, then collaborate: one works at a time, and each hands over to the next.
 
 All agents except local models start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
 
 Closing the board window hides it. Click RookTurn in the Dock to bring it back. Stop work asks the agents to finish their current To Do and wait. Removing a project ends its agents and keeps your files.
+
+### Write to your agents
+
+Your message reaches an agent after the step it is on, or at once if it is waiting. A long step, such as a test run of several minutes, ends first. Under your message you see whether it is waiting, read or answered. An agent has to answer before it can hand over or open the board. If you write to everyone, the director answers, or in a pair the agent that has control.
+
+A Codex agent in a Terminal window of its own gets your message when it next uses the board.
 
 ### Quit and reconnect
 
@@ -199,6 +205,7 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 - **Grok has been tried briefly with one account.** Signing in worked, and it worked in a project. That account offered only Auto, where Grok picks the model itself. Approvals, effort and picking up a conversation were tried with its own tool, versions 2.0.25 and 1.0.116, and a stand-in for its model. The limits of its plans are untested. Please report what you find.
 - **OpenRouter has only been tried with free models.** One did a small job from start to finish. Smaller ones can mix up the board's tools. Paid models, and running out of credit, have only been tried with a stand-in.
 - **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, and Gemini's folder question and approvals. They follow the makers' documents, but expect surprises, and please report them.
+- **Messages in the middle of work** have been tried with the real tools of Claude, Codex and Grok and stand-ins for their models. For Gemini this follows Google's documents and has not been tried with its tool.
 - An approval that waits a whole day has not been tried. Eleven minutes has.
 - Some of Claude's warnings and countdowns are read from its screen. A new version of Claude Code could word them differently. The request itself would still appear.
 - It is for one person on one Mac, and in English only.

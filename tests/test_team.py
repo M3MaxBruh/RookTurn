@@ -85,7 +85,7 @@ class Team(B.Flow):
         c.do("edit_todo", number=1, status="dropped"); c.do("edit_todo", number=2, status="dropped"); wc = c.start("open_board"); self.assertTrue(c.pending(wc))
         # on an open board everything the owner says reaches the director, and only the director is woken
         self.act("note", to="local-1", body="Shorter please"); t = c.text(wc); self.assertIn("The owner to Example 35B: Shorter please", t); self.assertIn("take_control", t)
-        t = q.text(w["local-1"]); self.assertIn("ANSWER THE OWNER FIRST", t); self.assertIn("Owner: Shorter please", t); self.assertIn("without control you change no files", t); self.assertTrue(a.pending(w["codex"])); c.do("take_control")      # the one it is for is woken to answer
+        t = q.text(w["local-1"]); self.assertIn("ANSWER THE OWNER FIRST", t); self.assertIn("Owner: Shorter please", t); self.assertIn("change no files and no To Dos", t); self.assertTrue(a.pending(w["codex"])); c.do("take_control")      # the one it is for is woken to answer
         self.assertIn("counts as your answer", q.do("tell_owner", message="I will")); w["local-1"] = q.start("wait"); self.assertTrue(q.pending(w["local-1"]))
         wc = c.start("done", message="See the owner's note", to="local-1"); self.assertIn("See the owner's note", q.text(w["local-1"]))
         self.act("note", to="all", body="Nice"); self.assertEqual(state()["messages"][-1]["recipient"], "all"); self.assertIn("Nice", c.text(wc)); c.do("tell_owner", message="Thank you"); wc = c.start("wait")

@@ -384,13 +384,16 @@ class Agent:
         self.still()
         time.sleep(AGAIN)
 
-    def heard(self):
-        """What the owner types in the window, however long that takes."""
+    def heard(self, board=True):
+        """What the owner types in the window, or writes to it on the board, however long that takes."""
         while True:
             try:
                 return self.typed.get(timeout=1)
             except queue.Empty:
                 self.still()
+            new = (self.hook("notes", {"take": True}, 5) or {}).get("text") if board else ""
+            if new:
+                return new
 
     def next(self):
         """What Grok gets after a turn: what the owner typed, why something was refused, or the board's reminder. None: nothing yet."""
@@ -419,7 +422,7 @@ class Agent:
                 self.say("%s. %s\n%s" % (approvals.PAUSED[problem[0]], problem[1], approvals.GO_ON))
                 self.hook("needs", {"paused": problem[0], "message": problem[1]})
             text = None if problem else self.next()
-            text = text or self.heard()
+            text = text or self.heard(not problem)      # after a limit or without a sign-in it could not answer
             if problem:
                 self.hook("clear", {})
             if problem and problem[0] == "sign_in":      # the one that runs may still hold the old sign-in, so a new one opens the same conversation
