@@ -13,7 +13,7 @@ The agents can be any mix of:
 - **models of many companies**, through OpenRouter, with your own key
 - **local models**, through Ollama, LM Studio, oMLX, TensorFold, or another server that speaks the OpenAI chat format
 
-Two agents work as equals. With three or more, you choose a director, who hands out the work. A project can have up to 8 agents.
+Two agents work as equals. With three or more, you choose a director, who plans, hands out the work and reviews it. The others do it. A project can have up to 8 agents.
 
 RookTurn is an independent project. It is not made, endorsed or sponsored by Anthropic, OpenAI, Google, SpaceXSI, OpenRouter or the makers of the local model apps. Their product names belong to them.
 

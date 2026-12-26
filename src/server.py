@@ -75,8 +75,10 @@ ANSWER = re.compile(r"[DY]\d+(?:: | completed: | is not done after all: )")     
 NEWS_OF = re.compile(r"The owner (?:decided|completed) ([DY]\d+) \(")
 LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and use the board.",
                 "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}
-LEAN = ("Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. Keep the most powerful members, yourself included, "
-        "for what the others cannot do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.")
+LEAN = ("You own the plan; the members do the work. Write clear To Dos, make sure the members follow the plan, and review what comes back for quality and accuracy. Leave routine work to them: code, tests, texts, builds, checks. "
+        "Take a To Do yourself only if no member can do it, and say why in it. Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. "
+        "If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.")
+YOU_DIRECT = "You direct: could a member do this? Then set it back to open and give it to them, both with edit_todo, and hand over."      # one in progress cannot change its owner
 
 NEW_RULES = "The owner changed their rules for every project."
 TOLD = "which you were told (status with show [\"%s\"] repeats it)"
@@ -807,7 +809,7 @@ class Board:
                 partner = self.name(pid, next(a for a in pair if a != agent))
                 head, tail = "YOUR TURN: planning message %d of %d, with %s. " % (n, PLAN_TURNS, partner), "call done with a message of %d characters or fewer" % PLAN_CHARS
                 if d == agent:
-                    lines.append(head + "You direct this team. Look over the folder, put To Dos for the whole team on the board with add_todos, each with its owner, then " + tail + ". You take control when planning ends. " + LEAN + self.rules_line())
+                    lines.append(head + "You direct this team. Look over the folder, put To Dos for the members on the board with add_todos, each with its owner, then " + tail + ". You take control when planning ends. " + LEAN + self.rules_line())
                 elif d:
                     lines.append(head + "%s directs this team and writes the To Dos. Look over the folder, then %s: agree, or say what is missing or wrong. Leave the To Dos as they are." % (self.name(pid, d), tail))
                 else:
@@ -820,7 +822,7 @@ class Board:
                 lines.append("Planning is between %s and %s. Call wait; you will be woken when there is work for you." % tuple(self.name(pid, a) for a in pair))
         elif p["turn"] == agent:
             if d == agent:
-                lines.append("YOU HAVE CONTROL, and you direct this team. Work your own To Dos one at a time (start_todo, do the work, finish_todo), or give a To Do to a member with add_todos or edit_todo and call done with to set to that member's id. Only the one with control works, and members hand back to you. Check their work before you build on it." + (" " + LEAN if self.member(pid, agent)["kind"] == "local" else self.rules_line()))      # the others have LEAN in AGENTS.md, and a local model has the owner's rules in its instructions
+                lines.append("YOU HAVE CONTROL, and you direct this team: you plan and review, the members do the work. Give a To Do to a member with add_todos or edit_todo, then call done with to set to that member's id. Only the one with control works, and members hand back to you. Review their work before you build on it. Take a To Do yourself only if no member can do it (start_todo, do the work, finish_todo)." + (" " + LEAN if self.member(pid, agent)["kind"] == "local" else self.rules_line()))      # the others have LEAN in AGENTS.md, and a local model has the owner's rules in its instructions
             elif d:
                 lines.append("YOU HAVE CONTROL. %s directs this team. Work your To Dos one at a time (start_todo, do the work, finish_todo), then call done to hand back with what you did and how you checked it." % self.name(pid, d))
             else:
@@ -1171,7 +1173,8 @@ class Board:
         if t["status"] != "doing":
             self.run("UPDATE todos SET status='doing', started=?, finished=NULL WHERE id=?", time.time(), t["id"])
         self.changed()
-        return "Started #%d %s. The owner can see you are on it." % (num, t["title"])
+        spare = self.director(pid) == agent and any(a["id"] != agent and a["kind"] != "local" and not self.reachable(pid, a["id"]) for a in self.team(pid))      # a local model may not be able to do it
+        return "Started #%d %s. The owner can see you are on it." % (num, t["title"]) + ("\n" + YOU_DIRECT if spare else "")
 
     def finish_todo(self, pid, agent, num, note=""):
         t = self.todo(pid, num)

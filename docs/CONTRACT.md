@@ -499,7 +499,8 @@ Grok's models come from Grok itself, as often as Gemini's. One that is not Grok'
 Every agent has `model_label` and `effort_label` to show, next to `model` and `effort`. An agent
 added without a choice has `effort: null` and a label such as `Codex, usual model`.
 
-`lean` at the top level is the rule every director is given, for the page to show or link beside the director choice. Each
+`lean` at the top level is the rule every director is given, for the page to show or link beside the director choice: it plans and reviews, and the members do the work. If it starts a To Do
+of its own while a member that is not a local model could take it, the answer reminds it of that, and refuses nothing. Each
 director also gets the model, effort and size of every member, and the team's order from leanest to most powerful.
 
 ## Other project fields

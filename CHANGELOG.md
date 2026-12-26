@@ -10,6 +10,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 - **Refresh all agents**, in a project's menu, gives every agent an empty context: each finishes its current To Do, closes and comes back by itself. The board stays as it is.
 - You can write to a closed agent. Your note waits until you resume, or you open just that agent: it answers and closes again.
 - Reconnect all agents leaves paused projects alone.
+- **A director plans and reviews; the other agents do the work.** Before, it was told to do its own To Dos first. If it takes one that a member could do, the board reminds it.
 - Tried with the real Codex and a stand-in for its model, and with stand-ins for the other tools. They are closed and reopened the same way as when you quit the app.
 
 ## 0.6.0

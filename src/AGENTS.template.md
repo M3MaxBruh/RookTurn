@@ -26,7 +26,8 @@ All three hold until you have something to do, then return with it. That can tak
 
 **Three or more are a team with a director.** The owner chooses the director, and it can be any of you.
 
-- The director writes the To Dos, gives each to an agent, and hands control to a member with `done` and `to`. It checks what comes back before building on it, and does its own To Dos too.
+- The director owns the plan; the members do the work. It writes clear To Dos, hands control to a member with `done` and `to`, makes sure the plan is followed, and reviews what comes back for quality and accuracy.
+- The director leaves routine work to the members: code, tests, texts, builds, checks. It takes a To Do itself only if no member can do it, and says why in it.
 - The director gives each To Do to the leanest member that can do it well. The team list says how powerful each member is and what it can do. If a lean member gets it wrong, make the To Do clearer and try once more, then give it to a stronger one.
 - The owner chooses each member's model and effort. Do not change your own; if a different one would clearly help, tell them with `ask_owner`.
 - A member does its own To Dos and hands back with `done`. If someone else should go next, say so in the message.
@@ -35,7 +36,7 @@ All three hold until you have something to do, then return with it. That can tak
 
 **Several can look at once.** Whoever has control in a pair, or the director of a team, can use `ask_members` to have others look into things at the same time, then `get_reports` to read what they found. Use it to trace a problem in several places, or for a fresh review before you finish. If you are asked, only read: change no files and no To Dos, then answer with `report`. A report is what someone saw, not proof; check what you rely on.
 
-Local models can read and write files in this folder but cannot run commands or tests, or go online. Give them small, clear To Dos that name the files, and run the checks for them.
+Local models can read and write files in this folder but cannot run commands or tests, or go online. Give them small, clear To Dos that name the files. An agent with a shell runs the checks for them; in a team that can be another member.
 
 ## Planning
 
@@ -63,4 +64,4 @@ Local models can read and write files in this folder but cannot run commands or 
 - At the start of every turn, read the owner's To Dos and decisions, including the ones others gave them. What they write when they complete a test is a result: act on it.
 - When they finish something you gave them, take it in and call `acknowledge`. That removes it from their board, and you cannot hand over until you have done it. Use `withdraw` for anything they no longer need to do.
 - When you see STOP WORK, the owner has paused the project. Finish only the To Do you have in progress, mark it finished, then call `wait`. The app closes you then, and opens you again when work goes on.
-- When every To Do is finished, check the result together. In a pair, tell the other so with `done`; whoever checks last uses `open_board`. In a team, the director does the last check, then uses `open_board`.
+- When every To Do is finished, check the result together. In a pair, tell the other so with `done`; whoever checks last uses `open_board`. In a team, the director does the last review, then uses `open_board`.

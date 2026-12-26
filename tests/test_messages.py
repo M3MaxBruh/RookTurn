@@ -35,6 +35,17 @@ class Messages(unittest.TestCase):
     def test_a_local_director_gets_the_rule_about_lean_members(self):
         b, pid = self.board("claude", "codex", "gemini"); b.run("UPDATE agents SET kind='local' WHERE id='claude'"); self.assertIn("leanest member that can do it", b.brief(pid, "claude"))
 
+    def test_a_director_plans_and_reviews_and_the_members_do_the_work(self):
+        role, own, team = "you plan and review, the members do the work", "Take a To Do yourself only if no member can do it", ("claude", "codex", "gemini")
+        b, pid = self.board(*team); b.cond.acquire(); b.choose_planners(pid); on = lambda *who: [b.facts(pid, a).update(seen=time.time() if a in who else 0.0, met=True, launched=0.0) for a in b.ids(pid)]; turn = lambda who, phase="working": b.run("UPDATE projects SET turn=?, phase=? WHERE id=?", who, phase, pid)
+        on(*team); turn("claude"); t = b.brief(pid, "claude"); self.assertIn(role, t); self.assertLess(t.index("Give a To Do to a member"), t.index(own)); turn("claude", "planning"); t = b.brief(pid, "claude"); self.assertIn("To Dos for the members", t); self.assertIn("You own the plan", t); self.assertIn(own, t)
+        turn("claude"); b.add_todos(pid, "claude", ["Map", {"title": "Bridge", "owner": "codex"}]); start = lambda who, num=1: b.start_todo(pid, who, num); again = lambda: b.edit_todo(pid, "claude", 1, status="open")
+        self.assertTrue(start("claude").endswith(S.YOU_DIRECT)); again(); b.edit_todo(pid, "claude", 1, owner="codex"); b.done(pid, "claude", "Yours", None, "codex"); self.assertEqual(b.project(pid)["turn"], "codex")      # what the reminder says really works
+        t = b.brief(pid, "codex"); self.assertNotIn(role, t); self.assertNotIn(own, t); self.assertNotIn(S.YOU_DIRECT, start("codex", 2)); b.edit_todo(pid, "codex", 2, status="open"); b.edit_todo(pid, "codex", 1, owner="claude"); turn("claude")
+        on("claude"); self.assertNotIn(S.YOU_DIRECT, start("claude")); again(); on("claude", "gemini"); b.run("UPDATE agents SET kind='local' WHERE id='gemini'"); self.assertNotIn(S.YOU_DIRECT, start("claude")); again(); on(*team); self.assertIn(S.YOU_DIRECT, start("claude"))      # nobody there, or only a local model
+        b, pid = self.board("claude", "codex"); b.cond.acquire(); b.choose_planners(pid); on("claude", "codex"); turn("claude", "planning"); t = b.brief(pid, "claude"); turn("claude"); b.add_todos(pid, "claude", ["Map"]); t += b.brief(pid, "claude") + start("claude")
+        for x in (role, own, S.YOU_DIRECT, "You own the plan"): self.assertNotIn(x, t)
+
     def test_the_board_is_read_only_under_its_lock(self):
         """Two threads that run the same query at once can each find nothing: an agent was told that its project is gone."""
         b, pid = self.board("claude", "codex", "gemini"); bare = []

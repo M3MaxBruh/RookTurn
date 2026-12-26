@@ -957,7 +957,7 @@ browser.onchange=e=>{if(e.target.id==="routerEffort"&&routerDraft)routerDraft.ef
 browser.onclose=()=>{if(!browser.open)routerDraft=routerTarget=null};
 
 // Both team setup and Add agent use the same live catalog. A choice keeps the full model ID.
-const guide='<div class="guideRow">The director assigns work to the leanest capable agent. <button class="guidance" type="button" data-rules>See instructions</button></div>';
+const guide='<div class="guideRow">The director plans and reviews. The other agents do the work. <button class="guidance" type="button" data-rules>See instructions</button></div>';
 const service=c=>c&&state.catalog.find(v=>v.id===c.kind);
 const modelsFor=group=>group?.apart?routerModels:group?.usual?[{...group.usual,id:"",efforts:[]},...group.models]:group?.models||[];
 const offering=c=>modelsFor(service(c)).find(m=>m.id===c.model);
