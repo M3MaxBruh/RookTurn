@@ -34,6 +34,8 @@ const paths = {
   moon:"M20.7 14.5A9 9 0 0 1 9.5 3.3 9.1 9.1 0 1 0 20.7 14.5Z",
   restore:"M3 4v6h6M3.4 10a9 9 0 1 1 1 7",
   clock:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2",
+  reply:"m9 5-6 6 6 6M3 11h10a8 8 0 0 1 8 8",
+  read:"m2 12 5 5L17 7m-5 9 2 2 8-9",
   newPage:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6m-8 3v7m-3.5-3.5h7",
   edit:"M4 16 16 4l4 4L8 20H4Zm10-10 4 4",
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",expand:"M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",shrink:"M4 10h6V4m4 0v6h6m0 4h-6v6m-4 0v-6H4",
@@ -354,7 +356,7 @@ function prefStep(n){
   const body=$("#prefsBody");
   if(state.openrouter)$("#prefSteps").insertAdjacentHTML("beforeend",`<button data-step="5" aria-current="${step===5?"step":"false"}">${avatar("openrouter")}OpenRouter${firstRun?"<small>Optional</small>":""}</button>`);
   body.innerHTML=n===5?routerSettings():[
-    `<p>${firstRun?"Give your agents a shared board. They take turns working in one folder. You see their progress and decide what to approve.":"Choose how the agents address you on the board."}</p>
+    `<p>${firstRun?"Give your agents a shared board. They collaborate in one folder. You see their progress and decide what to approve.":"Choose how the agents address you on the board."}</p>
       <label for="ownerName">Display name <small>Optional</small></label><input id="ownerName" maxlength="40" placeholder="You" autocomplete="off" value="${esc(state.setup.owner_name)}">
       <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>`,
     `<p>Use one account for several agents. Local models don’t need one.</p>
@@ -1269,14 +1271,15 @@ function faces(p) {
   const c=$("#clock");
   put(c,roster(p).map(g=>{
     const who=kind(p,g.id), on=g.id===p.turn&&!p.stopped, desc=description(p,g);
-    const detail=desc;
+    const detail=desc, count=g.owes?.length;
+    const pending=count?`<span class="owed" title="${count===1?"One note needs a reply":count+" notes need a reply"}">Reply pending</span>`:"";
     const role=g.role==="director"?"Director":g.provider?providerName(g.provider):({claude:"Claude Code",codex:"Codex",gemini:"Antigravity",grok:"Grok Build",openrouter:"OpenRouter"})[g.kind];
     const server=connection(g.provider), config=agentDescription(g);
     const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
     return `<div class="seat ${on?"on":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
       <span class="row">${avatar(who)}<span class="grow"><strong class="cut">${esc(g.label)}</strong><span class="role cut ${g.role==="director"?"director":""}">${esc(role)}</span></span>
-      <span class="time"></span></span><span class="configuration cut" title="${esc(detailLine)}">${esc(detailLine)}</span><span class="row">
+      <span class="timing"><span class="time"></span>${pending}</span></span><span class="configuration cut" title="${esc(detailLine)}">${esc(detailLine)}</span><span class="row">
       <span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
       <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show?"":icon("right")}</span></button>${g.can.show?showAgent(p.id,g.id,g.shown):""}</div>`;
   }).join(""));
@@ -1351,7 +1354,30 @@ function reportBody(p,m,body){
   const button=long?`<button data-report="${key}" aria-expanded="${!folded}">${folded?"Read full report":"Show less"}</button>`:"";
   return `<div class="bubble">${quote}<div class="preserve ${folded?"folded":""}">${body}</div>${button}</div>`;
 }
-function message(p,m){
+function replyMark(p,r,linked){
+  const name=label(p,r.by);
+  const state={
+    waiting:["clock","Waiting for","Waiting for "+name+" to receive your note."],
+    read:["read","Read by","Read by "+name+". Waiting for an answer."],
+    answered:["check","Answered by","Answered by "+name+"."],
+    none:["chat","No answer from",name+" continued without answering after three reminders."]
+  }[r.state];
+  if(!state)return "";
+  const [symbol,word,description]=state, when=r.answered||r.seen;
+  const title=description+(when&&r.state!=="none"?" "+new Date(when*1000).toLocaleString():"");
+  const text=`${icon(symbol)}<span>${word} </span><bdi class="cut">${esc(name)}</bdi>`;
+  if(linked)return `<button type="button" class="replyLink" data-locate="${esc(r.message)}" title="${esc(title)} Show answer" aria-label="Answered by ${esc(name)}. Show answer">${text}${icon("down")}</button>`;
+  return `<span class="receipt ${r.state==="none"?"unanswered":""}" title="${esc(title)}">${text}</span>`;
+}
+// One answer can cover several notes. Link only to notes still in this project's history.
+function originals(notes){
+  if(!notes?.length)return "";
+  return `<span class="originals">${icon("reply")}${notes.map((note,i)=>{
+    const text="Show your note from "+timeFormat.format(note.created*1000)+" · "+note.body.slice(0,100);
+    return `<button type="button" data-locate="${esc(note.id)}" title="${esc(text)}" aria-label="${esc(text)}">${notes.length===1?"Your note":"Note "+(i+1)}</button>`;
+  }).join("")}</span>`;
+}
+function message(p,m,notes){
   const body=esc(m.body), id=m.id;
   if(m.sender==="system")return `<div class="msg system preserve" data-msg="${id}">${body}</div>`;
   const time=new Date(m.created*1000),who=kind(p,m.sender);
@@ -1363,34 +1389,66 @@ function message(p,m){
   const tag=review?`<span class="reviewTag">R${m.round} · ${m.kind==="ask"?"Request":"Report"}</span>`:"";
   return `<div class="msg ${who} ${review?m.kind:""}" data-msg="${id}">${m.sender==="owner"?"":avatar(who)}
     <div><header><b>${esc(label(p,m.sender))}</b>${removed}${tag}${extra}
-      <time title="${esc(time.toLocaleString())}">${esc(timeFormat.format(time))}</time></header>
-    ${m.kind==="report"?reportBody(p,m,body):`<div class="bubble preserve">${body}</div>`}</div></div>`;
+      <time title="${esc(time.toLocaleString())}">${esc(timeFormat.format(time))}</time>${originals(notes)}</header>
+    ${m.kind==="report"?reportBody(p,m,body):`<div class="bubble preserve">${body}</div>`}
+    ${m.sender==="owner"&&m.reply?'<div class="replyMark" role="status" aria-atomic="true"></div>':""}</div></div>`;
 }
 function conversation(p){
   const el=$("#talk"),query=$("#search").value.trim().toLowerCase();
   // Activity and clocks change frequently. Keep the transcript and any text selection intact.
-  const key=JSON.stringify([p.id,query,p.messages.length,p.messages.at(-1)?.id,p.names]);
+  const notes=p.messages.filter(m=>m.sender==="owner"&&m.reply);
+  const names=JSON.stringify(p.names);
+  const key=JSON.stringify([p.id,query,p.messages.length,p.messages.at(-1)?.id,names,notes.map(m=>[m.id,m.reply])]);
   if(el._key===key)return;
-  const fresh=el._project!==p.id||el._query!==query, low=fresh||atEnd();
+  const fresh=el._project!==p.id||el._query!==query;
+  const low=fresh||el.scrollHeight-el.scrollTop-el.clientHeight<2;
   const top=el.getBoundingClientRect().top;
   const anchor=!low&&[...el.querySelectorAll(".msg")].find(e=>e.getBoundingClientRect().bottom>top);
   const offset=anchor&&anchor.getBoundingClientRect().top;
   el._key=key; el._project=p.id; el._query=query;
   const rows=query?p.messages.filter(m=>[m.body,label(p,m.sender),label(p,m.recipient),["ask","report"].includes(m.kind)?"R"+m.round:""].join(" ").toLowerCase().includes(query)):p.messages;
   $("#matches").textContent=rows.length;
-  let last="", today=dayFormat.format(new Date());
-  const html=rows.map(m=>{
+  const tells=new Map(p.messages.filter(m=>m.kind==="tell").map(m=>[m.id,[]]));
+  for(const m of notes)if(m.reply.state==="answered")tells.get(m.reply.message)?.push(m);
+  // Keep the existing nodes on a receipt update or append. A changed search, name or
+  // sliding history window needs a new transcript at the same reading position.
+  const start=!fresh&&names===el._names&&el._ids?.every((id,i)=>rows[i]?.id===id)?el._ids.length:0;
+  el._names=names;el._ids=rows.map(m=>m.id);
+  let last=start?dayFormat.format(rows[start-1].created*1000):"", today=dayFormat.format(new Date());
+  const html=rows.slice(start).map(m=>{
     const date=dayFormat.format(new Date(m.created*1000));
     const divider=last===date?"":`<div class="day">${date===today?"Today":esc(date)}</div>`;
-    last=date;return divider+message(p,m);
+    last=date;return divider+message(p,m,tells.get(m.id));
   }).join("");
-  put(el,html||`<p class="empty">${query?"No matching messages.":"The conversation will appear here."}</p>`);
+  if(!start)el.innerHTML=html||`<p class="empty">${query?"No matching messages.":"The conversation will appear here."}</p>`;
+  else if(html)el.insertAdjacentHTML("beforeend",html);
+  const marks=new Map(notes.map(m=>[String(m.id),m.reply]));
+  for(const mark of el.querySelectorAll(".replyMark")){
+    const r=marks.get(mark.closest(".msg").dataset.msg);
+    if(r)put(mark,replyMark(p,r,r.state==="answered"&&tells.has(r.message)));
+  }
   if(low)jump();
   else if(anchor){
     const same=el.querySelector(`[data-msg="${anchor.dataset.msg}"]`);
     if(same)el.scrollTop+=same.getBoundingClientRect().top-offset;
   }
   $("#latest").hidden=atEnd();
+}
+let highlighted,highlightTimer;
+function locateMessage(id){
+  const talk=$("#talk");
+  const target=()=>[...talk.querySelectorAll(".msg")].find(row=>row.dataset.msg===id);
+  if(!target()&&$("#search").value)search(false);
+  const row=target();
+  if(!row)return;
+  clearTimeout(highlightTimer);
+  highlighted?.classList.remove("located");
+  highlighted=row;
+  row.tabIndex=-1;
+  row.focus({preventScroll:true});
+  talk.scrollTop+=row.getBoundingClientRect().top-talk.getBoundingClientRect().top-16;
+  row.classList.add("located");
+  highlightTimer=setTimeout(()=>row.classList.remove("located"),1800);
 }
 function search(show){
   $("#searchBar").hidden=!show;
@@ -1403,8 +1461,10 @@ function compose(p){
   const missing=!recipient || (recipient!=="all"&&!p.agents[recipient]);
   const copy=p.director&&recipient!=="all"&&recipient!==p.director;
   notice.textContent=missing?"The recipient left. Choose who should get this note.":
-    copy?label(p,p.director)+" also receives this note as director.":
-    p.director&&recipient==="all"?"Every agent gets this note, which uses more tokens.":"";
+    copy?"The recipient replies. "+label(p,p.director)+" gets a copy as director.":
+    recipient!=="all"?"":
+    p.director?"Everyone gets this note, which uses more tokens. The director replies.":
+    p.roster.includes(p.turn)?"Both agents get this note. The agent in control replies.":"Both agents get this note. One replies.";
   notice.hidden=!notice.textContent;notice.classList.toggle("invalid",missing);
   $("#sendNote").disabled=missing||!$("#notetext").value.trim()||!!$("#note")._busy;
 }
@@ -1690,6 +1750,7 @@ document.addEventListener("click",async e=>{
   const b=e.target.closest("button");if(!b||b.disabled)return;
   const d=b.dataset,p=cur();
   if("close" in d)b.closest("dialog")?.close();
+  else if(d.locate)locateMessage(d.locate);
   else if("sidebar" in d)drawer("#sidebar",".rail");
   else if(d.report){
     const body=b.previousElementSibling, folded=body.classList.toggle("folded");
@@ -2028,6 +2089,19 @@ summary{cursor:pointer;padding:5px;font-weight:580}
 .msg.owner{justify-content:flex-end;--tone:var(--accentUI);margin-left:28px}
 .owner header{justify-content:flex-end}
 .owner .bubble{margin-left:auto;border-radius:13px 3px 13px 13px;background:var(--line);color:var(--ink)}
+.msg.owner>div{flex:1}
+.replyMark,.receipt,.originals,.replyLink{display:flex;align-items:center;gap:4px}
+.replyMark{height:21px;margin-top:3px;justify-content:flex-end;font-size:12px;color:var(--muted)}
+.receipt,.replyLink{max-width:100%;white-space:nowrap}
+.receipt>span,.replyMark svg,.originals svg{flex:none}
+.receipt.unanswered{color:var(--amber)}
+.replyLink,.originals button{padding:0;border:0;min-height:21px;border-radius:5px;background:transparent;box-shadow:none;font-size:12px;font-weight:550;color:var(--accentUI)}
+.replyLink:hover:enabled,.originals button:hover:enabled{background:var(--tint);text-decoration:underline;text-underline-offset:2px}
+.replyLink>span{flex:none}
+.replyMark svg,.originals svg{width:14px;height:14px}
+.originals{color:var(--accentUI);flex-wrap:wrap;gap:2px 5px;align-self:center}
+.msg.located .bubble{outline:2px solid var(--focus);outline-offset:2px}
+.msg:focus-visible{outline-offset:5px;border-radius:6px}
 #note{border:1px solid var(--line);border-radius:13px;padding:10px 11px;box-shadow:0 2px 4px #25214607}
 #note:focus-within{border-color:var(--focus);box-shadow:0 0 0 3px #7655ee17}
 #note textarea{padding:8px 10px;margin-bottom:7px;resize:none;min-height:49px;max-height:16vh;outline:0;border:0;box-shadow:none}
@@ -2272,6 +2346,9 @@ button.guidance{display:inline-flex;font-size:12px;min-height:20px;padding:0 2px
 #addForm .stack input{min-height:34px}
 #modelRules p{line-height:1.6}
 .face .configuration{font-size:12px;line-height:1.3;color:var(--muted);letter-spacing:0}
+.face .timing{display:flex;flex-direction:column;align-items:flex-end;flex:none}
+.face .timing .time{line-height:1}
+.face .owed{font-size:11px;line-height:1;font-weight:590;color:var(--tone);white-space:nowrap}
 .face .role.director{color:var(--tone);font-weight:620}
 .face:has(.configuration){gap:8px}
 @media(max-height:720px){
@@ -2373,7 +2450,7 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 #note select{max-width:min(56%,260px);text-overflow:ellipsis;min-height:27px}
 #note textarea{line-height:1.42;height:56px;min-height:36px}
 #note .sub{font-size:12px}
-#note #audience{margin:0 0 8px 3px}
+#note #audience{margin:0 0 8px 3px;overflow-wrap:anywhere}
 #note #audience.invalid{color:var(--red)}
 #note button[disabled]{opacity:.72}
 #alerts .card{padding:11px 12px;background:var(--cream);border-color:var(--goldLine);color:var(--amber)}
@@ -2724,7 +2801,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 <section id="blank" hidden>
   <img class="crest" alt="">
   <h1>One board for your agents</h1>
-  <p>Choose a folder and at least two agents. They’ll plan the work here, then take turns on the board.</p>
+  <p>Choose a folder and at least two agents. They’ll plan the work here, then collaborate on the board.</p>
   <button class="primary" id="first" data-icon="plus">New project</button> <button data-prefs="1">Settings</button>
 </section>
 <main id="main" hidden>
@@ -2759,7 +2836,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
         <button class="jump" id="latest" hidden data-icon="down">Latest</button>
       </div>
       <form class="footer" id="note">
-        <textarea id="notetext" rows="2" placeholder="Write a note…" aria-label="Your note"></textarea>
+        <textarea id="notetext" rows="2" placeholder="Write a note…" aria-label="Your note" aria-describedby="audience"></textarea>
         <p class="sub" id="audience" hidden></p>
         <div class="row"><span class="sub">To</span><select name="to" id="to" aria-label="Send note to"></select><div class="grow"></div><button class="primary" id="sendNote" title="Enter to send, Shift + Enter for a new line">Send <span data-icon="send"></span></button></div>
       </form>
