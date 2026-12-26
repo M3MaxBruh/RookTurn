@@ -155,13 +155,21 @@ RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leav
 
 All agents except local models start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
 
-Closing the board window hides it. Click RookTurn in the Dock to bring it back. Stop work asks the agents to finish their current To Do and wait. Removing a project ends its agents and keeps your files.
+Closing the board window hides it. Click RookTurn in the Dock to bring it back. Removing a project ends its agents and keeps your files.
 
 ### Write to your agents
 
 Your message reaches an agent after the step it is on, or at once if it is waiting. A long step, such as a test run of several minutes, ends first. Under your message you see whether it is waiting, read or answered. An agent has to answer before it can hand over or open the board. If you write to everyone, the director answers, or in a pair the agent that has control.
 
 A Codex agent in a Terminal window of its own gets your message when it next uses the board.
+
+### Pause and resume
+
+Click **Pause work** when you want a project to rest. An agent that works finishes its current To Do, then closes. One that only waits closes after five seconds; until then, **Resume work** takes the click back. Each card shows how far its agent is. **Close now** doesn’t wait: an unfinished To Do reopens and may be partly done.
+
+A closed agent uses nothing. You can still read the board, add To Dos and write notes. A note to a closed agent waits until you resume. If you tick **Open it to answer**, just that agent opens, answers and closes again. Local models have nothing to close and stay.
+
+**Resume work** asks whether to reopen the agents with their earlier conversations, start them fresh or leave them closed. An agent that picks up a long conversation has to read it again, so a pause of a few minutes saves little. **Reconnect all agents** leaves paused projects alone.
 
 ### Quit and reconnect
 

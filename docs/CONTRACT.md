@@ -149,7 +149,7 @@ every agent the project ever had, so always look names up there:
 
 `can` holds booleans. For each `false` there is a sentence in `why` under the same key.
 
-- `agent.can`: `give_control`, `remove`, `reopen` (only when it is `offline`, or `paused` with a message of the owner to answer), `direct` (can be made
+- `agent.can`: `give_control`, `remove`, `reopen` (only when it is `offline`, or while work is paused `paused` or `failed` with a message of the owner to answer), `direct` (can be made
   director: it is a team, and this agent is not the director already)
 - `agent.can.pick_up`: there is an earlier conversation to go on with. `why.pick_up` says why not. It does not depend on the state. See Reconnecting
 - `project.can`: `open_board`, `add_agent`, `restore` (at least one agent is offline and can be brought back, and work is not paused)

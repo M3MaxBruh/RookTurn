@@ -100,7 +100,7 @@ class Pause(B.Flow):
     # ---------- what stays closed
     def test_reconnecting_leaves_a_paused_board_alone(self):
         b, pid = self.board(*PAIR); self.pause(b, pid); [b.closed(pid, a) for a in PAIR]; self.assertEqual(b.restorable(pid), ([], S.PAUSED)); self.assertEqual(b.gone(pid)[0], list(PAIR)); s = b.snapshot()["projects"][0]; self.assertEqual((s["can"]["restore"], s["why"]["restore"], s["stopped"]), (False, S.PAUSED, True))
-        self.assertIn(S.PAUSED, self.refused(S.restore, b, pid)); self.assertIn(S.PAUSED, self.refused(S.restore, b, pid, "codex")); self.refused(S.restore_all, b); a = s["agents"]["codex"]; self.assertEqual((a["can"]["reopen"], a["why"]["reopen"]), (False, S.PAUSED)); b.note(pid, "codex", "Are you there?"); self.assertTrue(b.snapshot()["projects"][0]["agents"]["codex"]["can"]["reopen"])
+        self.assertIn(S.PAUSED, self.refused(S.restore, b, pid)); self.assertIn(S.PAUSED, self.refused(S.restore, b, pid, "codex")); self.refused(S.restore_all, b); a = s["agents"]["codex"]; self.assertEqual((a["can"]["reopen"], a["why"]["reopen"]), (False, S.PAUSED)); b.note(pid, "codex", "Are you there?"); self.assertTrue(b.snapshot()["projects"][0]["agents"]["codex"]["can"]["reopen"]); [b.facts(pid, a).update(failed="It could not start.") for a in PAIR]; self.assertEqual([a["can"]["reopen"] for a in b.snapshot()["projects"][0]["agents"].values()], [False, True]); [b.facts(pid, a).update(failed="") for a in PAIR]
         b.stop_work(pid, False); s = b.snapshot()["projects"][0]; self.assertTrue(s["can"]["restore"]); self.assertEqual({a["state"] for a in s["agents"].values()}, {"offline"}); self.assertIsNone(s["agents"]["codex"]["pause"])
 
 if __name__ == "__main__": unittest.main()

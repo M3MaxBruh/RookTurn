@@ -1985,7 +1985,7 @@ class Board:
             why["give_control"] = self.reachable(pid, aid)
         if self.cannot_remove(pid, aid):
             why["remove"] = self.cannot_remove(pid, aid)
-        if state == "paused":
+        if state == "paused" or state == "failed" and p["stop"]:
             if not self.owed(pid, aid):
                 why["reopen"] = PAUSED
         elif state != "offline":
