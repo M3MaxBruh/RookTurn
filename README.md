@@ -169,6 +169,8 @@ Click **Pause work** when you want a project to rest. An agent that works finish
 
 A closed agent uses nothing. You can still read the board, add To Dos and write notes. A note to a closed agent waits until you resume. If you tick **Open it to answer**, just that agent opens, answers and closes again. Local models have nothing to close and stay.
 
+![Harbor Notes is paused. Claude and Grok are closed, and the local model is standing by. Grok’s card offers Open to answer for a waiting note. Resume work is at the top right.](docs/images/paused.png)
+
 **Resume work** asks whether to reopen the agents with their earlier conversations, start them fresh or leave them closed. An agent that picks up a long conversation has to read it again, so a pause of a few minutes saves little. **Reconnect all agents** leaves paused projects alone.
 
 ### Quit and reconnect
