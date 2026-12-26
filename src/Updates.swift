@@ -46,7 +46,7 @@ struct Release {
 
     static func number(_ text: String) -> [Int]? {
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 3, parts.allSatisfy({ (1...4).contains($0.count) && $0.allSatisfy { ("0"..."9").contains($0) } }) else { return nil }
+        guard parts.count == 3, parts.allSatisfy({ (1...4).contains($0.count) && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
         return parts.compactMap { Int($0) }
     }
     static func newer(_ a: String, than b: String) -> Bool {
