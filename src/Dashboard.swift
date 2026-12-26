@@ -505,7 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 }
 
-#if !TESTING      // tests/window.swift has a main of its own
+#if !TESTING && !NOMAIN      // tests/window.swift and tools/release_check.swift have a main of their own
 @main
 @MainActor
 enum Main {
