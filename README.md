@@ -2,7 +2,7 @@
 
 RookTurn is a Mac app that lets several AI coding agents work on one project without getting in each other's way. It works like a chess clock: one agent has control at a time, and only that agent is meant to change files. You watch the board, write notes, and answer what the agents ask you.
 
-![The board: the agents and their clocks, the To Dos, the conversation, and what waits for you](docs/images/board.png)
+![The board: five agents and their clocks, the To Dos, the conversation with an answered, a read and a waiting message, and what waits for you](docs/images/board.png)
 
 The agents can be any mix of:
 
@@ -37,7 +37,7 @@ You can drag `dist/RookTurn.app` to your Applications folder.
 
 The first time, the app asks for your name (optional), checks your accounts, looks for local models and helps you start a project.
 
-![The welcome screen](docs/images/first-run.png)
+![The welcome screen, with your display name and the setup steps](docs/images/first-run.png)
 
 It starts dark. Choose Light or Match my Mac under Appearance in Settings.
 
