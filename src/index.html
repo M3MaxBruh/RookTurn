@@ -314,6 +314,8 @@ async function saveRules(){
 }
 function refreshPrefs(){
   if(!prefs.open)return;
+  const toggle=$("#planSwitch");
+  if(toggle&&!toggle.hasAttribute("aria-busy"))toggle.checked=!!state.usage?.on;
   if($("#routerSettings"))return refreshRouterSettings();
   if($("#ownerRules")){
     if(rulesDraft===null&&$("#ownerRules").value!==state.setup.rules)showRules();
@@ -360,7 +362,10 @@ function prefStep(n){
       <label for="ownerName">Display name <small>Optional</small></label><input id="ownerName" maxlength="40" placeholder="You" autocomplete="off" value="${esc(state.setup.owner_name)}">
       <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>`,
     `<p>Use one account for several agents. Local models don’t need one.</p>
-      <div id="sourceList"></div><p class="sub">Sign-in opens in Terminal. {{name}} only checks whether you’re signed in.</p>`,
+      ${state.usage?`<label class="planSetting"><span class="grow"><span id="planLabel">Show how much is left of your plans</span>
+        <span class="sub" id="planHint">{{name}} asks the tools you’re signed in to. This uses no tokens. Turn it off to stop these checks.</span></span>
+        <input type="checkbox" role="switch" id="planSwitch" aria-labelledby="planLabel" aria-describedby="planHint" ${state.usage.on?"checked":""}></label>`:""}
+      <div id="sourceList"></div><p class="sub">Sign-in opens in Terminal.</p>`,
     `<p>Choose where your model runs. No cloud account needed.</p>
       <div class="connectOptions" role="group" aria-label="Add connection">
         <button id="addLink" data-link="" type="button">${icon("local")}<span class="grow">This Mac<span class="sub">Add a local server</span></span>${icon("plus")}</button>
@@ -412,7 +417,17 @@ function prefError(box,message){
   el.textContent=message;el.hidden=false;el.scrollIntoView({block:"nearest"});
 }
 prefs.oncancel=e=>{e.preventDefault();navigatePrefs(null,true)};
+prefs.addEventListener("change",async e=>{
+  const b=e.target;
+  if(b.id!=="planSwitch")return;
+  const on=b.checked;
+  b.setAttribute("aria-busy","true");$("#prefs .error").hidden=true;
+  const ok=await send("/api/setup/usage",{on},m=>b.isConnected&&prefs.open?prefError(prefs,m):notice(m));
+  if(!ok)b.checked=!!state.usage?.on;
+  b.removeAttribute("aria-busy");
+});
 prefs.onclick=async e=>{
+  if(e.target.matches("#planSwitch[aria-busy]")){e.preventDefault();return}
   const b=e.target.closest("button");if(!b||b.disabled||changing)return;
   const d=b.dataset;
   if(d.step!==undefined)return navigatePrefs(+d.step);
@@ -1501,6 +1516,65 @@ window.addEventListener("resize",()=>{
   if(innerWidth>1200&&!$(".cols.focus"))$("#inboxSheet").close();
 });
 
+function planFor(g){
+  return state.usage?.on&&g&&!g.provider&&g.usage?state.usage.sources[g.usage]:null;
+}
+function planPace(s,level){
+  if(!level)return "";
+  if(s.unit!=="percent")return level==="red"?"None left":"Running low";
+  return {green:"On pace",yellow:"Behind",red:"Well behind"}[level];
+}
+function planValue(s){
+  return s.unit==="dollars"&&s.left==null?"Spent "+s.text:s.text+" left";
+}
+function planMark(level,old){
+  return old?"◷":({green:"✓",yellow:"↘",red:"!"}[level]||"");
+}
+// Readings change independently of clocks, focus and the buttons on the cards.
+function updatePlans(p){
+  for(const b of $$("#clock [data-plan]")){
+    const g=p.agents[b.dataset.plan], s=planFor(g);
+    if(!s)continue;
+    const old=s.state==="old", value=(s.state==="ok"||old)&&s.text;
+    const level=old?"old":s.level||"plain";
+    const summary=value?[old?"Last reading":"",planValue(s),planPace(s,s.level)].filter(Boolean).join(", "):s.why;
+    const name=g.label+" · "+s.name+" plan details. "+summary;
+    if(b.getAttribute("aria-label")!==name)b.setAttribute("aria-label",name);
+    const mark=planMark(s.level,old);
+    put(b,value?`<span class="planChip ${esc(level)}">${mark?`<b>${mark}</b>`:""}<span class="cut">${esc(s.text)}</span></span>`:"Plan ›");
+  }
+}
+const planTime=t=>new Date(t*1000).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+function planDetails(p){
+  const el=$("#planDetails");
+  if(!el)return;
+  const s=planFor(p.agents[el.dataset.id]);
+  if(!s)return $("#sheet").close();
+  const old=s.state==="old";
+  const rows=s.windows.map(w=>{
+    const value=w.left!=null&&w.text, pace=planPace(s,w.level);
+    const reset=w.resets?(value?"Resets ":"Reset ")+planTime(w.resets):"Reset time unavailable";
+    return `<div class="planRow">
+      <div class="row"><strong class="grow">${esc(w.label)}</strong>
+      ${value?`<strong>${esc(w.text)} left</strong>`:""}</div>
+      ${value?`<svg class="planTrack" aria-hidden="true"><rect height="100%" class="${old?"old":esc(w.level)}" width="${Math.min(100,Math.max(0,Number(w.left)))}%"/></svg>`:""}
+      <div class="row sub"><span class="grow">${esc(reset)}</span><span>${value?esc(pace):"Awaiting update"}</span></div>
+    </div>`;
+  }).join("");
+  put(el,`<p class="sub">All agents on this plan share its limits.</p>
+    ${s.why?`<p class="info">${old?"Last reading only. ":""}${esc(s.why)}</p>`:""}
+    ${rows||(!s.text?"":`<div class="planRow"><strong>${esc(planValue(s))}</strong>
+      ${s.level?`<p>${esc(planPace(s,s.level))}</p>`:""}
+      ${s.resets?`<p class="sub">Resets ${esc(planTime(s.resets))}</p>`:""}</div>`)}
+    ${s.read?`<p class="sub">Last read ${esc(planTime(s.read))}</p>`:""}`);
+}
+function showPlan(p,g){
+  const s=planFor(g);
+  if(!s)return;
+  sheet(s.name+" plan",`<div id="planDetails" class="stack" data-id="${esc(g.id)}"></div>`);
+  planDetails(p);
+}
+
 function faces(p) {
   const c=$("#clock");
   const focus=c.contains(document.activeElement)?document.activeElement:null;
@@ -1518,17 +1592,20 @@ function faces(p) {
     const close=pause&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
     const answer=pause&&!p.refresh&&!p.closing&&g.can.reopen?openForReply(g):"";
     const tools=pause&&(show||close||answer)?`<div class="pauseActions row">${show}${close}${answer}</div>`:show;
+    const plan=planFor(g);
+    const badge=plan?`<button class="planButton ${plan.unit==="percent"?"":"wide"}" data-plan="${esc(g.id)}" aria-haspopup="dialog"></button>`:"";
     const progress=pause?`<span class="pauseDetail ${g.attention?"attention":""}"><i class="dot"></i><span>${esc(g.state==="failed"?"Start failed · ":"")}${esc(pause.text)}</span></span>`:
       `<span class="row"><span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
       <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show?"":icon("right")}</span>`;
     return `<div class="seat ${on?"on":""} ${pause?"pausing":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
       <span class="row">${avatar(who)}<span class="grow"><strong class="cut">${esc(g.label)}</strong><span class="role cut ${g.role==="director"?"director":""}">${esc(role)}</span></span>
-      <span class="timing"><span class="time"></span>${pending}</span></span><span class="configuration cut" title="${esc(detailLine)}">${esc(detailLine)}</span>
-      ${progress}</button>${tools}</div>`;
+      <span class="timing"><span class="time"></span>${plan?"":pending}</span></span><span class="row"><span class="configuration cut grow" title="${esc(detailLine)}">${esc(detailLine)}</span>${plan?pending:""}</span>
+      ${progress}</button>${badge}${tools}</div>`;
   }).join(""));
+  updatePlans(p);
   if(replaced&&position){
     const face=$$(".face").find(el=>el.dataset.agent===position);
-    const action=["show","interrupt","reopen"].find(key=>key in focus.dataset);
+    const action=["plan","show","interrupt","reopen"].find(key=>key in focus.dataset);
     (action&&face?.parentElement.querySelector("[data-"+action+"]")||face)?.focus({preventScroll:true});
   }
   sizeSlots();tick();
@@ -1985,7 +2062,7 @@ function render(){
     if($("#projectControls"))projectControls(p);
     if($("#vaultPlan"))vaultReady(p);
     if($("#refreshPlan"))refreshReady(p);
-    agentControls(p);updateAdd(p);
+    planDetails(p);agentControls(p);updateAdd(p);
     const form=$("#taskForm");
     if(form){
       const t=p.todos.find(t=>t.num===+form.dataset.num);
@@ -2107,6 +2184,7 @@ document.addEventListener("click",async e=>{
     if(focused&&pick===p.id&&document.activeElement===document.body)b.focus({preventScroll:true});
   }
   else if(b.id==="remove")removeProject(p);
+  else if(d.plan)showPlan(p,p.agents[d.plan]);
   else if(d.agent)agentSheet(p,p.agents[d.agent]);
   else if(b.id==="prev"||b.id==="next")$("#clock").scrollBy({left:(b.id==="prev"?-1:1)*($(".face").offsetWidth+12),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
   else if(d.give)sheetAction("control",{to:d.give});
@@ -3186,6 +3264,43 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
  .response button{padding-inline:6px}
 }
 
+/* Plan controls are siblings of the agent buttons. Reserve space by unit, never by value. */
+.seat:has(.planButton){--planWidth:64px}
+.seat:has(.planButton.wide){--planWidth:96px}
+.seat:has(.planButton.wide) .face>.row:first-child{gap:5px}
+.seat:has(.planButton.wide) .face .avatar{width:28px;height:28px}
+.seat:has(.planButton) .face{padding-inline:13px;padding-top:12px}
+.seat:has(.planButton) .face>.row:first-child{gap:7px;min-height:46px}
+.seat:has(.planButton) .face .avatar{width:31px;height:31px;align-self:flex-start;margin-top:3px}
+.seat:has(.planButton) .face .timing{padding-top:24px;min-width:var(--planWidth)}
+.seat:has(.planButton) .face .time{font-size:19px}
+.seat:has(.planButton) .face strong{display:block;white-space:nowrap;line-height:1.3}
+.seat:has(.planButton) .face>.row:first-child>.grow{align-self:flex-start}
+.seat:has(.planButton) .face .owed{font-size:10.5px}
+#clock:has(.planButton) .pausing .face{gap:5px;padding-top:12px}
+#clock:has(.planButton) .pausing .face>.row:first-child{min-height:46px}
+#clock:has(.planButton) .pausing:has(.pauseActions) .face{padding-bottom:44px}
+.planButton:not(.wide) .planChip{width:60px}
+.seat .planButton{position:absolute;top:10px;right:12px;min-height:26px;max-width:var(--planWidth);padding:2px;border:none;border-radius:20px;background:transparent;color:var(--muted);font-size:12px;box-shadow:none;transition:none}
+.seat .planButton:hover:enabled{background:var(--line);color:var(--ink)}
+.planChip{display:flex;gap:3px;align-items:center;justify-content:center;min-width:0;border-radius:16px;color:#0f1721;padding:2px 4px;height:21px;font-size:12px;font-weight:700;letter-spacing:-.2px;font-variant-numeric:tabular-nums;background:var(--plan)}
+.planButton.wide .planChip{font-size:11px;gap:2px;padding-inline:4px}
+.planButton.wide .planChip.plain{padding-inline:7px}
+.seat:has(.planButton.wide) .face .role{font-size:11px}
+.planChip.plain{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.planChip.green,.planTrack .green{--plan:#52de9e}
+.planChip.yellow,.planTrack .yellow{--plan:#ffcf4d}
+.planChip.red,.planTrack .red{--plan:#ff6e69}
+.planChip.old,.planTrack .old{--plan:#c2c7d1}
+.planTrack{display:block;width:100%;height:7px;border-radius:6px;overflow:hidden;background:var(--line);margin:9px 0}
+.planTrack rect{fill:var(--plan)}
+.planRow{padding:13px 15px;border-radius:12px;background:var(--soft);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#prefsBody .planSetting{display:flex;align-items:center;gap:12px;background:var(--soft);border-radius:12px;padding:12px;margin:0 0 14px;cursor:pointer}
+.planSetting .sub{display:block;font-weight:400}
+#planSwitch{appearance:none;flex:none;width:36px;height:22px;border-radius:14px;background:var(--muted);padding:3px;margin:0;border:none;cursor:pointer}
+#planSwitch:checked{background:#087567}
+#planSwitch::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#planSwitch:checked::before{margin-left:14px}
 </style>
 </head>
 <body>
