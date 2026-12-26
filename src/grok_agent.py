@@ -40,6 +40,7 @@ BOARD_TOOL = re.compile(r"board__[a-z]+(_[a-z]+)*")      # how Grok names the bo
 CLIENT = {"protocolVersion": 1, "clientInfo": {"name": "rookturn", "title": "RookTurn", "version": "1"},
           "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}
 REFUSED = "The action you asked for was not allowed. %s Carry on with the rest of your work."
+GO_ON = "Go on with what you were doing."
 TYPED = "Grok gets this when its turn ends. To reach it sooner, send it a message on the board."
 
 
@@ -207,6 +208,7 @@ class Agent:
         self.asks = os.environ.get("BOARD_HOOK_URL") or ""      # set for an agent without a window: the app asks
         self.printing, self.asking, self.fresh, self.shown, self.calls = threading.Lock(), threading.Lock(), True, set(), {}
         self.typed, self.answer, self.busy = queue.Queue(), None, False
+        self.running, self.broke_off = set(), False      # the steps it is on, and whether its turn was ended for a message from the owner
 
     # ---------- the window ----------
     def say(self, text, end="\n"):
@@ -258,6 +260,7 @@ class Agent:
         if kind == "agent_message_chunk":
             self.stream((u.get("content") or {}).get("text") or "")
         elif kind in ("tool_call", "tool_call_update"):
+            self.running.add(u.get("toolCallId"))
             call, name = u.get("toolCallId"), str((u.get("rawInput") or {}).get("tool_name") or "") if isinstance(u.get("rawInput"), dict) else ""
             if kind == "tool_call_update" and u.get("title") and call not in self.shown:      # the first word has only the tool's own name
                 self.shown.add(call)
@@ -267,8 +270,16 @@ class Agent:
             if u.get("status") in ("failed", "completed"):
                 self.calls.pop(call, None)
                 self.shown.discard(call)
+                self.running.discard(call)
+                self.between()
         elif kind == "auto_compact_completed":      # it no longer has all the board told it
             self.hook("start", {}, 5)
+
+    def between(self):
+        """A step is done. Grok takes a new message only after its turn, so if the owner wrote, end the turn here: what it did stays in the conversation, and it goes on with the message."""
+        if self.busy and not self.running and not self.broke_off and not self.refused and (self.hook("notes", {}, 5) or {}).get("waiting"):
+            self.broke_off = True
+            self.grok.send({"method": "session/cancel", "params": {"sessionId": self.session}})
 
     def asked(self, method, params):
         if method != "session/request_permission":
@@ -351,7 +362,8 @@ class Agent:
 
     def turn(self, text):
         """One turn. Returns None when it ended by itself, or (a reason in approvals.PAUSED, what else the owner should know)."""
-        self.refused, self.busy = "", True
+        self.refused, self.busy, self.broke_off = "", True, False
+        self.running.clear()
         try:
             why = self.grok.ask("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}).get("stopReason")
         except Said as e:
@@ -388,6 +400,8 @@ class Agent:
             while self.refused == permission_hook.CLOSED and self.hook("clear", {}) is None:      # asking again would only be refused again
                 self.pause()
             return REFUSED % self.refused
+        if self.broke_off:
+            return (self.hook("notes", {"take": True}) or {}).get("text") or GO_ON
         while True:
             said = self.hook("stop", {})
             if said is not None:

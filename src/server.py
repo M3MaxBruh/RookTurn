@@ -44,6 +44,7 @@ NAME = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "grok": "Grok"
 PLAN_TURNS = 3
 PLAN_CHARS = 200
 OPEN_GRACE = 30      # seconds the other agent gets first pick of an open board
+REMINDERS = 3        # times an agent is told that the owner still waits for its answer, before it may go on without one
 NUDGES = 6           # reminders before the window says an agent has gone idle
 MAX_AGENTS = 8
 CLOSING = "This project's Terminal windows are being closed."
@@ -57,6 +58,8 @@ LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not conne
 SHORT = 300          # characters an older message between agents keeps in a status that is not full
 SHORT_NOTE = 160     # the same for how a finished To Do went
 NEWS = 600           # characters of the owner's answer for agents of a team that neither asked for it nor wait on it
+CODEX_READY = "Ask Codex to do anything"      # stands in its place to type while that is empty and nothing is being asked
+KNOCK = "The owner wrote to you on the board (M%d). Call the board tool status with show [\"M%d\"] now and answer with tell_owner before you go on. If you have answered it already, just go on."
 ANSWER = re.compile(r"[DY]\d+(?:: | completed: | is not done after all: )")      # how the owner's answers stand in the conversation
 NEWS_OF = re.compile(r"The owner (?:decided|completed) ([DY]\d+) \(")
 LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and use the board.",
@@ -103,6 +106,12 @@ def fits(text, what):
     return text
 
 
+def clip_line(text, most=100):
+    """The beginning of a text in one line, to say which one is meant."""
+    text = " ".join(text.split())
+    return text if len(text) <= most else text[:most].rstrip() + "..."
+
+
 def clip(text, most, key):
     """The beginning of a long text, and how to get the rest. Nothing is ever shortened without saying so."""
     if len(text) <= most + 80:      # what the hint would take
@@ -125,7 +134,8 @@ CREATE TABLE IF NOT EXISTS todos(
   created REAL, started REAL, finished REAL);
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, project INTEGER, sender TEXT, recipient TEXT,
-  body TEXT, kind TEXT, round INTEGER, pick TEXT, created REAL);
+  body TEXT, kind TEXT, round INTEGER, pick TEXT, created REAL,
+  asks TEXT, seen REAL, answered REAL, answer INTEGER);
 CREATE TABLE IF NOT EXISTS decisions(
   id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, asker TEXT, question TEXT,
   context TEXT, options TEXT, todo INTEGER, answer TEXT, created REAL, answered REAL,
@@ -136,7 +146,7 @@ CREATE TABLE IF NOT EXISTS errands(
   acked REAL, shown INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS inbox(
   id INTEGER PRIMARY KEY, project INTEGER, agent TEXT, body TEXT, created REAL,
-  delivered INTEGER DEFAULT 0, wakes INTEGER DEFAULT 1);
+  delivered INTEGER DEFAULT 0, wakes INTEGER DEFAULT 1, message INTEGER);
 CREATE TABLE IF NOT EXISTS agents(
   seq INTEGER PRIMARY KEY, project INTEGER, id TEXT, kind TEXT, provider TEXT, model TEXT,
   label TEXT, clock REAL DEFAULT 0, pick TEXT, added REAL, removed REAL, effort TEXT, base TEXT, provider_type TEXT, own_window INTEGER DEFAULT 0, away INTEGER DEFAULT 0, conversation TEXT, UNIQUE(project, id));
@@ -324,7 +334,7 @@ class Board:
         return self.live.setdefault((pid, agent), {
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
-            "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
+            "reminded": {}, "knocked": 0, "typed": 0, "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
             "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
@@ -358,14 +368,16 @@ class Board:
             self.facts(pid, sender)["had"].add("M%d" % num)
         return num
 
-    def post(self, pid, agent, body, wakes=True):
-        self.run("INSERT INTO inbox(project,agent,body,created,wakes) VALUES(?,?,?,?,?)", pid, agent, body, time.time(), int(wakes))
+    def post(self, pid, agent, body, wakes=True, message=None):
+        """message: the owner's message this is, if this agent has to answer it."""
+        self.run("INSERT INTO inbox(project,agent,body,created,wakes,message) VALUES(?,?,?,?,?,?)", pid, agent, body, time.time(), int(wakes), message)
 
     def drain(self, pid, agent):
         rows = self.q("SELECT * FROM inbox WHERE project=? AND agent=? AND delivered=0 ORDER BY id", pid, agent)
         if rows:
             self.run("UPDATE inbox SET delivered=1 WHERE project=? AND agent=? AND delivered=0", pid, agent)
         self.facts(pid, agent)["last_mail"] = [r["id"] for r in rows]
+        self.has_seen(r["message"] for r in rows)
         return [r["body"] for r in rows]
 
     def has_mail(self, pid, agent):
@@ -495,6 +507,8 @@ class Board:
                     if f["cancels"] == cancels:
                         f["seen"] = f["last_call"] = time.time()
                     out = [x for x in self.looks(pid) if x["asker"] == agent]
+                    if out and self.owed(pid, agent, False):
+                        return self.reply(pid, agent, "Not every report is in yet. Answer the owner, then call get_reports again.")
                     if not out:
                         return self.reply(pid, agent, "All reports are in. They say what each member saw; check anything you rely on.")
                     if time.time() >= end or not alive():
@@ -549,6 +563,9 @@ class Board:
                     if f["cancels"] == cancels:      # not after its goodbye, which also wakes this call
                         f["seen"] = time.time()
                     why = self.wake_reason(p, agent)
+                    if not why and self.owed(pid, agent):      # the owner's messages come through whoever has control, also after Stop Work
+                        self.remind(pid, agent)
+                        why = "note" if self.owed(pid, agent) else None
                     if why:
                         if why == "stop":
                             f["stop_seen"] = p["stop_epoch"]
@@ -795,6 +812,8 @@ class Board:
             lines.append("%s has control. Call wait; you will be woken the moment that changes." % self.name(pid, p["turn"]))
         mail = self.drain(pid, agent)
         self.learn(pid, agent, mail, knows)
+        if self.owed(pid, agent):
+            lines.insert(0, self.owed_line(pid, agent) + ("" if p["turn"] == agent else " Read what you need for it, but without control you change no files and no To Dos. Then call wait again.") + "\n")
         if mail:
             lines += ["", "New for you:"] + ["- " + m for m in mail]
         short = bool(d) and d != agent and not full      # the director hands out the work, so a member needs only its own
@@ -816,6 +835,8 @@ class Board:
         p, out, mail, knows = self.project(pid), [text], self.drain(pid, agent), self.facts(pid, agent)["knows"]
         self.learn(pid, agent, mail, knows)
         out += ["New for you: " + m for m in mail]
+        if self.owed(pid, agent):
+            out.append(self.owed_line(pid, agent))
         ack = self.ack_line(pid, agent, knows)
         if ack:
             out.append(ack)
@@ -1003,6 +1024,82 @@ class Board:
         self.changed()
         return "Added " + "; ".join(made) + "."
 
+    # ---------- the owner's messages want an answer ----------
+    def answers_for(self, pid):
+        """Who answers what the owner writes to everyone: the director, or in a pair whoever has control, else the first that is there."""
+        turn, team = self.project(pid)["turn"], self.ids(pid)
+        return self.director(pid) or (turn if turn in team else next((a for a in team if self.connected(pid, a)), team[0]))
+
+    def owed(self, pid, agent, seen=None):
+        """The owner's messages that this agent has not answered. seen: only those it was given, or only those it was not."""
+        return [m for m in self.q("SELECT * FROM messages WHERE project=? AND asks=? AND answered IS NULL ORDER BY id", pid, agent) if seen is None or bool(m["seen"]) == seen]
+
+    def has_seen(self, messages):
+        for m in messages:
+            if m:
+                self.run("UPDATE messages SET seen=COALESCE(seen,?) WHERE id=?", time.time(), m)
+
+    @staticmethod
+    def quoted(rows):
+        return " and ".join("\"%s\" (M%d)" % (clip_line(m["body"]), m["id"]) for m in rows)
+
+    def owed_line(self, pid, agent):
+        rows = self.owed(pid, agent)
+        return "ANSWER THE OWNER FIRST: They wait for your answer to %s. Give it with tell_owner now, before you go on, even if it is one line." % self.quoted(rows)
+
+    def take_notes(self, pid, agent):
+        """What the owner wrote to an agent that is in the middle of its work, and that it has not been given yet. Empty: nothing."""
+        rows = self.q("SELECT i.id, i.body, i.message FROM inbox i JOIN messages m ON m.id=i.message WHERE i.project=? AND i.agent=? AND i.delivered=0 AND m.asks=i.agent AND m.answered IS NULL ORDER BY i.id", pid, agent)
+        if not rows:
+            return ""
+        for r in rows:
+            self.run("UPDATE inbox SET delivered=1 WHERE id=?", r["id"])
+        self.has_seen(r["message"] for r in rows)
+        self.learn(pid, agent, [r["body"] for r in rows], self.facts(pid, agent)["knows"])
+        self.changed()
+        return "\n\n".join(["New on the board, from the owner while you work:"] + [clip(r["body"], LIMITS["message"], "M%d" % r["message"]) for r in rows] + [self.owed_line(pid, agent) + " Then go on with what you were doing, unless they ask for something else."])
+
+    def remind(self, pid, agent):
+        """It has the owner's message and goes on without an answer. After a few reminders it may, so that a weak model cannot stop everyone, and the owner sees it."""
+        f = self.facts(pid, agent)
+        for m in self.owed(pid, agent, True):
+            f["reminded"][m["id"]] = f["reminded"].get(m["id"], 0) + 1
+            if f["reminded"][m["id"]] > REMINDERS:
+                self.no_answer(pid, m)
+
+    def no_answer(self, pid, m):
+        self.run("UPDATE messages SET answered=?, answer=0 WHERE id=?", time.time(), m["id"])
+        self.say(pid, "system", "%s went on without answering your message \"%s\"." % (self.name(pid, m["asks"]), clip_line(m["body"])))
+        self.changed()
+
+    def need_answers(self, pid, agent):
+        new = self.take_notes(pid, agent)
+        if new:
+            raise BoardError("Nothing was sent yet. " + new)
+        self.remind(pid, agent)
+        if self.owed(pid, agent):
+            raise BoardError("Nothing was sent yet. " + self.owed_line(pid, agent) + " Then hand over.")
+
+    def knock(self):
+        """An agent in Codex's tool takes what is typed into its window after the step it is on. If it is not listening to the board, tell it there that the owner wrote."""
+        due = []
+        with self.cond:
+            for (pid, agent), f in list(self.live.items()):
+                if f["waiting"] or f["collecting"] or f["needs"] or not self.connected(pid, agent) or not self.runs_hidden(pid, agent) or agent not in self.ids(pid):
+                    continue
+                if catalog.TOOL.get(self.member(pid, agent)["kind"], self.member(pid, agent)["kind"]) != "codex" or self.approvals.of(pid, agent):
+                    continue
+                new = [m for m in self.owed(pid, agent, False) if m["id"] > f["knocked"] and m["created"] < time.time() - 0.3]      # it may be just calling the board
+                if new:
+                    due.append((pid, agent, new[-1]["id"], f["typed"]))
+        for pid, agent, num, typed in due:      # as a paste, which no question on the screen takes for an answer; and Enter only while this very text stands there
+            text = KNOCK % (num, num)
+            if typed == num or self.hidden.type(pid, agent, "\x1b[200~%s\x1b[201~" % text, [CODEX_READY]):
+                self.facts(pid, agent)["typed"] = num
+                time.sleep(0.5)      # right after a paste, Return would only be a new line
+                if self.hidden.type(pid, agent, "\r", [text]):
+                    self.facts(pid, agent)["knocked"] = num
+
     def tell_director(self, pid, about, text):
         """In a team the director hears what the owner says to a member, since only the director acts on an open board."""
         d = self.director(pid)
@@ -1071,11 +1168,16 @@ class Board:
         p, message, d = self.project(pid), fits(message, "message"), self.director(pid)
         if not message:
             raise BoardError("Write what the owner should know.")
+        waited = self.owed(pid, agent, True)      # not one that arrives with the answer to this call
         num = self.say(pid, agent, message, "owner", "tell")
+        for m in waited:
+            self.run("UPDATE messages SET answered=?, answer=? WHERE id=?", time.time(), num, m["id"])
         if d and d != agent:
             self.post(pid, d, "%s told the owner: %s" % (self.name(pid, agent), clip(message, SHORT, "M%d" % num)), wakes=False)
         self.changed()
         notify("%s wrote to you" % self.name(pid, agent), "%s: %s" % (p["name"], message), pid)
+        if waited:
+            return "The owner can read it now. It counts as your answer to %s. If it does not answer that, call tell_owner again now. Then carry on." % self.quoted(waited)
         return "The owner can read it now, and no agent was woken. It is news, not a question and not their yes: for those use ask_owner. Carry on."
 
     def ask_owner(self, pid, agent, question, options=None, context="", todo=None):
@@ -1133,6 +1235,7 @@ class Board:
         message = fits(message, "message")
         if not message:
             raise BoardError("Write a message, or use open_board if you have nothing to say.")
+        self.need_answers(pid, agent)
         self.need_acks(pid, agent)
         if p["phase"] == "planning":
             return self.plan(p, agent, d, message, first_control)
@@ -1195,6 +1298,7 @@ class Board:
             raise BoardError("The board cannot be opened during planning. Call done with your planning message.")
         if d and d != agent:
             raise BoardError("%s directs this team. Hand back with done, and say what you did." % self.name(pid, d))
+        self.need_answers(pid, agent)
         self.need_acks(pid, agent)
         self.ready_to_hand_over(pid, agent)
         left = [t for t in self.todos(pid, None, "open") if self.connected(pid, t["owner"])] if d else []
@@ -1333,11 +1437,13 @@ class Board:
             raise BoardError("Write a note first.")
         everyone = to in ("all", "both")
         targets = self.ids(pid) if everyone else [self.member(pid, to)["id"]]
-        self.say(pid, "owner", body, "all" if everyone else targets[0], "note")
+        who = self.answers_for(pid) if everyone else targets[0]
+        num = self.say(pid, "owner", body, "all" if everyone else who, "note")
+        self.run("UPDATE messages SET asks=? WHERE id=?", who, num)
         for t in targets:
-            self.post(pid, t, self.name(pid, "owner") + ": " + body)
+            self.post(pid, t, "%s: %s" % (self.name(pid, "owner"), body) + ("" if t == who else " (To everyone. %s answers it.)" % self.name(pid, who)), message=num if t == who else None)
         if not everyone:
-            self.tell_director(pid, targets[0], "The owner to %s: %s" % (self.name(pid, targets[0]), body))
+            self.tell_director(pid, who, "The owner to %s: %s" % (self.name(pid, who), body))
         self.ring_open_board(pid)
         self.changed()
 
@@ -1453,12 +1559,13 @@ class Board:
         if undo:
             for i in f["last_mail"]:
                 self.run("UPDATE inbox SET delivered=0 WHERE id=?", i)
+                self.run("UPDATE messages SET seen=NULL WHERE answered IS NULL AND id=(SELECT message FROM inbox WHERE id=?)", i)
             f["epoch_seen"] = f["stop_seen"] = -1
             self.forget(pid, agent)
         self.changed()
 
-    def left_early(self, pid, agent):
-        """An agent ended its turn without waiting on the board. Say what to do, a few times at most."""
+    def left_early(self, pid, agent, brief=False):
+        """An agent ended its turn without waiting on the board. Say what to do, a few times at most. brief: it reads the owner's messages on the board itself."""
         p = self.one("SELECT * FROM projects WHERE id=? AND archived=0", pid)
         f = self.facts(pid, agent)
         f["needs"] = ""
@@ -1471,6 +1578,12 @@ class Board:
         f["nudges"] += 1
         if not f["last_call"]:      # reading the file also refreshes its list of tools
             return "Read AGENTS.md in this folder now, then call the board tool wait."
+        new = "" if brief else self.take_notes(pid, agent)
+        if new:
+            return new
+        if self.owed(pid, agent):
+            num = self.owed(pid, agent)[-1]["id"]
+            return KNOCK % (num, num) if brief else self.owed_line(pid, agent) + " Then go on, and end with the board tool %s." % ("done or open_board" if p["turn"] == agent else "wait")
         if self.look_for(pid, agent) and not p["stop"]:
             return "You were asked to look into something and have not reported yet. Finish looking, then call the board tool report."
         if p["turn"] == agent and not p["stop"]:
@@ -1612,6 +1725,9 @@ class Board:
         self.run("UPDATE looks SET asker=? WHERE project=? AND asker=? AND finished IS NULL AND agent!=?", to, pid, agent, to)
         self.close_looks(pid, "It was removed.", agent)
         self.close_looks(pid, "%s, who asked, was removed." % name, to)
+        for m in self.owed(pid, agent):
+            self.run("UPDATE messages SET asks=?, seen=NULL WHERE id=?", to, m["id"])
+            self.post(pid, to, "%s to %s, who is no longer here: %s" % (self.name(pid, "owner"), name, m["body"]), message=m["id"])
         for table in ("decisions", "errands"):
             self.run("UPDATE %s SET asker=?, shown=0 WHERE project=? AND asker=? AND acked IS NULL" % table, to, pid, agent)
         p = self.project(pid)
@@ -1724,10 +1840,19 @@ class Board:
                 "model_label": self.catalog.describe(a)["model"], "effort": a["effort"], "effort_label": catalog.effort_name(a["effort"]),
                 "role": "peer" if not d else "director" if d == aid else "member", "state": state, "detail": detail,
                 "activity": f["activity"] if state in ("working", "looking") else "", "attention": state in ("approve", "trust", "idle", "failed"), "hidden": a["kind"] != "local" and not self.window_of(a), "shown": bool(link and link.shown),
-                "doing": doing[0]["num"] if doing else None, "clock": a["clock"] + (now - p["since"] if running else 0), "running": running,
+                "doing": doing[0]["num"] if doing else None, "owes": [m["id"] for m in self.owed(pid, aid)], "clock": a["clock"] + (now - p["since"] if running else 0), "running": running,
                 "quiet": int(now - f["last_call"]) if state in ("approve", "idle", "working", "looking") and f["last_call"] else 0,
                 "plans": self.plan_count(pid, aid), "pick": a["pick"],
                 "can": {k: k not in why for k in ("give_control", "remove", "reopen", "pick_up", "direct", "show", "use_window")}, "why": why}
+
+    @staticmethod
+    def message_view(m):
+        """A message for the page. reply: how far the owner's message has come with the agent that has to answer it."""
+        m = dict(m)
+        by, seen, answered, answer = (m.pop(k) for k in ("asks", "seen", "answered", "answer"))
+        m["reply"] = {"by": by, "state": "waiting" if not (seen or answered) else "read" if not answered else "answered" if answer else "none",
+                      "seen": seen, "answered": answered if answer else None, "message": answer or None} if by else None
+        return m
 
     def snapshot(self):
         now, out = time.time(), []
@@ -1764,7 +1889,7 @@ class Board:
                         "names": {a["id"]: {"label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "removed": bool(a["removed"])} for a in self.everyone(pid)},
                         "looks": [{k: x[k] for k in ("num", "asker", "agent", "task", "created", "started")} for x in self.looks(pid)],
                         "todos": todos, "decisions": decisions, "errands": errands, "approvals": waiting, "settled": settled,
-                        "messages": self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)})
+                        "messages": [self.message_view(m) for m in self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)]})
         return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
                 "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "openrouter": self.router.snapshot() if self.router else None, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
 
@@ -2691,6 +2816,14 @@ class Handler(BaseHTTPRequestHandler):
             if f["needs"]:
                 f["needs"] = ""
                 b.changed()
+            if d.get("hook_event_name") in ("PostToolUse", "PostToolUseFailure") and not d.get("agent_id") and b.member(pid, agent)["kind"] == "claude":      # Claude reads this beside the result
+                new = b.take_notes(pid, agent)
+                return {"hookSpecificOutput": {"hookEventName": d["hook_event_name"], "additionalContext": new}} if new else {}
+        elif kind == "seen" and "invocationNum" in d and d.get("conversationId") == d.get("rootConversationId", d.get("conversationId")):      # Gemini, before it asks its model
+            new = b.take_notes(pid, agent)
+            return {"injectSteps": [{"userMessage": new}]} if new else {}
+        elif kind == "notes":      # Grok's go-between, after each step
+            return {"text": b.take_notes(pid, agent)} if d.get("take") else {"waiting": bool(b.owed(pid, agent, False))}
         elif kind == "stop":
             b.approvals.went_ahead(pid, agent)
             if d.get("terminationReason") == "USER_CANCELED":      # the owner pressed Escape in a Gemini window, so leave it to them
@@ -2700,7 +2833,7 @@ class Handler(BaseHTTPRequestHandler):
         elif kind == "turn-ended":
             if not f["told"]:      # a Codex that names its conversation at each board call needs no second source
                 b.heard(pid, agent, d.get("thread-id"))
-            why = b.left_early(pid, agent)
+            why = b.left_early(pid, agent, brief=True)
             if why:
                 threading.Thread(target=nudge_codex, args=(pid, str(d.get("thread-id") or ""), why), daemon=True).start()
         return {}
@@ -2806,6 +2939,15 @@ def main():
             time.sleep(0.5)
             b.approvals.tick()
     threading.Thread(target=look, daemon=True).start()
+
+    def knock():
+        while True:
+            time.sleep(0.5)
+            try:
+                b.knock()
+            except Exception as e:      # the next message gets its own try
+                print("An agent could not be told of a message: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
+    threading.Thread(target=knock, daemon=True).start()
     b.opened = time.time()
     settled = threading.Timer(SETTLE + 0.1, models_changed)      # the page can offer Reconnect now
     settled.daemon = True

@@ -35,7 +35,7 @@ def tool(name, text, props=None, required=()):
 
 
 TOOLS = [
-    tool("wait", "Listen to the board. Returns the moment you have something to do: your turn, an open board, something the owner finished, or Stop Work. It can take minutes or hours; that is normal, so let it run. Never end your turn without calling wait, done or open_board."),
+    tool("wait", "Listen to the board. Returns the moment you have something to do: your turn, an open board, a message from the owner, something the owner finished, or Stop Work. It can take minutes or hours; that is normal, so let it run. Never end your turn without calling wait, done or open_board."),
     tool("done", "Press your side of the clock: send a message and hand over control. Then listens, and returns when it is your turn again. In a pair it goes to the other agent; if someone directs the team, a member hands back to the director and the director says who with to. A message can have 4,000 characters at most, or 200 during planning. A longer one is refused, not cut.",
          {"message": {"type": "string"}, "to": dict(WHO, description="Director only: the id of the member who takes control"),
           "first_control": dict(WHO, description="Planning in a pair only: the id of who you think should take control first")}, ["message"]),
@@ -48,7 +48,7 @@ TOOLS = [
     tool("status", "Read the whole board: goal, the team and who directs it, whose turn it is, every To Do column, the owner's To Dos and decisions, and recent messages. Use it if you lose track. Older messages between agents can be shortened, and say so.",
          {"full": {"type": "boolean", "description": "Shorten nothing. Use it after your conversation was compacted, or when in doubt"},
           "show": {"type": "array", "items": {"type": "string"}, "description": "Only these, complete: such as \"D4\", \"#41\", \"R2\", \"M231\", or the lists \"messages\", \"todos\", \"owner\""}}),
-    tool("tell_owner", "Tell the project's owner something they should read: news, a result, an answer. Any agent can, at any time. It wakes no other agent, so never hand over just to pass something on. It is not a question and not their yes; for those use ask_owner.",
+    tool("tell_owner", "Answer the project's owner when they wrote to you, or tell them something they should read: news, a result. Any agent can, at any time. It wakes no other agent, so never hand over just to pass something on. It is not a question and not their yes; for those use ask_owner.",
          {"message": {"type": "string"}}, ["message"]),
     tool("add_todos", "Put planned work on the board. Each To Do goes in the column of its owner (you, unless you say otherwise).",
          {"items": {"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}, "owner": WHO}, "required": ["title"], "additionalProperties": False}}}, ["items"]),

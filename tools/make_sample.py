@@ -11,7 +11,7 @@ BUSY = "Claude is in the middle of #3."
 
 def agent(id, label, kind, role, state, **more):
     a = {"id": id, "label": label, "kind": kind, "provider": None, "provider_type": None, "model": None, "role": role, "state": state, "detail": "",
-         "activity": "", "attention": state in ("approve", "idle"), "doing": None, "clock": 0, "running": False, "quiet": 0,
+         "activity": "", "attention": state in ("approve", "idle"), "doing": None, "owes": [], "clock": 0, "running": False, "quiet": 0,
          "plans": 0, "pick": None, "hidden": kind != "local", "shown": False,
          "can": {"give_control": True, "remove": True, "reopen": state == "offline", "pick_up": kind != "local", "direct": role == "member", "show": kind != "local" and state != "offline", "use_window": False}, "why": {}}
     a.update(more)
@@ -44,7 +44,12 @@ def todo(num, owner, title, status="open", note=""):
 
 
 def msg(id, sender, body, kind="work", recipient="", ago=0, **more):
-    return dict({"id": id, "sender": sender, "recipient": recipient, "body": body, "kind": kind, "round": None, "pick": None, "created": NOW - ago}, **more)
+    return dict({"id": id, "sender": sender, "recipient": recipient, "body": body, "kind": kind, "round": None, "pick": None, "created": NOW - ago, "reply": None}, **more)
+
+
+def reply(by, state, seen=None, answered=None, message=None):
+    """How far the owner's message has come with the agent that has to answer it. seen and answered: seconds ago."""
+    return {"by": by, "state": state, "seen": NOW - seen if seen else None, "answered": NOW - answered if answered else None, "message": message}
 
 
 def name(label, kind, provider=None, removed=False):
@@ -80,8 +85,8 @@ CATALOG.codex = lambda: ("gpt-6.3-astra", [catalog.option("gpt-6.3-astra", "GPT-
 CATALOG.local_efforts = lambda *a: ["off", "low", "high", "xhigh"]
 CHOSEN = {"claude": ("fable", "max"), "codex": ("gpt-6.3-astra", "ultra"), "claude-2": ("opus", "medium"), "claude-3": ("haiku", "low"), "local-1": (MODEL, "xhigh")}
 team = {
-    "claude": no_control(agent("claude", "Claude", "claude", "director", "working", doing=3, detail="Waiting for reports", clock=1864, running=True, plans=3, pick="claude"), "Claude already has control."),
-    "codex": no_control(agent("codex", "Codex", "codex", "member", "listening", clock=2310, plans=3, pick="claude"), BUSY),
+    "claude": no_control(agent("claude", "Claude", "claude", "director", "working", doing=3, owes=[15], detail="Waiting for reports", clock=1864, running=True, plans=3, pick="claude"), "Claude already has control."),
+    "codex": no_control(agent("codex", "Codex", "codex", "member", "listening", owes=[16], clock=2310, plans=3, pick="claude"), BUSY),
     "claude-2": no_control(agent("claude-2", "Claude 2", "claude", "member", "approve", detail="Needs your approval", clock=412), BUSY),
     "claude-3": no_control(agent("claude-3", "Claude 3", "claude", "member", "looking", detail="Looking into R2 for Claude: Review store.py for lost notes when two windows save at once.", quiet=12), BUSY),
     "codex-2": no_control(agent("codex-2", "Codex 2", "codex", "member", "offline", detail="Not connected", clock=77), BUSY),
@@ -115,13 +120,17 @@ big = {
     "messages": [msg(1, "system", "Planning is done. Claude takes control first, as both agreed.", "system", ago=5400),
                  msg(2, "claude", "Codex, please take the empty state. The data model is in store.py and every note has a title, text and updated time.", recipient="codex", ago=900),
                  msg(3, "owner", "Please keep the text large enough to read at arm's length.", "note", "all", ago=600),
-                 msg(4, "owner", "Use the shorter shortcut list.", "note", "local-1", ago=500),
+                 msg(4, "owner", "Use the shorter shortcut list.", "note", "local-1", ago=500, reply=reply("local-1", "none", 480)),
                  msg(5, "local-2", "The list is in docs/dates.md. I found 6 places and changed none of them.", recipient="claude", ago=400),
                  msg(6, "system", "The owner removed Old helper. Its unfinished To Dos went to Claude.", "system", ago=300),
                  msg(9, "claude", "Where is the save order decided?", "ask", "codex", 200, round=1),
                  msg(10, "codex", "In store.py:88, save_all. It writes the index before the notes, so a crash between the two leaves an entry with no note. I did not run it.", "report", "claude", 150, round=1),
                  msg(11, "claude", "Review store.py for lost notes when two windows save at once.", "ask", "claude-3", 90, round=2),
-                 msg(12, "claude", "Review the help text against what the app really does.", "ask", "local-1", 90, round=3)],
+                 msg(12, "claude", "Review the help text against what the app really does.", "ask", "local-1", 90, round=3),
+                 msg(13, "owner", "How far is the sync?", "note", "claude", 80, reply=reply("claude", "answered", 74, 60, 14)),
+                 msg(14, "claude", "Notes now sync when the network returns. Next I check what happens when both devices changed the same note.", "tell", "owner", 60),
+                 msg(15, "owner", "Please don't lose either version when that happens.", "note", "claude", 20, reply=reply("claude", "read", 12)),
+                 msg(16, "owner", "Show me the empty state when you have a first draft.", "note", "codex", 4, reply=reply("codex", "waiting"))],
 }
 turn = "Control follows the planning order until planning is finished."
 pair = {a: no_control(agent(a, a.title(), a, "peer", s, plans=n, pick="codex" if n else None, clock=c, running=a == "codex"), turn) for a, s, n, c in (("claude", "listening", 2, 140), ("codex", "working", 1, 95))}

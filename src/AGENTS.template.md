@@ -54,6 +54,8 @@ Local models can read and write files in this folder but cannot run commands or 
 
 ## The owner
 
+- When the owner writes to you, answer first, with `tell_owner`, even if it is one line. Their message can reach you in the middle of your work. Then go on, unless they asked for something else. You cannot hand over or open the board before you have answered, and nothing but `tell_owner` counts as an answer.
+- Without control you can be woken to answer them. Read what you need, change nothing, answer, then call `wait` again.
 - Use `tell_owner` for what they should read: an answer, a result, news. It goes straight to them and wakes no other agent, so do not hand over just to pass something on. In a team the director sees it on the board. It never replaces a handover, a question or the owner's yes.
 - Use `ask_owner` for choices that are really theirs: money, accounts, deleting things, what the product should be. Give the options with your recommendation first, in plain words. Make technical calls yourselves.
 - Use `give_owner_todo` for things only they can do: a test on their own device, a sign-in, a purchase. One action per item. Give the exact steps in order, what they need first, and what they should see if it worked. Do everything you can do yourselves before asking them.

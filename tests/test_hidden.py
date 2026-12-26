@@ -55,6 +55,21 @@ class Hidden(B.Flow):
         pid = self.new("claude", "codex"); before = self.open(pid); self.srv.kill(); self.srv.wait(); time.sleep(0.5); self.assertEqual(self.open(pid), before); (self.data / "run/77-old.sock").touch(); self.boot()
         self.assertTrue(until(lambda: self.up(pid)), every()[pid]["agents"]); self.assertEqual(self.open(pid), before); self.assertIn("Nothing to reconnect", post("/api/act/reopen", project=pid)["error"]); self.assertTrue(until(lambda: not (self.data / "run/77-old.sock").exists()))
 
+    def test_claude_and_gemini_are_handed_what_the_owner_wrote(self):
+        """Through the very commands that their tools run after a step and before a thought."""
+        pid = self.new("claude", "gemini"); launch = self.data / "launch"; [post("/api/act/stop", project=pid, on=on) for on in (True, False)]; self.assertTrue(until(lambda: all(a["state"] == "working" for a in every()[pid]["agents"].values())))
+        run = lambda command, **d: json.loads(subprocess.run(command, shell=True, input=json.dumps(d), capture_output=True, text=True, timeout=20).stdout); step = lambda **d: run(json.loads((launch / ("%d-claude-settings.json" % pid)).read_text())["hooks"]["PostToolUse"][0]["hooks"][0]["command"], hook_event_name="PostToolUse", tool_name="Bash", **d)
+        think = lambda n: run(json.loads((launch / ("%d-gemini" % pid) / ".agents/hooks.json").read_text())["board"]["PreInvocation"][0]["command"], invocationNum=n, conversationId="c", rootConversationId="c"); self.assertEqual((step(), think(1)), ({}, {})); [post("/api/act/note", project=pid, to=a, body="Für %s: how “far” are you?\n2 lines" % a) for a in ("claude", "gemini")]
+        self.assertEqual(step(agent_id="helper"), {}); self.assertIn("Owner: Für claude: how “far” are you?\n2 lines", step()["hookSpecificOutput"]["additionalContext"]); self.assertIn("Owner: Für gemini: how", think(2)["injectSteps"][0]["userMessage"]); self.assertEqual((step(), think(3)), ({}, {}))
+        ask = lambda **d: post("/api/hook/notes?project=%d&agent=claude" % pid, **d); self.assertEqual(ask(), {"waiting": False}); post("/api/act/note", project=pid, to="claude", body="Third"); self.assertEqual(ask(), {"waiting": True}); self.assertIn("Owner: Third", ask(take=True)["text"]); self.assertEqual(ask(take=True), {"text": ""})      # as Grok's go-between asks
+        self.assertEqual([m["reply"]["state"] for m in every()[pid]["messages"] if m["kind"] == "note"], ["read"] * 3)
+
+    def test_codex_is_told_that_the_owner_wrote(self):
+        """In its hidden terminal, while it works, and only where one types to it."""
+        pid = self.new("claude", "codex"); typed = self.term / "typed-codex"; said = lambda: typed.read_text() if typed.exists() else ""; [post("/api/act/stop", project=pid, on=on) for on in (True, False)]; self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "working"))      # it took its call to the board back and works
+        (self.term / "screen-codex").write_text("Allow this command?\n› 1. Yes\n  2. No\n"); post("/api/act/note", project=pid, to="codex", body="How far are you?"); num = every()[pid]["messages"][-1]["id"]; time.sleep(3); self.assertEqual(said(), "")
+        (self.term / "screen-codex").write_text("• Working\n› Ask Codex to do anything\n"); self.assertTrue(until(lambda: "(M%d)" % num in said())); self.assertIn("answer with tell_owner", said()); self.assertNotIn("How far", said()); time.sleep(2.5); self.assertEqual(said().count("(M%d)" % num), 1); self.assertEqual(every()[pid]["messages"][-1]["reply"]["state"], "waiting")
+
     def test_picking_up_a_conversation(self):
         read = lambda what, a: (self.term / ("%s-%s" % (what, a))).read_text(); started = lambda a: json.loads(read("args", a).splitlines()[-1]); can = lambda pid: {i: (a["can"]["pick_up"], a["why"].get("pick_up", "")) for i, a in every()[pid]["agents"].items()}; kinds = ("claude", "codex", "gemini")
         pid = self.new(*kinds); self.assertTrue(until(lambda: all(c for c, _ in can(pid).values())), can(pid)); talk = {a: read("talk", a) for a in kinds}; self.assertFalse(any(t in json.dumps(B.everything()) for t in talk.values()))

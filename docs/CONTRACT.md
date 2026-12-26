@@ -55,6 +55,7 @@ Repeats on the team get a number, such as Example 35B 2, and lose it when no one
 | `activity` | what a local agent is doing right now, such as `Reading server.py`, or `""`. Set while `working` or `looking` |
 | `attention` | `true` when the owner has to do something. This is what the Dock badge counts |
 | `doing` | number of the To Do in progress, or `null` |
+| `owes` | ids of the owner's messages that it still has to answer, oldest first |
 | `clock`, `running` | seconds in control so far, and whether it is counting now |
 | `quiet` | seconds since its last board call, 0 while listening |
 | `plans`, `pick` | planning messages sent, and who it wants to go first |
@@ -118,6 +119,15 @@ for it.
 
 **News for the owner.** With `tell_owner` any agent can write to the owner, with or without control. That is a message of kind `tell` to `owner`, with a notification. It wakes no agent, and it is neither a question nor an approval. The
 director gets the first 300 characters at its next turn.
+
+**The owner's messages.** Each one is for one agent to answer: the agent it is sent to. Of a message to everyone it is the director, or in a pair whoever has control. The others get it too, with the name of the one that answers.
+- It wakes that agent from `wait`, whoever has control, also while the board is open or after Stop Work. Without control it may only read and answer. `get_reports` returns early for it.
+- An agent that is working gets it after the step it is on. Claude reads it beside the result of that step (its `PostToolUse` hook), Gemini before its next thought (`PreInvocation`), and a local model between two steps. Codex and OpenRouter's
+  models are told in their hidden terminal that there is a message, and read it on the board; what the owner wrote is never typed there, and nothing is typed while a question is on the screen or an approval waits. Grok takes a message
+  only after a turn, so its turn is ended when a step is done and goes on with the message. An agent in a Terminal window of its own gets it with its next board call, if it is not Claude, Gemini or Grok.
+- It stays open until the agent answers with `tell_owner`. News that was on its way when the message came does not count. Until then every board answer repeats that the owner waits, and `done` and `open_board` are refused. After three
+  reminders the agent may go on, so that a weak model cannot stop everyone, and the conversation says so.
+- If the agent is removed, the director has to answer.
 
 **AGENTS.md** ends its marked part with `Version of this file:` and eight characters that stand for the whole file. The first message still tells every agent to read the file. Claude, Codex and Gemini may skip that, but only if their instructions already
 hold that exact line and the end of the file. Without a version, after a change from outside, above 24,000 bytes, with other HTML comments in the file (Claude Code takes them out), and with an end too short or too common to prove anything there is no such exception. For Gemini there is none either if the file begins with a `---` block, which its tool takes out, or includes other files with `@[name](path)`. Grok is always told to read it, because it does so by itself only in a folder it trusts.
@@ -500,7 +510,12 @@ director also gets the model, effort and size of every member, and the team's or
 - `errands[]`, shown as Y1, Y2 and so on: `num`, `asker`, `title`, `details`, `todo`, `result`, `finished`.
 - `messages[]`: `id`, `sender`, `recipient`, `body`, `kind` (`plan`, `work`, `note`, `system`, `ask`,
   `report`, `tell`), `round` (the plan number, or the R number for `ask` and `report`), `pick`, `created`. `sender` is an agent id, `owner` or `system`. `recipient` is an
-  agent id, `all`, `owner` for `tell`, or `""`.
+  agent id, `all`, `owner` for `tell`, or `""`. `reply` is `null`, or for a message from the owner:
+
+    "reply": {"by": "claude", "state": "read", "seen": 1782300000.0, "answered": null, "message": null}
+
+  `by` is the agent that has to answer. `state` is `waiting` (it has not had it yet), `read`, `answered`, or `none`: it went on without an answer, after three reminders. `message` is the id of its answer, of kind `tell`.
+  Older messages have no `reply`.
 
 ## What the page can send
 

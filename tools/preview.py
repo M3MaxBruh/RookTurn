@@ -208,6 +208,28 @@ class Sample:
             s["setup"]["rules"] = text
         elif path == "/preview/answer":
             return self.answer(d)
+        elif path == "/api/act/note":      # it is read after two seconds and answered after five more
+            p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
+            body, to = str(d.get("body") or "").strip(), d.get("to")
+            by = (p["director"] or p["roster"][0]) if to == "all" else to
+            if not body or by not in p["agents"]:
+                raise Refused("Write a note first." if not body else "There is no such agent.")
+            num = max(m["id"] for x in s["projects"] for m in x["messages"]) + 1
+            m = {"id": num, "sender": "owner", "recipient": to, "body": body, "kind": "note", "round": None, "pick": None, "created": time.time(), "reply": {"by": by, "state": "waiting", "seen": None, "answered": None, "message": None}}
+            p["messages"].append(m)
+            p["agents"][by].setdefault("owes", []).append(num)
+
+            def read():
+                m["reply"].update(state="read", seen=time.time())
+                self.changed()
+
+            def answer():
+                p["messages"].append({"id": num + 1000, "sender": by, "recipient": "owner", "body": "This is what an answer looks like.", "kind": "tell", "round": None, "pick": None, "created": time.time(), "reply": None})
+                m["reply"].update(state="answered", answered=time.time(), message=num + 1000)
+                p["agents"][by]["owes"].remove(num)
+                self.changed()
+            self.after(2, read)
+            self.after(7, answer)
         elif path == "/api/act/show" or path == "/api/act/use-window":
             p = next((p for p in s["projects"] if p["id"] == d.get("project")), None)
             a, can = (p["agents"].get(d.get("agent")) if p else None), "show" if path.endswith("show") else "use_window"

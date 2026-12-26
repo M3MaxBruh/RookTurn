@@ -72,6 +72,7 @@ def turn(rid, text):
         if "say" in s: tell(sessionUpdate="agent_message_chunk", content={"type": "text", "text": s["say"]})
         elif "compact" in s: send(method="_x.ai/session_notification", params={"sessionId": session, "update": {"sessionUpdate": "auto_compact_completed"}})
         elif "question" in s: note(question=ask("cursor/ask_question", {"questions": []}))
+        elif "work" in s: call = "call_" + uuid.uuid4().hex[:6]; tell(sessionUpdate="tool_call", toolCallId=call, title=s["work"]); time.sleep(s.get("seconds", 0)); tell(sessionUpdate="tool_call_update", toolCallId=call, status="completed"); note(worked=s["work"]); stopped.wait(1)
         elif "error" in s: return send(id=rid, error=s["error"])
         elif "tool" in s:
             name = "board__" + s["tool"]

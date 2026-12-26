@@ -106,6 +106,20 @@ class Local(unittest.TestCase):
             cw = c.start("done", message="c%d" % n); a.text(aw); aw = a.start("done", message="a%d" % n); c.text(cw)
         self.until(lambda s: s["agents"]["local-1"]["state"] == "listening"); return c
 
+    def test_the_owner_gets_an_answer_in_the_middle_of_a_turn(self):
+        c = self.team(); note = lambda req: (self.act("note", to="local-1", body="Which file?"), ("read_file", {"path": "notes.md"}))[1]; last = lambda i: self.m.asked[i]["messages"][-1]
+        self.m.script = [note, ("done", {"message": "Too early"}), ("tell_owner", {"message": "It is notes.md."}), ("done", {"message": "Ready"})]; self.assertIn("Ready", c.text(c.start("done", message="go", to="local-1"), 20))
+        self.assertEqual(last(1)["role"], "user"); self.assertIn("Owner: Which file?", last(1)["content"]); self.assertIn("ANSWER THE OWNER FIRST", last(1)["content"]); self.assertIn("Nothing was sent yet", last(2)["content"]); self.assertIn("counts as your answer", last(3)["content"]); self.assertNotIn("Too early", str(state()["messages"]))
+        m = next(m for m in state()["messages"] if m["body"] == "Which file?"); self.assertEqual((m["reply"]["by"], m["reply"]["state"]), ("local-1", "answered")); self.assertEqual(next(x["body"] for x in state()["messages"] if x["id"] == m["reply"]["message"]), "It is notes.md.")
+
+    def test_the_owner_gets_an_answer_without_control(self):
+        """It may read for that, but changes nothing. If its model finds no words for the tool, what it wrote is the answer."""
+        c = self.team(); n = len(self.m.asked); self.m.script = [("write_file", {"path": "x.txt", "content": "x"}), ("read_file", {"path": "notes.md"}), ("tell_owner", {"message": "Two lines."})]; self.act("note", to="local-1", body="How long is it?")
+        reply = lambda s, body: next(m["reply"] for m in s["messages"] if m["body"] == body); s = self.until(lambda s: reply(s, "How long is it?")["state"] == "answered" and s["agents"]["local-1"]["state"] == "listening"); self.assertEqual(s["turn"], "claude"); self.assertFalse((self.dir / "x.txt").exists())
+        asked = self.m.asked[n:]; self.assertEqual({t["function"]["name"] for t in asked[0]["tools"]}, {"list_files", "read_file", "search", "tell_owner"}); self.assertIn("The owner wrote to you while you do not have control", asked[0]["messages"][0]["content"]); self.assertIn("no tool called write_file", asked[1]["messages"][-1]["content"]); self.assertEqual(len(asked), 3)
+        self.m.script = ["Only words."] * 3; self.act("note", to="local-1", body="Say something"); self.until(lambda s: reply(s, "Say something")["state"] == "answered"); self.assertEqual(state()["messages"][-1]["body"], "Only words."); self.act("stop", on=True); self.m.script = [("tell_owner", {"message": "I wait."})]
+        self.act("note", to="local-1", body="Still there?"); self.until(lambda s: reply(s, "Still there?")["state"] == "answered"); self.act("stop", on=False); self.assertIn("YOU HAVE CONTROL", c.do("status"))
+
     def test_waits_after_quitting(self):
         """After a proper quit a local agent waits to be reconnected, like the others. After a crash it comes back by itself."""
         self.begin("claude", "omlx"); self.go(); up = lambda s: s["agents"]["local-1"]["state"] == "listening"; self.until(up); self.srv.kill(); self.srv.wait(); B.Flow.boot(self); self.until(up)

@@ -2,7 +2,7 @@
  "version": 1,
  "app": {
   "name": "RookTurn",
-  "version": "0.4.0"
+  "version": "0.5.0"
  },
  "projects": [
   {
@@ -34,16 +34,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798235888.178624,
-     "started": 1798235890.178624
+     "created": 1798249817.943414,
+     "started": 1798249819.943414
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798235888.178624,
-     "started": 1798235889.178624
+     "created": 1798249817.943414,
+     "started": 1798249818.943414
     }
    ],
    "roster": [
@@ -69,6 +69,9 @@
      "activity": "",
      "attention": false,
      "doing": 3,
+     "owes": [
+      15
+     ],
      "clock": 1864,
      "running": true,
      "quiet": 0,
@@ -108,6 +111,9 @@
      "activity": "",
      "attention": false,
      "doing": null,
+     "owes": [
+      16
+     ],
      "clock": 2310,
      "running": false,
      "quiet": 0,
@@ -146,6 +152,7 @@
      "activity": "",
      "attention": true,
      "doing": null,
+     "owes": [],
      "clock": 412,
      "running": false,
      "quiet": 0,
@@ -184,6 +191,7 @@
      "activity": "",
      "attention": false,
      "doing": null,
+     "owes": [],
      "clock": 0,
      "running": false,
      "quiet": 12,
@@ -222,6 +230,7 @@
      "activity": "",
      "attention": false,
      "doing": null,
+     "owes": [],
      "clock": 77,
      "running": false,
      "quiet": 0,
@@ -260,6 +269,7 @@
      "activity": "Reading docs/help.md",
      "attention": false,
      "doing": null,
+     "owes": [],
      "clock": 240,
      "running": false,
      "quiet": 0,
@@ -300,6 +310,7 @@
      "activity": "",
      "attention": false,
      "doing": null,
+     "owes": [],
      "clock": 31,
      "running": false,
      "quiet": 0,
@@ -466,7 +477,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798235918.178624
+     "answered": 1798249847.943414
     }
    ],
    "approvals": [],
@@ -491,7 +502,8 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798230578.178624
+     "created": 1798244507.943414,
+     "reply": null
     },
     {
      "id": 2,
@@ -501,7 +513,8 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798235078.178624
+     "created": 1798249007.943414,
+     "reply": null
     },
     {
      "id": 3,
@@ -511,7 +524,8 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798235378.178624
+     "created": 1798249307.943414,
+     "reply": null
     },
     {
      "id": 4,
@@ -521,7 +535,14 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798235478.178624
+     "created": 1798249407.943414,
+     "reply": {
+      "by": "local-1",
+      "state": "none",
+      "seen": 1798249427.943414,
+      "answered": null,
+      "message": null
+     }
     },
     {
      "id": 5,
@@ -531,7 +552,8 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798235578.178624
+     "created": 1798249507.943414,
+     "reply": null
     },
     {
      "id": 6,
@@ -541,7 +563,8 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798235678.178624
+     "created": 1798249607.943414,
+     "reply": null
     },
     {
      "id": 9,
@@ -551,7 +574,8 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798235778.178624
+     "created": 1798249707.943414,
+     "reply": null
     },
     {
      "id": 10,
@@ -561,7 +585,8 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798235828.178624
+     "created": 1798249757.943414,
+     "reply": null
     },
     {
      "id": 11,
@@ -571,7 +596,8 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798235888.178624
+     "created": 1798249817.943414,
+     "reply": null
     },
     {
      "id": 12,
@@ -581,7 +607,70 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798235888.178624
+     "created": 1798249817.943414,
+     "reply": null
+    },
+    {
+     "id": 13,
+     "sender": "owner",
+     "recipient": "claude",
+     "body": "How far is the sync?",
+     "kind": "note",
+     "round": null,
+     "pick": null,
+     "created": 1798249827.943414,
+     "reply": {
+      "by": "claude",
+      "state": "answered",
+      "seen": 1798249833.943414,
+      "answered": 1798249847.943414,
+      "message": 14
+     }
+    },
+    {
+     "id": 14,
+     "sender": "claude",
+     "recipient": "owner",
+     "body": "Notes now sync when the network returns. Next I check what happens when both devices changed the same note.",
+     "kind": "tell",
+     "round": null,
+     "pick": null,
+     "created": 1798249847.943414,
+     "reply": null
+    },
+    {
+     "id": 15,
+     "sender": "owner",
+     "recipient": "claude",
+     "body": "Please don't lose either version when that happens.",
+     "kind": "note",
+     "round": null,
+     "pick": null,
+     "created": 1798249887.943414,
+     "reply": {
+      "by": "claude",
+      "state": "read",
+      "seen": 1798249895.943414,
+      "answered": null,
+      "message": null
+     }
+    },
+    {
+     "id": 16,
+     "sender": "owner",
+     "recipient": "codex",
+     "body": "Show me the empty state when you have a first draft.",
+     "kind": "note",
+     "round": null,
+     "pick": null,
+     "created": 1798249903.943414,
+     "reply": {
+      "by": "codex",
+      "state": "waiting",
+      "seen": null,
+      "answered": null,
+      "message": null
+     }
     }
    ]
   },
@@ -628,6 +717,7 @@
      "activity": "",
      "attention": false,
      "doing": null,
+     "owes": [],
      "clock": 140,
      "running": false,
      "quiet": 0,
@@ -668,6 +758,7 @@
      "activity": "",
      "attention": false,
      "doing": null,
+     "owes": [],
      "clock": 95,
      "running": true,
      "quiet": 0,
@@ -734,7 +825,8 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798235678.178624
+     "created": 1798249607.943414,
+     "reply": null
     },
     {
      "id": 8,
@@ -744,7 +836,8 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798235778.178624
+     "created": 1798249707.943414,
+     "reply": null
     }
    ]
   }
