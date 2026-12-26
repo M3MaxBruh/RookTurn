@@ -181,7 +181,7 @@ class Updates(B.Flow):
             if "size" in case: self.hub.files["/releases/download/v%s/%s" % (version, d["file"])] = (200, {}, self.hub.files["/releases/download/v%s/%s" % (version, d["file"])][2][:-1])
             if name == "macOS": v = self.looks("by_hand"); self.assertIn("macOS 99.0", v["why"]); self.do("install"); time.sleep(0.3); self.assertEqual(self.view()["state"], "by_hand"); continue
             self.assertEqual(self.looks("available")["new"], version, name); self.do("install"); v = self.reaches("failed", "stopping", "installing"); self.assertEqual(v["state"], "failed", name); self.assertTrue(v["why"], name); self.assertEqual("does not run" in v["why"], name in ("server", "window"), (name, v["why"]))
-            self.assertEqual((self.here(), self.board()["build"], [f.name for f in self.folder.iterdir() if f.name not in ("settings.json", "update.json")]), ("1.0.0", 100, []), name)
+            self.assertEqual((self.here(), self.board()["build"], [f.name for f in self.folder.iterdir() if f.name not in ("settings.json", "update.json", "started.json")]), ("1.0.0", 100, []), name)
         self.assertFalse(any(v["state"] in ("stopping", "installing") for v in self.views()))      # nobody was stopped for any of these
         # only named, never replaced: built here, or in a folder that may not be changed
         os.chmod(self.apps, 0o555); self.addCleanup(os.chmod, self.apps, 0o755); self.release("1.1.0", 200); self.assertIn("may not change", self.looks("by_hand")["why"]); os.chmod(self.apps, 0o755); self.assertEqual(self.looks("available")["new"], "1.1.0")
@@ -230,11 +230,13 @@ class Updates(B.Flow):
         hung = self.pids()[1]; self.assertTrue(until(lambda: not subprocess.run(["/bin/kill", "-0", str(hung)], capture_output=True).returncode == 0))      # the one that hung is gone
 
     def test_a_slow_version_and_a_download_that_fails(self):
+        # The clock is turned on by an hour below. Before midnight that would be the next day, with a look of its own first: for this app it is about noon.
+        self.env["TZ"] = "GMT%+03d00" % (12 - datetime.datetime.now(datetime.timezone.utc).hour)
         # its board answers but its window has not said so: nothing is undone
         self.start(); self.release("1.0.1", 101, change=lambda a: (a / "Contents/Resources/mute").touch()); self.looks("available"); self.do("install"); self.assertTrue(self.runs(101)); time.sleep(8); self.assertEqual((self.here(), self.board()["build"], self.view()["state"], len(self.pids())), ("1.0.1", 101, "updated", 2)); self.do("dismiss")
         # with Autoupdate, one that cannot be loaded is tried again after an hour, and a bad one only a day later
         d = self.release("1.0.2", 102); at = "/releases/download/v1.0.2/" + d["file"]; good = self.hub.files.pop(at); self.do("auto", on=True); self.do("look"); self.assertTrue(until(lambda: self.view()["problem"])); v = self.view(); self.assertEqual(v["state"], "available"); n = lambda: len([p for p, _ in self.hub.asked if p == at]); self.assertEqual(n(), 1)
-        now = time.time(); late = lambda t: (self.tell("tick %f" % (now + t)), time.sleep(0.5), n())[2]; self.assertEqual(late(1800), 1); self.hub.files[at] = (200, {}, good[2][:-1] + b"?"); self.assertEqual(late(3700), 2); self.assertTrue(until(lambda: "damaged" in self.view()["problem"])); self.hub.files[at] = good
+        now = time.time(); late = lambda t: (self.tell("tick %f" % (now + t)), time.sleep(0.5), n())[2]; self.assertEqual(late(1800), 1); self.hub.files[at] = (200, {}, good[2][:-1] + b"?"); late(3700); self.assertTrue(until(lambda: n() == 2)); self.assertTrue(until(lambda: "damaged" in self.view()["problem"])); self.hub.files[at] = good
         self.assertEqual((late(3700), late(7400)), (2, 2)); self.do("auto", on=True); self.reaches("ready"); self.assertEqual(n(), 3)
 
     def test_a_window_that_dies_while_its_board_runs(self):
