@@ -33,6 +33,7 @@ import hidden  # noqa: E402
 import local_server  # noqa: E402
 import shell  # noqa: E402
 import terminals  # noqa: E402
+import vault  # noqa: E402
 
 APP = Path(__file__).resolve().parent
 ABOUT = json.loads((APP / "app.json").read_text(encoding="utf-8"))      # the app's name, id, version and port, in one place
@@ -54,7 +55,10 @@ CLOSED = "Closed while work is paused"
 AGAIN = "Closed. Starts again with an empty context"
 CLOSES = "You are closed then, and opened again when work goes on."      # what an agent hears about the pause
 AFRESH = "You are closed then and start again with an empty context. What is only in this conversation is lost, so put what you will need into the To Do's result or the project's files."      # the same, when the owner refreshes the agents
+INTO_VAULT = AFRESH.replace("the To Do's result or the project's files", "the vault, %s")
+NEW_VAULT = "The owner created a vault for this project. AGENTS.md has this about it now:\n\n"
 REFRESHING = "The agents are being refreshed. They come back by themselves."
+NO_VAULT = "The folder %s is no longer in the project's folder. Put it back under that name, or create a new vault."
 QUITTING = "The app is quitting and ending its agents."
 RESERVED = {"owner", "board", "you", "everyone"}      # names the page and the messages already use
 STARTING = 90        # seconds a new terminal gets to connect before it counts as offline
@@ -141,7 +145,7 @@ CREATE TABLE IF NOT EXISTS projects(
   phase TEXT DEFAULT 'planning', turn TEXT DEFAULT 'open',
   epoch INTEGER DEFAULT 0, opened_by TEXT, opened_at REAL DEFAULT 0,
   stop INTEGER DEFAULT 0, stop_epoch INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
-  since REAL, planners TEXT DEFAULT '[]', director TEXT, asked INTEGER DEFAULT 0, refresh INTEGER DEFAULT 0);
+  since REAL, planners TEXT DEFAULT '[]', director TEXT, asked INTEGER DEFAULT 0, refresh INTEGER DEFAULT 0, vault TEXT);
 CREATE TABLE IF NOT EXISTS todos(
   id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, owner TEXT, title TEXT,
   status TEXT DEFAULT 'open', note TEXT DEFAULT '', created_by TEXT,
@@ -280,6 +284,13 @@ class Board:
         if not p:
             raise BoardError("This project is no longer on the board. End your turn; there is nothing left to do here.")
         return p
+
+    def vault(self, p):
+        """The name of this project's vault, or "" if it has none or it is not where it belongs."""
+        return p["vault"] if vault.there(p["path"], p["vault"]) else ""
+
+    def vault_view(self, p):
+        return {"name": p["vault"], "there": bool(self.vault(p)), "opens": vault.opens(p["path"], p["vault"])} if p["vault"] else None
 
     # ---------- the team ----------
     def everyone(self, pid):
@@ -1089,7 +1100,12 @@ class Board:
     def stop_line(self, pid, agent):
         """What an agent hears while work is paused."""
         busy, look, again = self.todos(pid, agent, "doing"), self.look_for(pid, agent), self.project(pid)["refresh"]
-        return "STOP WORK: The owner has paused this project%s. " % (" to refresh all agents" if again else "") + ("Finish #%d and nothing else, then call wait. " % busy[0]["num"] if busy else "Finish looking into R%d, call report, then call wait. " % look["num"] if look and look["started"] else "Start nothing new. Bring what you are on to a safe stop, then call wait. ") + (AFRESH if again else CLOSES)
+        return "STOP WORK: The owner has paused this project%s. " % (" to refresh all agents" if again else "") + ("Finish #%d and nothing else, then call wait. " % busy[0]["num"] if busy else "Finish looking into R%d, call report, then call wait. " % look["num"] if look and look["started"] else "Start nothing new. Bring what you are on to a safe stop, then call wait. ") + self.closes(pid)
+
+    def closes(self, pid):
+        """What closing means for an agent this time."""
+        p = self.project(pid)
+        return CLOSES if not p["refresh"] else INTO_VAULT % p["vault"] if self.vault(p) else AFRESH
 
     def in_between(self, pid, agent):
         """What an agent hears in the middle of its work, beside the result of a step it took anyway: the owner's new messages, and once that they paused the project."""
@@ -1779,7 +1795,7 @@ class Board:
             num = self.owed(pid, agent)[-1]["id"]
             return KNOCK % (num, num) if brief else self.owed_line(pid, agent) + " Then go on, and end with the board tool %s." % ("done or open_board" if p["turn"] == agent else "wait")
         if p["stop"] and not (look and look["started"]):
-            return "The owner has paused this project. Finish #%d, call finish_todo, then call the board tool wait. %s" % (doing[0]["num"], AFRESH if p["refresh"] else CLOSES) if doing else "Call the board tool wait now."
+            return "The owner has paused this project. Finish #%d, call finish_todo, then call the board tool wait. %s" % (doing[0]["num"], self.closes(pid)) if doing else "Call the board tool wait now."
         if look:
             return "You were asked to look into something and have not reported yet. Finish looking, then call the board tool report."
         if p["turn"] == agent:
@@ -2079,6 +2095,13 @@ class Board:
                 why["restore"] = self.restorable(pid)[1]
             if self.cannot_refresh(p):
                 why["refresh"] = self.cannot_refresh(p)
+            notes = self.vault_view(p)
+            if notes and notes["there"]:
+                why["vault"] = "This project has a vault: %s." % p["vault"]
+            elif pid in self.closing:
+                why["vault"] = CLOSING
+            if not notes or not notes["there"]:
+                why["open_vault"] = "This project has no vault yet." if not notes else NO_VAULT % p["vault"]
             todos = [t for t in self.todos(pid) if t["status"] != "dropped"]
             decisions = self.q("SELECT * FROM decisions WHERE project=? AND acked IS NULL ORDER BY num", pid)
             errands = self.q("SELECT * FROM errands WHERE project=? AND acked IS NULL ORDER BY num", pid)
@@ -2091,7 +2114,7 @@ class Board:
                         "turn": p["turn"], "stop": bool(p["stop"]), "stopped": bool(p["stop"]) and all(a["pause"]["state"] in ("closed", "here") for a in agents.values()),
                         "refresh": bool(p["refresh"]), "closes_at": self.paused_at[pid] + PAUSE_AFTER if p["stop"] and self.paused_at.get(pid) else None,
                         "closing": pid in self.closing, "mode": "director" if d else "pair", "director": d, "planners": self.planners(p),
-                        "can": {k: k not in why for k in ("open_board", "add_agent", "restore", "refresh")}, "why": why,
+                        "can": {k: k not in why for k in ("open_board", "add_agent", "restore", "refresh", "vault", "open_vault")}, "why": why, "vault": notes,
                         "roster": [a["id"] for a in team], "agents": agents,
                         "names": {a["id"]: {"label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "removed": bool(a["removed"])} for a in self.everyone(pid)},
                         "looks": [{k: x[k] for k in ("num", "asker", "agent", "task", "created", "started")} for x in self.looks(pid)],
@@ -2143,12 +2166,13 @@ def load_config():
     return cfg
 
 
-def rules_text(goal, owner="", rules=""):
+def rules_text(goal, owner="", rules="", notes=""):
     """What stands between the marks. What the owner wrote is put in once and never read again for placeholders, and it cannot hold a mark."""
     said = {"OWNER": owner + ", " if owner else "", "GOAL": goal or "The owner did not write one. Work it out from the files here; if the folder does not make it clear, use ask_owner.",
             "RULES": "## The owner's rules for every project\n\nThe owner wrote these. Follow them. Where they say who does which work, they come before the advice in this file. What the owner asks for in this project comes before them. "
-                     "They do not change how the board works.\n\n%s\n\n" % "\n".join(("> " + line).rstrip() for line in rules.split("\n")) if rules else ""}
-    text = re.sub(r"{{(OWNER|GOAL)}}|{{(RULES)}}\n\n", lambda m: said[m[1] or m[2]], (APP / "AGENTS.template.md").read_text(encoding="utf-8")).strip()
+                     "They do not change how the board works.\n\n%s\n\n" % "\n".join(("> " + line).rstrip() for line in rules.split("\n")) if rules else "",
+            "VAULT": vault.rules(notes) + "\n\n" if notes else ""}
+    text = re.sub(r"{{(OWNER|GOAL)}}|{{(RULES|VAULT)}}\n\n", lambda m: said[m[1] or m[2]], (APP / "AGENTS.template.md").read_text(encoding="utf-8")).strip()
     while any(m in text for m in local_agent.MARKS):      # taking one out can put another together
         for m in local_agent.MARKS:
             text = text.replace(m, "")
@@ -2186,8 +2210,8 @@ def already_loaded(folder, kind):
             % ((VERSION_TEXT % found[0]).strip(), "" if VERSION_LINE.match(lines[-1] + "\n") else " and, at its end, \"%s\"" % tail))
 
 
-def write_agents_md(folder, goal, owner="", rules=""):
-    """Put the board's rules in the marked part of AGENTS.md. Every byte outside it stays as it was. Returns a function that undoes it."""
+def write_agents_md(folder, goal, owner="", rules="", notes=""):
+    """Put the board's rules in the marked part of AGENTS.md. notes: the name of the project's vault. Every byte outside it stays as it was. Returns a function that undoes it."""
     f, root = os.path.realpath(os.path.join(folder, "AGENTS.md")), os.path.realpath(folder)
     if not local_agent.inside(f, root):
         raise BoardError("AGENTS.md in this folder is a link to a file outside it, so nothing was read or changed. Put a real AGENTS.md there, or remove the link, then try again.")
@@ -2198,7 +2222,7 @@ def write_agents_md(folder, goal, owner="", rules=""):
         if now.st_nlink > 1:      # the same file has another name somewhere, which would change with it
             raise BoardError("AGENTS.md in this folder is shared with another place through a hard link, so nothing was changed. Replace it with a copy of its own, then try again.")
     start, end = (m.encode() for m in local_agent.MARKS)
-    block = b"%s\n%s\n%s" % (start, VERSION_LINE.sub("", rules_text(goal, owner, rules) + "\n").rstrip("\n").encode(), end)
+    block = b"%s\n%s\n%s" % (start, VERSION_LINE.sub("", rules_text(goal, owner, rules, notes) + "\n").rstrip("\n").encode(), end)
     old = Path(f).read_bytes() if os.path.exists(f) else None
     have = old or b""
     a, b = have.find(start), have.find(end)
@@ -2253,7 +2277,7 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
     mcp_args = [str(APP / "board_mcp.py"), "--url", base, "--project", str(pid), "--agent", agent]
     prompt = ("You are %s, working with %s and %s of this project. Your id on the board is %s. Read AGENTS.md in this folder first, "
               "then call the board tool wait. It returns when it is your turn and tells you what to do next."
-              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent)) + (" This project is under way: before your first piece of work, call status once to see what was done so far." if p.get("phase") == "working" else "") + (already_loaded(p["path"], a["kind"]) if a["kind"] in LOADS_RULES else "")
+              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent)) + (" This project is under way: before your first piece of work, call status once to see what was done so far." if p.get("phase") == "working" else "") + (" Also before your first piece of work, read \"%s/%s\" there: it leads to the notes on this project." % (p["vault"], vault.START) if vault.has_notes(p["path"], p.get("vault")) else "") + (already_loaded(p["path"], a["kind"]) if a["kind"] in LOADS_RULES else "")
     if resume:
         prompt = ("You are back on the board as %s, id %s. The app was closed in between, so things may have changed and a To Do may be half done. Call the board tool wait now and go by what it says. "
                   "If you do not remember this project, read AGENTS.md in this folder first." % (label, agent))
@@ -2419,7 +2443,7 @@ def restore(board, pid, agent=None, pick_up=False, seen=None, paused=False):
     same_as_seen(board, [(pid, gone)], seen)
     check_folder(p)
     try:
-        write_agents_md(p["path"], p["goal"], board.owner(), board.rules())
+        write_agents_md(p["path"], p["goal"], board.owner(), board.rules(), board.vault(p))
     except OSError as e:
         raise BoardError("Could not open the project folder %s (%s)." % (p["path"], e.strerror or e))
     launch(board, p, gone, cfg, pick_up)
@@ -2559,7 +2583,7 @@ def check_folder(p):
         raise BoardError("The folder of %s is now your home folder, a disk or a folder above them, so nothing was started or changed. Remove the project here and choose a folder inside it." % p["name"])
 
 
-def start_project(board, folder, goal, choices, boss=None):
+def start_project(board, folder, goal, choices, boss=None, notes=False):
     folder = os.path.expanduser(str(folder or "").strip())
     if not os.path.isabs(folder) or "\0" in folder or not os.path.isdir(folder):
         raise BoardError("Choose a folder that exists.")
@@ -2576,24 +2600,91 @@ def start_project(board, folder, goal, choices, boss=None):
         raise BoardError("Choose who directs this team. Any of the %d agents can." % len(choices))
     choices = [board.check_choice(c) for c in choices]
     cfg, goal = load_config(), str(goal or "").strip()
-    undo = lambda: None
-    board.run("BEGIN")      # the project and its AGENTS.md come together or not at all
+    undo = away = lambda: None
+    board.run("BEGIN")      # the project, its AGENTS.md and its vault come together or not at all
     try:
-        pid = add_project(board, folder, goal, choices, boss)
-        undo = write_agents_md(folder, goal, board.owner(), board.rules())
+        pid, name = add_project(board, folder, goal, choices, boss), ""
+        if notes:
+            name, _, away = make_vault(board, board.project(pid))
+        undo = write_agents_md(folder, goal, board.owner(), board.rules(), name)
         board.run("COMMIT")
     except BaseException as e:
         if board.db.in_transaction:
             board.run("ROLLBACK")
-        try:
-            undo()
-        except OSError:
-            pass
+        for back in (undo, away):
+            try:
+                back()
+            except OSError:
+                pass
         if isinstance(e, OSError):
             raise BoardError("Could not write AGENTS.md in that folder (%s). If macOS blocked it, allow %s in System Settings, Privacy & Security, Files and Folders." % (e.strerror or e, APP_NAME))
         raise
     launch(board, board.project(pid), board.ids(pid), cfg)
     return {"id": pid}
+
+
+def make_vault(board, p):
+    """The vault's folder, and its name on the board. Returns (name, whether it is new, a function that takes a new one away again)."""
+    try:
+        name, new, away = vault.create(p["path"], p["name"], p["goal"])
+    except vault.VaultError as e:
+        raise BoardError(str(e))
+    except OSError as e:
+        raise BoardError("The vault could not be created in that folder (%s), so nothing was changed. If macOS blocked it, allow %s in System Settings, Privacy & Security, Files and Folders." % (e.strerror or e, APP_NAME))
+    board.run("UPDATE projects SET vault=? WHERE id=?", name, p["id"])
+    return name, new, away
+
+
+def add_vault(board, pid):
+    """A vault for a project that is on the board already. Agents that are open hear of it with their next board call."""
+    p = board.project(pid)
+    if pid in board.closing:
+        raise BoardError(CLOSING)
+    if board.vault(p):
+        raise BoardError("This project has a vault: %s." % p["vault"])
+    check_folder(p)
+    undo = away = lambda: None
+    board.run("BEGIN")
+    try:
+        name, new, away = make_vault(board, p)
+        undo = write_agents_md(p["path"], p["goal"], board.owner(), board.rules(), name)
+        for a in board.team(pid):
+            if a["kind"] != "local":      # a local model reads it at each turn
+                board.run("DELETE FROM inbox WHERE project=? AND agent=? AND delivered=0 AND body LIKE ?", pid, a["id"], NEW_VAULT + "%")
+                board.post(pid, a["id"], NEW_VAULT + vault.rules(name), wakes=False)
+        board.run("COMMIT")
+    except BaseException as e:
+        if board.db.in_transaction:
+            board.run("ROLLBACK")
+        for back in (undo, away):
+            try:
+                back()
+            except OSError:
+                pass
+        if isinstance(e, OSError):
+            raise BoardError("AGENTS.md in the project folder could not be written (%s), so no vault was created." % (e.strerror or e))
+        raise
+    board.say(pid, "system", "The owner created a vault for this project: %s." % name if new else "This project uses the vault that was in its folder: %s." % name)
+    board.changed()
+    return {"name": name, "new": new}
+
+
+def open_vault(p, where=None):
+    """Show the vault to the owner, in Obsidian if it is on this Mac, or in Finder. Not under the board's lock."""
+    if where not in (None, "finder"):
+        raise BoardError("Choose finder, or leave it out.")
+    if not vault.there(p["path"], p["vault"]):
+        raise BoardError(NO_VAULT % p["vault"] if p["vault"] else "This project has no vault yet.")
+    check_folder(p)
+    how = where or vault.opens(p["path"], p["vault"])
+    try:
+        r = subprocess.run([*shlex.split(os.environ.get("BOARD_OPEN_VAULT", "/usr/bin/open")), vault.address(p["path"], p["vault"], how)], capture_output=True, text=True, timeout=20)      # replaced only when testing
+        failed = r.returncode and (r.stderr.strip() or "unknown reason")
+    except (OSError, subprocess.SubprocessError) as e:
+        failed = str(e)
+    if failed:
+        raise BoardError("The vault did not open: %s" % failed)
+    return {"opened": how, "path": vault.path_of(p["path"], p["vault"])}
 
 
 def add_project(board, folder, goal, choices, boss):
@@ -2956,7 +3047,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             self.look_again(d.get("agents"))
             with b.cond:
-                return start_project(b, d.get("path"), d.get("goal"), d.get("agents"), d.get("director"))
+                return start_project(b, d.get("path"), d.get("goal"), d.get("agents"), d.get("director"), d.get("vault") is True)
         if path == "/api/restore-all":
             with b.cond:
                 return restore_all(b, picks_up(d.get("conversation")), d.get("seen"))
@@ -3017,6 +3108,13 @@ class Handler(BaseHTTPRequestHandler):
                 a, p = b.member(pid, d.get("agent")), b.project(pid)
             b.hidden.show(pid, a["id"], "%s: %s" % (a["label"], p["name"]))
             return None
+        if path == "/api/act/open-vault":
+            with b.cond:
+                p = b.project(pid)
+            return open_vault(p, d.get("in"))
+        if path == "/api/act/vault":
+            with b.cond:
+                return add_vault(b, pid)
         if path == "/api/act/add-agent":
             self.look_again([d])
         with b.cond:

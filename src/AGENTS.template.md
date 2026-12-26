@@ -54,6 +54,8 @@ Local models can read and write files in this folder but cannot run commands or 
 4. When someone hands you work, look at it before building on it. Say plainly when something is wrong.
 5. If you find new work, add it to the right column, or tell the director.
 
+{{VAULT}}
+
 ## The owner
 
 - When the owner writes to you, answer first, with `tell_owner`, even if it is one line. Their message can reach you in the middle of your work. Then go on, unless they asked for something else. You cannot hand over or open the board before you have answered, and nothing but `tell_owner` counts as an answer.

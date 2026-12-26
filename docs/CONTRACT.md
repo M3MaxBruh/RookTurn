@@ -506,6 +506,7 @@ director also gets the model, effort and size of every member, and the team's or
 ## Other project fields
 
 - `id`, `name`, `path`, `goal`, `phase` (`planning` or `working`), `stop` (the owner paused work), `stopped` (and nobody is running any more, except those that stay), `refresh` (it is paused only until all agents have started again), `closes_at` (`null`, or when the first agents are closed after the click). See Pausing work.
+- `vault`: `null`, or the project's folder of notes. See The vault.
 - `todos[]`: `num`, `owner`, `title`, `status` (`open`, `doing`, `blocked`, `done`), `note`.
 - `looks[]`: questions that are out now: `num`, `asker`, `agent`, `task`, `created`, `started`. Show them as
   R1, R2 and so on. Each leaves the list when its report is in. Several agents can be `looking` at once,
@@ -538,13 +539,15 @@ All of these take `project` (the project id) as well.
 | `/api/act/edit-todo` | `num`, and any of `owner`, `title`, `status` (`open` or `dropped`) | refused once the To Do is in progress or finished |
 | `/api/act/stop` | `on`; to resume also `conversation` and `seen` | Pause work and Resume work. See Pausing work |
 | `/api/act/refresh` | | Refresh all agents: each starts again with an empty context. For as long as `can.refresh` is true, otherwise `why.refresh` says why not. See Pausing work |
+| `/api/act/vault` | | Create a vault for this project, as long as `can.vault` is true. See The vault |
+| `/api/act/open-vault` | `in`: `finder` optional | Open vault, as long as `can.open_vault` is true. See The vault |
 | `/api/act/close-now` | `agent` optional | while work is paused: closes this agent, or all of them, without waiting until they are done |
 | `/api/act/decide` | `num`, `answer` | |
 | `/api/act/complete` | `num`, `done`, `result` | |
 | `/api/act/removal-plan` | | changes nothing. See Removing a project |
 | `/api/act/remove` | `close`, `token` optional | takes the project off the board. See Removing a project |
 
-Without `project`: `/api/projects` with `path`, `goal`, `agents` and `director` returns `{"id": 3}`;
+Without `project`: `/api/projects` with `path`, `goal`, `agents`, `director` and `vault` (`true` creates one, see The vault) returns `{"id": 3}`;
 `/api/restore-all`, with `conversation` and `seen` as for `reopen`, brings back every offline or failed agent in every project that is not paused and returns `{"restored": 4, "problems": []}`;
 `/api/setup/...`, `/api/accounts/...` and `/api/connections/...`: see Setup;
 `/api/choose-folder` returns `{"path": "..."}`.
@@ -588,6 +591,29 @@ To Dos, messages and decisions stay. What an agent only knew from its conversati
 A click on Resume work stops the refresh and brings back those that are closed already, as usual. Pause work (`stop` with `on: true`) leaves them closed instead. One that cannot be closed keeps its conversation, and the message at the end names it. If the agents cannot be opened again, or the app is closed in between, work stays paused and a message says why.
 
 An agent added while work is paused joins at once and opens when work goes on. Control can be given to an agent that is closed; it has it when it is opened again.
+
+### The vault
+
+A vault is a folder of Markdown notes inside the project's own folder. The agents look there before they search the internet, and write down what the next one needs, so that a fresh agent knows its way soon.
+It can be opened in Obsidian, but needs nothing from it. The owner chooses it when a project is created, or adds it later. It is never made unasked.
+
+    "vault": {"name": "Harbor Notes Vault", "there": true, "opens": "obsidian_first"}
+
+- `name` is the folder's name: the project's, without characters that files or links can't have, and "Vault". `there` is false if that folder is gone, was renamed, or is a link now. Then the agents hear nothing of it, and a new one can be created.
+- `opens` says what Open vault will do: `obsidian`, `obsidian_first` (Obsidian is on this Mac but has not opened this folder yet) or `finder` (there is no Obsidian).
+- `can.vault` and `can.open_vault`, with the reason in `why.vault` and `why.open_vault`, to show as it is.
+
+**Creating.** With a new project, send `vault: true`. The project, its AGENTS.md and the vault come together or not at all. Later it is `/api/act/vault`, at any time, also while agents work or work is paused. Both take a moment. The answer to `/api/act/vault` is
+`{"name": "Harbor Notes Vault", "new": true}`. `new` is false if the folder was there already, with its `Start here.md`: then it is used as it is. A folder of that name without that file is left alone, and the vault is called "Harbor Notes Vault 2". Nothing is ever overwritten.
+An error says why, and leaves nothing half done. An agent that is open already hears of a new vault with its next board call, and is not woken for it.
+
+**Opening.** The answer to `/api/act/open-vault` is `{"opened": "obsidian", "path": "/Users/you/Projects/Harbor Notes/Harbor Notes Vault"}`, with the same three words as `opens`. After `obsidian_first`, Obsidian shows its list of vaults. The page then says what to do, once: choose
+"Open folder as vault" and pick the folder at `path`, which the page should let the owner copy. Obsidian then keeps a folder `.obsidian` in the vault, which is how the app knows. `in: "finder"` always opens it in Finder.
+
+**What is in it.** `Start here.md`: the project's name and goal, how notes are kept, and the list of notes. Two hidden files keep it out of Git and let the agents' searches find it all the same. Whoever wants the notes in Git deletes both. Removing a project leaves the vault where it is.
+
+**What agents are told.** AGENTS.md has a short part about it, only in projects with a vault. Local models get the same words with their instructions. A fresh agent is told to read `Start here.md` first, once there are notes. When the owner refreshes the agents, one that works is told to
+put what the next one needs into the vault. Only the agent with control writes there, as with all files.
 
 ### Reconnecting
 
