@@ -37,16 +37,16 @@
      "asker": "claude",
      "agent": "claude-3",
      "task": "Review store.py for lost notes when two windows save at once.",
-     "created": 1798292934.901639,
-     "started": 1798292936.901639
+     "created": 1798293781.5766568,
+     "started": 1798293783.5766568
     },
     {
      "num": 3,
      "asker": "claude",
      "agent": "local-1",
      "task": "Review the help text against what the app really does.",
-     "created": 1798292934.901639,
-     "started": 1798292935.901639
+     "created": 1798293781.5766568,
+     "started": 1798293782.5766568
     }
    ],
    "roster": [
@@ -487,7 +487,7 @@
      "options": [],
      "todo": null,
      "answer": "Dark",
-     "answered": 1798292964.901639
+     "answered": 1798293811.5766568
     }
    ],
    "approvals": [],
@@ -512,7 +512,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798287624.901639,
+     "created": 1798288471.5766568,
      "reply": null
     },
     {
@@ -523,7 +523,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798292124.901639,
+     "created": 1798292971.5766568,
      "reply": null
     },
     {
@@ -534,7 +534,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798292424.901639,
+     "created": 1798293271.5766568,
      "reply": null
     },
     {
@@ -545,11 +545,11 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798292524.901639,
+     "created": 1798293371.5766568,
      "reply": {
       "by": "local-1",
       "state": "none",
-      "seen": 1798292544.901639,
+      "seen": 1798293391.5766568,
       "answered": null,
       "message": null
      }
@@ -562,7 +562,7 @@
      "kind": "work",
      "round": null,
      "pick": null,
-     "created": 1798292624.901639,
+     "created": 1798293471.5766568,
      "reply": null
     },
     {
@@ -573,7 +573,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798292724.901639,
+     "created": 1798293571.5766568,
      "reply": null
     },
     {
@@ -584,7 +584,7 @@
      "kind": "ask",
      "round": 1,
      "pick": null,
-     "created": 1798292824.901639,
+     "created": 1798293671.5766568,
      "reply": null
     },
     {
@@ -595,7 +595,7 @@
      "kind": "report",
      "round": 1,
      "pick": null,
-     "created": 1798292874.901639,
+     "created": 1798293721.5766568,
      "reply": null
     },
     {
@@ -606,7 +606,7 @@
      "kind": "ask",
      "round": 2,
      "pick": null,
-     "created": 1798292934.901639,
+     "created": 1798293781.5766568,
      "reply": null
     },
     {
@@ -617,7 +617,7 @@
      "kind": "ask",
      "round": 3,
      "pick": null,
-     "created": 1798292934.901639,
+     "created": 1798293781.5766568,
      "reply": null
     },
     {
@@ -628,12 +628,12 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798292944.901639,
+     "created": 1798293791.5766568,
      "reply": {
       "by": "claude",
       "state": "answered",
-      "seen": 1798292950.901639,
-      "answered": 1798292964.901639,
+      "seen": 1798293797.5766568,
+      "answered": 1798293811.5766568,
       "message": 14
      }
     },
@@ -645,7 +645,7 @@
      "kind": "tell",
      "round": null,
      "pick": null,
-     "created": 1798292964.901639,
+     "created": 1798293811.5766568,
      "reply": null
     },
     {
@@ -656,11 +656,11 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798293004.901639,
+     "created": 1798293851.5766568,
      "reply": {
       "by": "claude",
       "state": "read",
-      "seen": 1798293012.901639,
+      "seen": 1798293859.5766568,
       "answered": null,
       "message": null
      }
@@ -673,7 +673,7 @@
      "kind": "note",
      "round": null,
      "pick": null,
-     "created": 1798293020.901639,
+     "created": 1798293867.5766568,
      "reply": {
       "by": "codex",
       "state": "waiting",
@@ -840,7 +840,7 @@
      "kind": "system",
      "round": null,
      "pick": null,
-     "created": 1798292724.901639,
+     "created": 1798293571.5766568,
      "reply": null
     },
     {
@@ -851,7 +851,7 @@
      "kind": "plan",
      "round": 1,
      "pick": "codex",
-     "created": 1798292824.901639,
+     "created": 1798293671.5766568,
      "reply": null
     }
    ]
@@ -1418,7 +1418,7 @@
   },
   "why": {}
  },
- "lean": "You own the plan; the members do the work. Write clear To Dos, make sure the members follow the plan, and review what comes back for quality and accuracy. Leave routine work to them: code, tests, texts, builds, checks. Take a To Do yourself only if no member can do it, and say why in it. Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.",
+ "lean": "You own the plan; the members do the work. Write clear To Dos, make sure the members follow the plan, and review what comes back for quality and accuracy. Leave routine work to them: code, tests, texts, builds, checks. Take a To Do yourself only if no member can do it, and say why in it. Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one. If the plan needs an agent this team doesn't have, ask the owner for one with ask_owner: another frontier agent or a local model. Say which kind and what it would do.",
  "local_agents": {
   "can": "Read, search and write files in the project folder, and use the board.",
   "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."

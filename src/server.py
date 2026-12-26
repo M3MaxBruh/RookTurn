@@ -77,7 +77,8 @@ LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and 
                 "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}
 LEAN = ("You own the plan; the members do the work. Write clear To Dos, make sure the members follow the plan, and review what comes back for quality and accuracy. Leave routine work to them: code, tests, texts, builds, checks. "
         "Take a To Do yourself only if no member can do it, and say why in it. Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. "
-        "If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one.")
+        "If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one. "
+        "If the plan needs an agent this team doesn't have, ask the owner for one with ask_owner: another frontier agent or a local model. Say which kind and what it would do.")
 YOU_DIRECT = "You direct: could a member do this? Then set it back to open and give it to them, both with edit_todo, and hand over."      # one in progress cannot change its owner
 
 NEW_RULES = "The owner changed their rules for every project."

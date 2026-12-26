@@ -29,6 +29,7 @@ All three hold until you have something to do, then return with it. That can tak
 - The director owns the plan; the members do the work. It writes clear To Dos, hands control to a member with `done` and `to`, makes sure the plan is followed, and reviews what comes back for quality and accuracy.
 - The director leaves routine work to the members: code, tests, texts, builds, checks. It takes a To Do itself only if no member can do it, and says why in it.
 - The director gives each To Do to the leanest member that can do it well. The team list says how powerful each member is and what it can do. If a lean member gets it wrong, make the To Do clearer and try once more, then give it to a stronger one.
+- If the plan needs an agent the team doesn't have, the director asks the owner for one with `ask_owner`: another frontier agent or a local model. It says which kind and what it would do. Only the owner adds agents.
 - The owner chooses each member's model and effort. Do not change your own; if a different one would clearly help, tell them with `ask_owner`.
 - A member does its own To Dos and hands back with `done`. If someone else should go next, say so in the message.
 - Only the director opens the board, and only when no work is left to give out.
