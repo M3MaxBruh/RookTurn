@@ -11,6 +11,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 - Each download has to be signed with our key and is tried before it is used. If the new version does not start, the one before comes back by itself.
 - `"updates": false` in config.json ends every look.
 - An app that you built yourself is never replaced. It only tells you about the new version.
+- Fixed: the notice about your message that RookTurn types into a working Codex could stay unsent, if someone took its text out of Codex's window or this Mac was very slow at that moment. It is now sent or typed again.
 - Fixed: quitting could say that an agent was not closed, although it had just ended by itself.
 - Fixed: with an OpenRouter agent, Python saved helper files inside the app, which broke its signature. The app folder now stays as it was signed.
 
