@@ -8,7 +8,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 - **Every message gets an answer.** An agent cannot hand over or open the board while you wait for one. If you write to everyone, the director answers, or in a pair the agent that has control.
 - You see on each of your messages whether it is waiting, read or answered.
 - If an agent still gives no answer after three reminders, it may go on, so that it cannot stop the others. The conversation tells you.
-- Tried with the real Claude Code, Codex and Grok, with stand-ins for their models. For Gemini it follows Google's documents and has not been tried with the real one.
+- Tried with the real Claude Code, Codex and Grok, with stand-ins for their models, and with a real Claude in the middle of its work. For Gemini it follows Google's documents and has not been tried with the real one.
 
 ## 0.5.0
 

@@ -205,7 +205,7 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 - **Grok has been tried briefly with one account.** Signing in worked, and it worked in a project. That account offered only Auto, where Grok picks the model itself. Approvals, effort and picking up a conversation were tried with its own tool, versions 2.0.25 and 1.0.116, and a stand-in for its model. The limits of its plans are untested. Please report what you find.
 - **OpenRouter has only been tried with free models.** One did a small job from start to finish. Smaller ones can mix up the board's tools. Paid models, and running out of credit, have only been tried with a stand-in.
 - **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, and Gemini's folder question and approvals. They follow the makers' documents, but expect surprises, and please report them.
-- **Messages in the middle of work** have been tried with the real tools of Claude, Codex and Grok and stand-ins for their models. For Gemini this follows Google's documents and has not been tried with its tool.
+- **Messages in the middle of work** have been tried with the real tools of Claude, Codex and Grok and stand-ins for their models, and since then with a real Claude, which answered in the middle of its work. For Gemini this follows Google's documents and has not been tried with its tool.
 - An approval that waits a whole day has not been tried. Eleven minutes has.
 - Some of Claude's warnings and countdowns are read from its screen. A new version of Claude Code could word them differently. The request itself would still appear.
 - It is for one person on one Mac, and in English only.
