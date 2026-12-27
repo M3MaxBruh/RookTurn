@@ -2,7 +2,7 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
-## Next version
+## 0.10.3
 
 - **Gemini waits for its board tools.** Google's program loads them beside the first question. When they came a moment late, Gemini worked without them, reached the board with commands, and Google's tool asked you about each one. Now its first question waits until the tools are there, ten seconds at most.
 - **An agent without the board's tools says so.** Its card shows it in plain words, with what to do. The board no longer takes calls that an agent makes with a command.
