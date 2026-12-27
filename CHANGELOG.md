@@ -4,14 +4,14 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 
 ## 0.10.3
 
-- **Updates show each busy agent’s current task.** Installation continues automatically when the agents finish.
-- Gemini can use the board without extra permission prompts. If its card asks you to, type **continue** once in its Terminal window.
-- If an agent can’t find its board tools, its card shows what to do.
+- While an update waits, you can see what each agent is working on. **Installation continues automatically** when they finish.
+- Gemini can use the board without extra permission prompts. If its card asks you to, type “**continue**” once in its Terminal window.
+- If an agent can’t reach the board, its card shows what to do.
 - Starting several agents at once is more reliable.
 
 ## 0.10.2
 
-- **Remove project from board** moved from the three-dot menu. Right-click a project in the list or click it with two fingers.
+- **Right-click a project** in the list to remove it from the board, or click with two fingers on a trackpad. This replaces the button in the three-dot menu.
 - For the same menu, focus the project and press Shift-F10 or Control-Return. You’ll still be asked to confirm removal.
 - Messages use larger text. Buttons and panels have more consistent rounded corners.
 
@@ -19,11 +19,11 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 
 - **RookTurn is now available as a Mac app** for Apple silicon and Intel. It isn’t notarized by Apple, so follow the README the first time you open it.
 - Since 0.6.0, you can update in the app, pause a team, share project notes in a vault and check plan balances on agent cards.
-- **Fixed in 0.10.1** — Fewer false warnings about agents still running when you update, pause, refresh or remove a project.
+- **Version 0.10.1** reduces false warnings about agents still running when you update, pause, refresh or remove a project.
 
 ## 0.10.0
 
-- When the daily check finds an update, click the i beside **Update available** for details. To stop checks, set `"updates": false` in `config.json`.
+- When the daily check finds an update, click the i beside “**Update available**” for details. To stop checks, set `"updates": false` in `config.json`.
 - When you approve an update, agents finish their work and return after the restart. Settings lets you choose whether they resume conversations or start fresh.
 - **Autoupdate** is off by default. Turn it on in Settings for verified overnight downloads and choose when to restart.
 - RookTurn verifies signed updates and restores the previous version if the new one won’t start. If you built the app yourself, you get a notice only.
@@ -35,27 +35,27 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 - Cards also show when you’ve reached a five-hour limit.
 - OpenRouter shows your remaining credit, or today’s spending for an unlimited key. Free models show requests left today.
 - Grok doesn’t report a balance. Local models don’t use a plan.
-- Checking balances uses no tokens. To hide them, turn off **Show how much is left of your plans** in Settings.
+- Checking balances uses no tokens. To hide them, turn off “**Show how much is left of your plans**” in Settings.
 
 ## 0.8.1
 
-- **Pause work** and **Refresh all agents** now reach busy agents after their current step.
+- “**Pause work**” and “**Refresh all agents**” now reach busy agents after their current step.
 - Cards show which agents haven’t received the request yet. Codex in its own Terminal window receives it the next time it uses the board.
-- **Close now** interrupts work without waiting for the agent to finish.
+- “**Close now**” interrupts work without waiting for the agent to finish.
 
 ## 0.8.0
 
-- **Create a vault for this project** gives agents a shared folder for notes. They can use it to pick up where others left off.
-- For an existing project, choose **Add a vault to this project**. Agents start by recording what they’ve learned so far.
-- **Open vault** opens the Markdown files in Obsidian or Finder. Git ignores the vault by default.
+- “**Create a vault for this project**” gives agents a shared folder for notes. They can use it to pick up where others left off.
+- For an existing project, choose “**Add a vault to this project**”. Agents start by recording what they’ve learned so far.
+- “**Open vault**” opens the Markdown files in Obsidian or Finder. Git ignores the vault by default.
 - If you remove an agent before it replies, the agent answering in its place can read your full message.
 
 ## 0.7.0
 
-- **Pause work** replaces Stop work. Busy agents finish their current To Do before closing, while idle agents wait five seconds so you can undo the pause.
-- **Resume work** lets agents pick up earlier conversations or start fresh. **Reconnect all agents** skips paused projects.
-- **Refresh all agents** starts fresh conversations after current To Dos finish. Your board stays intact.
-- Notes to closed agents wait until you resume. Choose **Open to answer** to let one agent reply and close again.
+- “**Pause work**” replaces “Stop work”. Busy agents finish their current To Do before closing, while idle agents wait five seconds so you can undo the pause.
+- “**Resume work**” lets agents pick up earlier conversations or start fresh. “**Reconnect all agents**” skips paused projects.
+- “**Refresh all agents**” starts fresh conversations after current To Dos finish. Your board stays intact.
+- Notes to closed agents wait until you resume. Choose “**Open to answer**” to let one agent reply and close again.
 - **Directors** plan and review while team members carry out To Dos. If the team needs another agent, the director asks you to add one.
 
 ## 0.6.0
