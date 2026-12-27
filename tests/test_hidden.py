@@ -58,6 +58,25 @@ class Hidden(B.Flow):
         pid = self.new("claude", "codex"); before = self.open(pid); self.srv.kill(); self.srv.wait(); time.sleep(0.5); self.assertEqual(self.open(pid), before); (self.data / "run/77-old.sock").touch(); self.boot()
         self.assertTrue(until(lambda: self.up(pid)), every()[pid]["agents"]); self.assertEqual(self.open(pid), before); self.assertIn("Nothing to reconnect", post("/api/act/reopen", project=pid)["error"]); self.assertTrue(until(lambda: not (self.data / "run/77-old.sock").exists()))
 
+    def test_geminis_first_question_waits_for_its_tools(self):
+        """Its program loads them beside the first turn. A turn that begins without them never gets them, and it went to the board with curl."""
+        at = lambda what: float((self.term / (what + "-gemini")).read_text()); hook = lambda pid: json.loads((self.data / ("launch/%d-gemini/.agents/hooks.json" % pid)).read_text())["board"]["PreInvocation"][0]["command"]
+        def think(pid, **d): t = time.time(); subprocess.run(hook(pid), shell=True, input=json.dumps(d), capture_output=True, text=True); return time.time() - t
+        for late in (0, 2): (self.term / "late-gemini").write_text(str(late)); (self.term / "thinks-gemini").unlink(missing_ok=True); pid = self.new("claude", "gemini"); self.assertTrue(until((self.term / "thinks-gemini").exists, 20)); self.assertGreater(at("thinks"), at("tools") + 0.2); self.assertLess(at("thinks"), at("tools") + 3)
+        self.assertLess(think(pid, conversationId="c", rootConversationId="c", invocationNum=0), 1)      # only the first turn after a start
+        self.srv.kill(); self.srv.wait(); self.boot(); self.assertLess(think(pid, conversationId="c", rootConversationId="c"), 1)      # nor after the app was opened again
+        (self.term / "late-gemini").write_text("25"); quick = 10; two = self.new("claude", "gemini", wait=False); self.assertTrue(until(lambda: (self.data / ("launch/%d-gemini" % two)).exists() and every()[two]["agents"]["claude"]["state"] in ("listening", "working"), 20), every()[two]["agents"])
+        took = think(two, conversationId="d", rootConversationId="d"); self.assertLess(took, quick + 3); self.assertGreater(took, quick - 4); self.assertLess(think(two, conversationId="d", rootConversationId="d"), 1)      # it had its time
+
+    def test_one_without_the_boards_tools_says_so(self):
+        (self.term / "blind-gemini").touch(); pid = self.new("claude", "gemini"); card = lambda: (lambda a: (a["state"], a["detail"]))(every()[pid]["agents"]["gemini"]); url = "http://127.0.0.1:%d/api/" % B.PORT
+        curl = lambda tool: json.loads(subprocess.run(["/usr/bin/curl", "-q", "-s", "-m", "10", "-X", "POST", "-H", "X-Board: 1", "-H", "Content-Type: application/json", "--data-binary", json.dumps({"project": pid, "agent": "gemini", "args": {"message": "Hello"}}), url + "agent/" + tool], capture_output=True, text=True).stdout)
+        self.assertEqual(card()[0], "working"); n = len(every()[pid]["messages"])
+        for tool in ("tell_owner", "beat", "done", "wait"): self.assertIn("only from its own tools", curl(tool)["error"])
+        self.assertEqual(len(every()[pid]["messages"]), n); self.assertEqual(card()[0], "idle"); self.assertIn("doesn't see the board's tools. Click Show, then type continue", card()[1])
+        stop = lambda: post("/api/hook/stop?project=%d&agent=gemini" % pid, terminationReason="NO_TOOL_CALL"); self.assertIn("If you don't have the board tools, say so and stop", stop()["reason"]); self.assertEqual(stop(), {}); self.assertEqual(card()[0], "idle")
+        post("/api/agent/status", project=pid, agent="gemini", args={}); self.assertNotIn("tools", card()[1]); self.assertEqual(card()[0], "working")      # its tools are there after all
+
     def test_claude_and_gemini_are_handed_what_the_owner_wrote(self):
         """Through the very commands that their tools run after a step and before a thought."""
         pid = self.new("claude", "gemini"); launch = self.data / "launch"; [wake(self.data, pid, a) for a in ("claude", "gemini")]; self.assertTrue(until(lambda: all(a["state"] == "working" for a in every()[pid]["agents"].values())))

@@ -133,6 +133,10 @@ answers.
   `open_board` are refused. An agent that calls them, or `wait`, a fourth time without an answer may go on, so that a weak model cannot stop everyone, and the conversation says so.
 - If the agent is removed, the messages it did not answer go to the director, or without one to the first agent on the list.
 
+**The board's tools** are there before an agent's first question. Codex doesn't start without them (`required`). Claude waits up to five seconds for a server with `alwaysLoad`, and gets tools that come later in the middle of its turn. Grok is given them when its session is made. Gemini's program loads them beside the first turn, and that whole turn goes without them if they come later. So `board_mcp.py` tells the board once its tools were fetched, and Gemini's `PreInvocation` hook holds the first question after a start until then, for at most 10 seconds.
+
+An agent that has no board tools is told to say so and stop. A call to `/api/agent/...` from `curl` or `wget` is refused and changes nothing. Its `state` is then `idle`, and `detail` says that it doesn't see the board's tools and what to do. The same shows after six reminders without a single board call. The next real board call clears it.
+
 **AGENTS.md** ends its marked part with `Version of this file:` and eight characters that stand for the whole file. The first message still tells every agent to read the file. Claude, Codex and Gemini may skip that, but only if their instructions already
 hold that exact line and the end of the file. Without a version, after a change from outside, above 24,000 bytes, with other HTML comments in the file (Claude Code takes them out), and with an end too short or too common to prove anything there is no such exception. For Gemini there is none either if the file begins with a `---` block, which its tool takes out, or includes other files with `@[name](path)`. Grok is always told to read it, because it does so by itself only in a folder it trusts.
 

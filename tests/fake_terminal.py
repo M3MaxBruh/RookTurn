@@ -108,13 +108,17 @@ elif what == "agent":
             elif key == b"\r": break
         termios.tcsetattr(0, termios.TCSANOW, before); os.write(1, b"\x1b[H\x1b[2J")
         if "Yes" not in lines[at]: sys.exit(1)
+    def serve():
+        global p; time.sleep(float(held(home / ("late-" + me)) or 0)); p = subprocess.Popen([sys.executable] + args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n" + json.dumps({"jsonrpc": "2.0", "id": 0, "method": "tools/list"}) + "\n"); p.stdin.flush(); (home / ("tools-" + me)).write_text(repr(time.time()))
+    loads = threading.Thread(target=serve, daemon=True); loads.start()
+    if kind != "gemini": loads.join()      # Gemini's program loads its tools beside the first question
     if kind != "codex":      # its own tool names the conversation before each question to the model, so before it can call the board
         says = {"session_id": talk, "transcript_path": str(kept)} if kind == "claude" else {"conversationId": talk, "rootConversationId": talk}
         own = json.loads(Path(rest[rest.index("--settings") + 1]).read_text())["hooks"]["UserPromptSubmit"][0]["hooks"] if kind == "claude" else json.loads((Path(rest[rest.index("--add-dir") + 1]) / ".agents/hooks.json").read_text())["board"]["PreInvocation"]
-        subprocess.run(own[0]["command"], shell=True, input=json.dumps(says), stdout=subprocess.DEVNULL, text=True)
-    p = subprocess.Popen([sys.executable] + args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
-    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n")
-    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": dict({"name": "wait", "arguments": {}}, **{"_meta": {"sessionId": talk, "threadId": talk}} if kind == "codex" else {})}) + "\n"); p.stdin.flush()
+        subprocess.run(own[0]["command"], shell=True, input=json.dumps(says), stdout=subprocess.DEVNULL, text=True); (home / ("thinks-" + me)).write_text(repr(time.time()))
+    loads.join()
+    if not (home / ("blind-" + me)).exists(): p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": dict({"name": "wait", "arguments": {}}, **{"_meta": {"sessionId": talk, "threadId": talk}} if kind == "codex" else {})}) + "\n"); p.stdin.flush()
     print("I am", me, flush=True)
     def typed():      # what the owner types in its window, and how large that is
         if kind == "codex" and (home / ("box-" + me)).exists():      # with a place to type like the real one's, which a question on the screen replaces

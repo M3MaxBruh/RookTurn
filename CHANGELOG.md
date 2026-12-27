@@ -2,6 +2,12 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## Next version
+
+- **Gemini waits for its board tools.** Google's program loads them beside the first question. When they came a moment late, Gemini worked without them, reached the board with commands, and Google's tool asked you about each one. Now its first question waits until the tools are there, ten seconds at most.
+- **An agent without the board's tools says so.** Its card shows it in plain words, with what to do. The board no longer takes calls that an agent makes with a command.
+- **A clearer window while an update waits.** It shows who is still at work and on what, how many are closed, and that the update goes on by itself.
+
 ## 0.10.2
 
 - **Remove a project with a right-click.** Click a project in the list with the right button, or with two fingers on a trackpad, and choose **Remove project from board**. It works for every project, also one that is not open, and it still asks first. With the keyboard it is Control-Return or Shift-F10. The button in the project's three dots is gone.

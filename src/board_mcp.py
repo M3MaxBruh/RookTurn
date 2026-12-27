@@ -69,6 +69,7 @@ TOOLS = [
 ]
 
 out_lock = threading.Lock()
+listed = threading.Event()       # the agent's program has asked for the tools and got them
 cancelled = set()
 
 
@@ -129,12 +130,14 @@ def run(rid, params):
     emit({"id": rid, "result": res})
 
 
-def heartbeat():
+def heartbeat(once=False):
     while True:
         try:
-            call("beat", timeout=5)
+            call("beat", {"tools": listed.is_set()}, timeout=5)
         except Exception:
             pass
+        if once:
+            return
         time.sleep(8)
 
 
@@ -152,6 +155,8 @@ def main():
                                         "instructions": "The shared board for this project's agents and its owner. Call wait to listen for your turn. AGENTS.md has the rules."}})
         elif method == "tools/list":
             emit({"id": rid, "result": {"tools": TOOLS}})
+            listed.set()
+            threading.Thread(target=heartbeat, args=(True,), daemon=True).start()      # at once: Gemini's first question waits for this
         elif method == "tools/call":
             threading.Thread(target=run, args=(rid, params), daemon=True).start()
         elif method == "notifications/cancelled":

@@ -95,6 +95,9 @@ LEAN = ("You own the plan; the members do the work. Write clear To Dos, make sur
 YOU_DIRECT = "You direct: could a member do this? Then set it back to open and give it to them, both with edit_todo, and hand over."      # one in progress cannot change its owner
 
 NEW_RULES = "The owner changed their rules for every project."
+TOOLS_WAIT = 10      # seconds Gemini's first question may wait for the board's tools. Its program loads them beside the first turn, and a turn that began without them never gets them
+NO_TOOLS = " If you don't have the board tools, say so and stop; don't reach the board another way."
+NOT_A_TOOL = "The board takes calls only from its own tools, not from a command. Don't try another way. If you don't have the board tools, say so in one sentence and stop; the owner sees it and can help."
 TOLD = "which you were told (status with show [\"%s\"] repeats it)"
 NEEDS = {"done": "message", "add_todos": "items", "start_todo": "number", "finish_todo": "number", "edit_todo": "number", "tell_owner": "message", "ask_owner": "question", "give_owner_todo": "title",
          "acknowledge": "items", "ask_members": "tasks", "report": "report", "withdraw": "item"}      # what each board tool cannot do without
@@ -377,7 +380,8 @@ class Board:
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
             "reminded": {}, "told_of": set(), "typed": "", "typed_at": 0.0, "knocked": -1, "moves": (0.0, 0.0), "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
             "closing": False, "now": False, "kept": "", "kept_at": 0.0, "kept_from": 0.0, "tries": 0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
-            "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
+            "failed": "", "reached": False, "tools": None, "blind": False, "told": False,      # tools: whether its program has fetched the board's tools, None: not known. blind: it works without them
+            "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
     def forget(self, pid, agent):
@@ -1745,6 +1749,19 @@ class Board:
             self.start_clock(pid)
             self.changed()
 
+    def wait_for_tools(self, pid, agent, gone):
+        """Holds a Gemini that was just started until its program has the board's tools. Not under the board's lock."""
+        with self.cond:
+            f, end = self.facts(pid, agent), time.monotonic() + TOOLS_WAIT
+            if f["tools"] is not False:
+                return
+            while f["tools"] is False and time.monotonic() < end and not gone():
+                self.cond.wait(0.5)
+            if not f["tools"]:
+                f["tools"] = None      # it had its time once, so no later turn waits
+                return
+        time.sleep(0.3)      # its program still has to take them in
+
     # ---------- the conversation an agent can pick up ----------
     # Its id stays in the database: never in the page's state, a message or a log.
     def heard(self, pid, agent, conversation, file=""):
@@ -1826,12 +1843,13 @@ class Board:
             f["idle"] = False
             return new
         doing, look = self.todos(pid, agent, "doing"), self.look_for(pid, agent)
-        if f["nudges"] >= NUDGES or self.in_force(p) and not self.at_hand(pid, agent):      # while work is paused it may simply end, and is closed
+        if f["nudges"] >= (1 if f["blind"] else NUDGES) or self.in_force(p) and not self.at_hand(pid, agent):      # while work is paused it may simply end, and is closed
             f["idle"] = True
+            f["blind"] = f["blind"] or f["nudges"] >= NUDGES and not f["last_call"]
             return None
         f["nudges"] += 1
         if not f["last_call"]:      # reading the file also refreshes its list of tools
-            return "Read AGENTS.md in this folder now, then call the board tool wait."
+            return "Read AGENTS.md in this folder now, then call the board tool wait." + NO_TOOLS
         if self.owed(pid, agent):
             num = self.owed(pid, agent)[-1]["id"]
             return KNOCK % (num, num) if brief else self.owed_line(pid, agent) + " Then go on, and end with the board tool %s." % ("done or open_board" if p["turn"] == agent else "wait")
@@ -2027,6 +2045,8 @@ class Board:
             return "working", "Its model is busy. It tries again by itself"
         if f["needs"]:
             return "approve", "Needs your approval" + (" in its Terminal window" if near else "")
+        if f["blind"]:
+            return "idle", "It doesn't see the board's tools. %s. If that doesn't help, choose Refresh all agents" % ("Type continue in its Terminal window" if near else "Click Show, then type continue")
         look = self.look_for(pid, a["id"])
         if look and look["started"] and not f["idle"]:
             return "looking", "Looking into R%d for %s: %s" % (look["num"], self.name(pid, look["asker"]), look["task"][:300])
@@ -2332,10 +2352,10 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
     mcp_args = [str(APP / "board_mcp.py"), "--url", base, "--project", str(pid), "--agent", agent]
     prompt = ("You are %s, working with %s and %s of this project. Your id on the board is %s. Read AGENTS.md in this folder first, "
               "then call the board tool wait. It returns when it is your turn and tells you what to do next."
-              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent)) + (" This project is under way: before your first piece of work, call status once to see what was done so far." if p.get("phase") == "working" else "") + (" Also before your first piece of work, read \"%s/%s\" there: it leads to the notes on this project." % (p["vault"], vault.START) if vault.has_notes(p["path"], p.get("vault")) else "") + (already_loaded(p["path"], a["kind"]) if a["kind"] in LOADS_RULES else "")
+              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent)) + NO_TOOLS + (" This project is under way: before your first piece of work, call status once to see what was done so far." if p.get("phase") == "working" else "") + (" Also before your first piece of work, read \"%s/%s\" there: it leads to the notes on this project." % (p["vault"], vault.START) if vault.has_notes(p["path"], p.get("vault")) else "") + (already_loaded(p["path"], a["kind"]) if a["kind"] in LOADS_RULES else "")
     if resume:
         prompt = ("You are back on the board as %s, id %s. The app was closed in between, so things may have changed and a To Do may be half done. Call the board tool wait now and go by what it says. "
-                  "If you do not remember this project, read AGENTS.md in this folder first." % (label, agent))
+                  "If you do not remember this project, read AGENTS.md in this folder first." % (label, agent)) + NO_TOOLS
     files, link = {}, {"BOARD_HOOK_URL": "%s/api/hook/ask?project=%d&agent=%s" % (base, pid, agent)} if asks else {}
     if a["kind"] == "claude":
         def hook(kind, quiet=""):
@@ -2366,7 +2386,7 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
             url = "%s/api/hook/%s?project=%d&agent=%s" % (base, kind, pid, agent)
             return [{"type": "command", "timeout": most + 10, "command":
                      "/usr/bin/curl -q --noproxy '*' -s -m %d -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' --data-binary @- %s || echo '{}'" % (most, shlex.quote(url))}]
-        files[side / "hooks.json"] = json.dumps({"board": {"Stop": hook("stop", 20), "PreInvocation": hook("seen", 5)}}, indent=1)      # seen: which conversation it is in
+        files[side / "hooks.json"] = json.dumps({"board": {"Stop": hook("stop", 20), "PreInvocation": hook("seen", TOOLS_WAIT + 5)}}, indent=1)      # seen: which conversation it is in
         # Never pay for more once the plan's own quota runs out, whatever the owner's usual setting is.
         rules = {"useG1Credits": False, "notifications": True, "permissions": {"allow": ["mcp(board/*)"]}}
         argv = [cfg["gemini_command"], "--no-server", "--add-dir", str(side.parent), "--settings", json.dumps(rules)] + usual_args(cfg["gemini_args"], *(["--model", "--effort"] if a["model"] else []))
@@ -2454,7 +2474,7 @@ def launch(board, p, ids, cfg, pick_up=False):
                     elif board.hidden and not os.environ.get("BOARD_NO_TERMINAL"):
                         threading.Thread(target=start_hidden, args=(board, p["id"], a["id"], script), daemon=True).start()
                 # only once it has opened, so one that failed can be tried again at once
-                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0)
+                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, tools=False, blind=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0)
                 board.forget(p["id"], a["id"])
                 if not resume:      # it starts another one, so the old one is not offered again
                     board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
@@ -3181,6 +3201,10 @@ class Handler(BaseHTTPRequestHandler):
             pid, agent = int(query["project"][0]), query["agent"][0]
             if path == "/api/hook/ask":
                 return b.approvals.ask(pid, agent, d, self.hung_up)
+            if path == "/api/hook/seen" and d.get("conversationId") and not d.get("invocationNum") and d["conversationId"] == d.get("rootConversationId", d["conversationId"]):
+                with b.cond:
+                    b.heard(pid, agent, d["conversationId"])      # first, because it says whether the earlier conversation could be opened
+                b.wait_for_tools(pid, agent, self.hung_up)
             with b.cond:
                 out = self.hook(path.rsplit("/", 1)[1], pid, agent, d)
                 tries = b.facts(pid, agent)["nudges"]
@@ -3348,15 +3372,22 @@ class Handler(BaseHTTPRequestHandler):
     def agent(self, tool, pid, agent, a, conversation=None):
         b = self.board
         with b.cond:
+            if str(self.headers.get("User-Agent")).lower().startswith(("curl/", "wget/")):      # it has no board tools and goes around them, which its own program asks the owner about each time
+                b.facts(pid, agent)["blind"] = True
+                b.changed()
+                raise BoardError(NOT_A_TOOL)
             if tool == "bye":
                 return b.bye(pid, agent)
             b.beat(pid, agent)
             if tool == "beat":
+                if a.get("tools") and not b.facts(pid, agent)["tools"]:
+                    b.facts(pid, agent)["tools"] = True
+                    b.changed()
                 return None
             if tool == "cancel_wait":
                 return b.cancel_wait(pid, agent, bool(a.get("undo")))
             f = b.facts(pid, agent)
-            f["last_call"], f["needs"], f["nudges"], f["idle"], f["alive"] = time.time(), "", 0, False, time.monotonic()
+            f["last_call"], f["needs"], f["nudges"], f["idle"], f["blind"], f["alive"] = time.time(), "", 0, False, False, time.monotonic()
             b.approvals.went_ahead(pid, agent)
             if conversation:
                 f["told"] = True
