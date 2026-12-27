@@ -2,6 +2,11 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.10.2
+
+- **Remove a project with a right-click.** Click a project in the list with the right button, or with two fingers on a trackpad, and choose **Remove project from board**. It works for every project, also one that is not open, and it still asks first. With the keyboard it is Control-Return or Shift-F10. The button in the project's three dots is gone.
+- **A calmer look.** Corners and text sizes now follow one small set everywhere, messages are a little larger, and the leftover purple is gone. Only Codex keeps its violet.
+
 ## 0.10.1
 
 The first version on GitHub since 0.6.0, and the first that you can download as a finished app. New since then:

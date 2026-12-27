@@ -1,5 +1,5 @@
 """Approvals: what the owner sees, who may answer, and that everything else means no. Stand-ins for the agents, the real hook, screens and socket."""
-import base64, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time, unittest, unittest.mock, urllib.request
+import base64, hashlib, json, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, unittest, unittest.mock, urllib.request
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
@@ -122,7 +122,7 @@ class Approvals(B.Flow):
         self.assertTrue(self.answer(pid, by["codex"]["num"], "deny")["ok"]); self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "offline"), every()[pid]["agents"]["codex"]); self.assertFalse(self.file("keys-codex").exists()); self.assertTrue(until(lambda: "codex" not in [s["agent"] for s in self.open(pid)]))
 
     def test_codex_wants_its_hook_reviewed(self):
-        self.file("trust-codex").write_text("\n".join(["", " Hooks need review", " 1 hook is new or changed.", " › 1. Review hooks", "   2. Trust all and continue", "   3. Continue without trusting (hooks won't run)", " enter confirm · esc skip"])); pid = self.new("claude", "codex", wait=False); a = self.one(pid); self.assertEqual((a["kind"], a["can"]["answer"], a["agent"]), ("setup", False, "codex")); self.assertTrue(a["text"].endswith("/permission_hook.py") and "\n" not in a["text"], a["text"]); self.assertFalse(self.answer(pid, 1, "allow")["ok"]); self.assertFalse(self.file("keys-codex").exists())
+        self.file("trust-codex").write_text("\n".join(["", " Hooks need review", " 1 hook is new or changed.", " › 1. Review hooks", "   2. Trust all and continue", "   3. Continue without trusting (hooks won't run)", " enter confirm · esc skip"])); pid = self.new("claude", "codex", wait=False); a = self.one(pid); self.assertEqual((a["kind"], a["can"]["answer"], a["agent"]), ("setup", False, "codex")); self.assertEqual(shlex.split(a["text"])[1:], [str(B.APP / "permission_hook.py")]); self.assertNotIn("\n", a["text"]); self.assertFalse(self.answer(pid, 1, "allow")["ok"]); self.assertFalse(self.file("keys-codex").exists())
         launch = (self.data / "launch"); text = (launch / ("%d-codex.command" % pid)).read_text(); self.assertIn("hooks.PermissionRequest=", text); self.assertIn("timeout=86460", text); self.assertNotIn("bypass", text); hook = json.loads((launch / ("%d-claude-settings.json" % pid)).read_text())["hooks"]["PermissionRequest"][0]["hooks"][0]; self.assertEqual((hook["timeout"], hook["onFailure"]), (86460, "block")); self.assertIn("permission_hook.py", hook["command"]); self.assertNotIn("claude", hook["command"].replace(str(B.APP.parent), "").replace(sys.executable, ""))      # one command for all of them
 
     def test_the_review_keeps_its_steps(self):

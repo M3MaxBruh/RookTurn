@@ -57,6 +57,15 @@ class Window(B.Flow):
         # a list that has really moved takes the menu away: nobody can put this one back
         self.tell("context " + row(second)); self.assertTrue(until(lambda: menu() == second, 5)); self.js("(list.style.maxHeight = 'none', 1)"); self.assertTrue(until(lambda: menu() is None, 5))
 
+    def test_removing_from_the_project_menu(self):
+        """A right-click on a project that is not the open one: everything that follows is about that one."""
+        here, other = (self.new("claude", "codex") for _ in range(2)); post("/api/setup/done"); self.window(); row = lambda n: "#projects [data-p=\"%d\"]" % n; there = lambda s: self.js("!!document.querySelector(%s)" % json.dumps(s)); click = lambda s, how="click": self.tell("%s %s" % (how, json.dumps(s)))
+        self.js("(window.asked = [], window.ask0 = fetch, window.fetch = (url, o) => { if (o?.body) asked.push([String(url), JSON.parse(o.body)]); return ask0(url, o) }, 1)")
+        click(row(here)); self.assertTrue(until(lambda: there(row(here) + "[aria-current=true]"))); click("#more"); self.assertTrue(until(lambda: there("#sheet[open]"))); self.assertFalse(there("#remove")); self.assertEqual(self.js("[...document.querySelectorAll('#sheet button')].filter(b => /remove/i.test(b.textContent)).length"), 0); self.js("(document.querySelector('#sheet').close(), 1)")
+        click(row(other), "context"); self.assertTrue(until(lambda: self.js("!document.querySelector('#projectMenu').hidden"))); self.assertEqual(self.js("document.querySelector('#removeProject').textContent"), "Remove project from board"); self.assertTrue(there(row(here) + "[aria-current=true]")); self.assertEqual(self.js("asked.length"), 0)
+        click("#removeProject"); self.assertTrue(until(lambda: there("#confirmRemove"))); self.assertEqual(self.js("document.querySelector('#removal h2').textContent"), every()[other]["name"]); self.assertEqual(len(every()), 2)      # so far it only asked
+        click("#confirmRemove"); self.assertTrue(until(lambda: other not in every(), 40)); self.assertIn(here, every()); self.assertEqual([(u.rsplit("/", 1)[-1], b["project"]) for u, b in self.js("asked")], [("removal-plan", other), ("remove", other)]); self.assertTrue(until(lambda: not there(row(other)) and there(row(here) + "[aria-current=true]"))); self.assertEqual(len(self.open(here)), 2)
+
     def test_clicks_in_the_window(self):
         pid = self.new("claude", "codex"); post("/api/setup/done"); self.window(); self.js("$('#inboxScope').value='all'")
         self.ask("claude", 1, "make two"); self.one(pid, num=1); self.click(1, "deny"); self.assertEqual(self.said("claude", 1)["behavior"], "deny")

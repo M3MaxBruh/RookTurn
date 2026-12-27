@@ -1,5 +1,5 @@
 """Rules test: runs the real server and the real board tools, with scripted agents."""
-import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time, unittest, unittest.mock as mock, urllib.request, urllib.error
+import http.client, json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time, unittest, unittest.mock as mock, urllib.request, urllib.error
 from pathlib import Path
 APP = Path(os.environ.get("BOARD_APP") or Path(__file__).resolve().parent.parent / "src")
 os.environ.setdefault("BOARD_TOO_SOON", "0"); os.environ.setdefault("BOARD_PAUSE_AFTER", "1")      # stand-ins answer at once, and nobody takes a pause back
@@ -73,7 +73,7 @@ class Flow(unittest.TestCase):
             if self.srv.poll() is not None: raise RuntimeError("The test's server did not start. Is port %d in use?" % PORT)
             try:
                 if get("/api/health").get("pid") == self.srv.pid: break
-            except (OSError, ValueError, AttributeError): pass
+            except (OSError, ValueError, AttributeError, http.client.HTTPException): pass      # also something else that was on this port and says no HTTP
             if time.time() > end: raise RuntimeError("The test's server did not answer.")
             time.sleep(0.05)
         for _ in range(100):
