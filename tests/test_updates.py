@@ -66,11 +66,12 @@ class Updates(B.Flow):
         self.env.update(BOARD_TEST_PLACE=self.tmp, BOARD_TEST_WATCH="6", BOARD_PAUSE_AFTER="0.5", TMPDIR=self.tmp); self.make(self.place, "1.0.0", 100)
     def tearDown(self): pass
     def stop(self):
-        for pid in self.pids():
-            try: os.kill(pid, signal.SIGKILL)
-            except OSError: pass
-        watchers = lambda: [int(x.split(None, 1)[0]) for x in subprocess.run(["/bin/ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines() if Path(self.tmp).name in x and "--watch-update" in x]
-        for pid in watchers(): os.kill(pid, signal.SIGKILL)
+        def end(pids):
+            for pid in pids:
+                try: os.kill(pid, signal.SIGKILL)
+                except OSError: pass      # it has just ended by itself
+        end(self.pids()); watchers = lambda: [int(x.split(None, 1)[0]) for x in subprocess.run(["/bin/ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines() if Path(self.tmp).name in x and "--watch-update" in x]
+        end(watchers())
         self.stop_board(); self.srv = subprocess.Popen(["/usr/bin/true"]); Hidden.stop(self)
     def stop_board(self):
         try: pid = B.get("/api/health")["pid"]; os.kill(pid, signal.SIGKILL)
