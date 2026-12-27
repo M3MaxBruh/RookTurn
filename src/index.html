@@ -1719,7 +1719,17 @@ function faces(p) {
     const badge=plan?`<button class="planButton ${plan.unit==="percent"?"":"wide"}" data-plan="${esc(g.id)}" aria-haspopup="dialog"></button>`:"";
     const progress=pause?`<span class="pauseDetail ${g.attention?"attention":""}"><i class="dot"></i><span>${esc(g.state==="failed"?"Start failed · ":"")}${esc(pause.text)}</span></span>`:
       `<span class="row"><span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
-      <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show?"":icon("right")}</span>`;
+      <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show||p.roster.length===1?"":icon("right")}</span>`;
+    if(p.roster.length===1&&!pause){
+      const identity=[role,detailLine].filter(Boolean).join(" · ");
+      return `<div class="seat solo ${on?"on":""}">
+        <button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,identity,desc].filter(Boolean).join(" · "))}">
+          <span class="row">${avatar(who)}<span class="grow"><strong class="cut">${esc(g.label)}</strong>
+            <span class="role cut" title="${esc(identity)}">${esc(identity)}</span></span></span>
+          ${progress}
+          <span class="timing"><span class="time"></span>${pending}</span>
+        </button>${badge}${tools}</div>`;
+    }
     return `<div class="seat ${on?"on":""} ${pause?"pausing":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
       <span class="row">${avatar(who)}<span class="grow"><strong class="cut">${esc(g.label)}</strong><span class="role cut ${g.role==="director"?"director":""}">${esc(role)}</span></span>
       <span class="timing"><span class="time"></span>${plan?"":pending}</span></span><span class="row"><span class="configuration cut grow" title="${esc(detailLine)}">${esc(detailLine)}</span>${plan?pending:""}</span>
@@ -3629,6 +3639,20 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #planSwitch:checked,#autoUpdate:checked{background:#087567}
 #planSwitch::before,#autoUpdate::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
 #planSwitch:checked::before,#autoUpdate:checked::before{margin-left:14px}
+/* One seat spans the board. Keep its plan and Show controls outside the card button. */
+#clock .solo .face{display:grid;grid-template-columns:minmax(0,31%) minmax(0,1fr) auto;gap:22px;align-items:center;min-height:90px;padding:15px 20px}
+#clock .solo .face>.row:first-child{gap:12px;min-height:0}
+#clock .solo .face>.row:first-child>.grow{align-self:center}
+#clock .solo .face .avatar{align-self:center;margin:0;width:38px;height:38px}
+#clock .solo .face>.row:nth-child(2){padding-left:20px;border-left:1px solid var(--line)}
+#clock .solo .description{display:block;white-space:nowrap;margin-top:3px}
+#clock .solo .timing{display:grid;justify-items:end;gap:4px;padding:0;min-width:0}
+#clock .solo .time{font-size:var(--type-heading)}
+#clock .solo:has(.planButton,.reveal) .face{padding-right:calc(32px + var(--planWidth,72px))}
+#clock .solo .planButton,#clock .solo .reveal{right:16px;top:50%;bottom:auto;transform:translateY(-50%)}
+#clock .solo:has(.reveal) .planButton{top:calc(50% - 16px)}
+#clock .solo:has(.planButton) .reveal{top:calc(50% + 16px)}
+#clock .solo .face.active::before{width:26%}
 /* The status slot stays in place even when a daily check finds nothing. */
 #updateSlot{flex:none;height:54px;display:flex;align-items:flex-end}
 #updateLine{display:flex;width:100%;align-items:center;background:#92f4d316;border-radius:var(--radius-control);box-shadow:inset 0 0 0 1px #92f4d32e}
@@ -3705,7 +3729,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 <section id="blank" hidden>
   <img class="crest" alt="">
   <h1>One board for your agents</h1>
-  <p>Choose a folder and one or more agents. They’ll plan the work here, then collaborate on the board.</p>
+  <p>Choose a folder and one or more agents. You can add more agents later.</p>
   <button class="primary" id="first" data-icon="plus">New project</button> <button data-prefs="1">Settings</button>
 </section>
 <main id="main" hidden>

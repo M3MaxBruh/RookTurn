@@ -49,7 +49,7 @@ Repeats on the team get a number, such as Example 35B 2, and lose it when no one
 | `kind` | `claude`, `codex`, `gemini`, `grok`, `openrouter` or `local` |
 | `provider` | `omlx` or `tensorfold` for local agents, else `null` |
 | `model` | full model id, or `null` for the usual one of a Claude, Codex, Gemini or Grok |
-| `role` | `peer` in pair mode; `director` or `member` in director mode |
+| `role` | `solo` when alone, `peer` in pair mode; `director` or `member` in director mode |
 | `state` | see below |
 | `detail` | one plain sentence about the state, or `""`. Always safe to show |
 | `activity` | what a local agent is doing right now, such as `Reading server.py`, or `""`. Set while `working` or `looking` |
@@ -80,12 +80,12 @@ A local agent is never `approve`. It goes `unavailable` when its app stops or it
 unloaded, and `detail` says which. It comes back by itself when the model does. If it had
 control, then after a minute control goes to the director, or to the other agent of a pair, and
 its To Do is open again. A director also gets control back from a member whose terminal closed.
-A pair waits for a closed terminal.
+A pair waits for a closed terminal. A solo agent retains control if disconnected. Do not downgrade a board with a solo project to 0.10.3, whose watcher assumes there is a partner.
 
 ## Modes, the director and planning
 
-- `project.mode` is `pair` with two agents of any kind, and `director` with three or more.
-- `project.director` is an agent id, or `null` in a pair. The owner always chooses it, and any agent can
+- `project.mode` is `solo` with one agent, `pair` with two agents of any kind, and `director` with three or more.
+- `project.director` is an agent id, or `null` with one or two agents. The owner always chooses it, and any agent can
   direct. Nothing is picked for them, so the page must ask in three places:
   1. New project with three or more agents.
   2. Adding the third agent to a pair.
@@ -93,8 +93,10 @@ A pair waits for a closed terminal.
   They can also change it at any time with `set-director`. Back at two agents it is a pair again.
   Each change is announced in the conversation by a system message.
 - In a team, the director hands control to any member and a member always hands back. Only the
-  director or the owner opens the board. One agent has control at a time in both modes.
-- `project.planners` is the two ids who plan, in speaking order. In a pair it is both, in the
+  director or the owner opens the board. One agent has control at a time in all modes.
+- A solo project starts in `working` with the sole agent in control and `planners: []`. It uses `tell_owner` for results and `ask_owner` to request help. Only the owner adds agents. There is no handoff or peer review. The agent can use `open_board` once its work is done or blocked on the owner. A message, decision or completed owner To Do wakes it.
+- Adding a second agent keeps current work and control without a planning round. Removing one of two ends planning if necessary, clears the planners and gives the survivor control and outstanding work. A draft for a removed agent must be explicitly readdressed. Solo messages target the actual agent id.
+- During planning, `project.planners` holds the two ids who plan, in speaking order. In a pair it is both, in the
   order they were picked. In a team it is the director and the first of the others. They are chosen again if the director
   changes during planning. Everyone else
   waits, and the director takes control when planning ends. In a pair the second planner's last
@@ -163,7 +165,7 @@ every agent the project ever had, so always look names up there:
 For the first 10 seconds after the board opens, an agent it has not heard from is `offline` but cannot be reopened yet: its
 Terminal window may still be open, and then it reconnects by itself. Show that as checking, not as a missing button.
 
-Any agent can be removed, as long as two remain and it is not in the middle of a To Do.
+Any agent can be removed, as long as at least one remains and it is not in the middle of a To Do.
 
 ## What a local model can do
 
@@ -186,7 +188,7 @@ Show setup while `setup.done` is false, and let it be opened again later. Every 
 1. **Name**, optional. Agents and AGENTS.md use it. Empty means the page says "You" and agents read "the owner".
 2. **Accounts.** One is enough, and none is fine with a local model.
 3. **Local models.** What was found on this Mac, and two ways to add a connection: to this Mac or to another computer.
-4. **First project.** It needs two agents, and they can be the same kind or the same local model twice.
+4. **First project.** It needs at least one agent. The same kind or local model can appear more than once.
 
 `POST /api/setup/owner` with `name` (40 characters at most, `""` clears it). `POST /api/setup/done` with `{}`.
 
@@ -648,7 +650,7 @@ It can be opened in Obsidian, but needs nothing from it. The owner chooses it wh
 `{"name": "Harbor Notes Vault", "new": true, "todo": 12}`. `new` is false if the folder was there already, with its `Start here.md`: then it is used as it is. A folder of that name without that file is left alone, and the vault is called "Harbor Notes Vault 2". Nothing is ever overwritten.
 An error says why, and leaves nothing half done. An agent that is open already hears of a new vault with its next board call.
 
-**Filling.** A vault that is added to a project later and has no notes yet gets a To Do from the owner, `todo` in the answer: to fill it with what the project has taught so far. With a director it is the director's. In a pair one of them gets it, to agree with the other on who does it.
+**Filling.** A vault that is added to a project later and has no notes yet gets a To Do from the owner, `todo` in the answer: to fill it with what the project has taught so far. A solo agent gets it directly. With a director it is the director's. In a pair one of them gets it, to agree with the other on who does it.
 It wakes that agent, unless work is paused; then it waits. `todo` is `null` if the vault had notes already. A project that starts with a vault gets no such To Do: its agents write as they go. The page should say beforehand that the agents fill it, which uses some of the owner's plan.
 
 **Opening.** The answer to `/api/act/open-vault` is `{"opened": "obsidian", "path": "/Users/you/Projects/Harbor Notes/Harbor Notes Vault"}`, with the same three words as `opens`. After `obsidian_first`, Obsidian shows its list of vaults. The page then says what to do, once: choose
@@ -688,7 +690,7 @@ The Mac app does this itself. A plain browser uses the same three:
 
 After a proper quit every agent is `offline`, local ones too, and can be reconnected at once. Nothing starts by itself.
 
-`agents` is the team in the order the owner chose it, 2 to 8 entries, each the same shape as the body of
+`agents` is the team in the order the owner chose it, 1 to 8 entries, each the same shape as the body of
 `add-agent`. Repeats are fine:
 
     "agents": [{"kind": "claude", "model": "opus", "effort": "medium"}, {"kind": "omlx", "model": "Example-35B-A3B-MLX-4bit", "effort": "xhigh"}]

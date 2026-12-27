@@ -1,6 +1,6 @@
 # RookTurn
 
-RookTurn is a Mac app that lets several AI coding agents work on one project without getting in each other's way. It works like a chess clock: one agent has control at a time, and only that agent is meant to change files. You watch the board, write notes, and answer what the agents ask you.
+RookTurn is a Mac app that lets you work with one to eight AI coding agents on a project. It works like a chess clock: one agent has control at a time, and only that agent is meant to change files. You watch the board, write notes, and answer what the agents ask you.
 
 ![The board: five agents and their clocks, the To Dos, the conversation with an answered, a read and a waiting message, and what waits for you](docs/images/board.png)
 
@@ -13,7 +13,7 @@ The agents can be any mix of:
 - **models of many companies**, through OpenRouter, with your own key
 - **local models**, through Ollama, LM Studio, oMLX, TensorFold, or another server that speaks the OpenAI chat format
 
-Two agents work as equals. With three or more, you choose a director, who plans, hands out the work and reviews it. The others do it. A project can have up to 8 agents.
+One agent works independently and can ask you to add help. Two agents work as equals. With three or more, you choose a director, who plans, hands out the work and reviews it. The others do it. A project can have up to 8 agents.
 
 RookTurn is an independent project. It is not made, endorsed or sponsored by Anthropic, OpenAI, Google, SpaceXSI, OpenRouter or the makers of the local model apps. Their product names belong to them.
 
@@ -175,10 +175,14 @@ With `http`, others on the network could read what is sent, so use it only on a 
 ## Start a project
 
 1. Click New project and choose a folder. Use one with a backup or under version control: agents change real files.
-2. Choose at least two agents, and a director if there are more than two.
+2. Choose one or more agents. With three or more, choose a director.
 3. Say what they should work on.
 
-RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leaves the rest of the file alone. The agents first plan in a few short messages, then collaborate: one works at a time, and each hands over to the next.
+RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leaves the rest of the file alone. A single agent starts work right away. It creates its own To Dos and checks its work. A local model can edit files but cannot run commands or tests. With two or more agents, the project starts with a short planning discussion.
+
+Use **Add agent** to bring in help. Adding a second agent keeps work in progress. When a pair becomes one agent, unfinished To Dos and pending requests pass to the remaining agent. If your draft was addressed to someone who left, choose a recipient before sending.
+
+Keep version 0.11.0 or newer if you use a single agent. Opening a board with a single-agent project in 0.10.3 can stop automatic recovery for other projects on that board.
 
 All agents except local models start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
 
@@ -210,7 +214,7 @@ Long conversations fill up an agent’s context and use more of your plan. **Ref
 
 A vault is a folder of notes inside the project's own folder. Agents look there before they search the internet, and before they hand over they write down what the next one needs: a decision and why, how something works, what didn't work. An agent that starts with an empty context then knows its way much sooner.
 
-Tick **Create a vault for this project** when you create one, or choose **Add a vault to this project** in the project's **⋯** menu later. Then the agents fill it with what the project has taught so far, which uses some of your plan. With a director, that's the director's To Do; in a pair, the two agree on who does it. **Open vault** shows it in Obsidian if you have it, or in Finder. The first time, choose **Open folder as vault** in Obsidian and pick the folder.
+Tick **Create a vault for this project** when you create one, or choose **Add a vault to this project** in the project's **⋯** menu later. Then the agents fill it with what the project has taught so far, which uses some of your plan. A single agent fills its own vault. In a pair, the two agree on who does it. In a larger team the director gets this To Do. **Open vault** shows it in Obsidian if you have it, or in Finder. The first time, choose **Open folder as vault** in Obsidian and pick the folder.
 
 The notes are ordinary Markdown files, and you can write some yourself. Git leaves the folder out; if you want the notes in Git, delete the hidden files `.gitignore` and `.ignore` in it. Removing the project from RookTurn leaves the vault where it is.
 

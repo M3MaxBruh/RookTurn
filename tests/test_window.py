@@ -27,6 +27,43 @@ class Window(B.Flow):
     def ready(self, num, what): return self.js("(() => { const b = document.querySelector('[data-request$=\"-%d\"] [data-permit=%s]'); return !!b && !b.disabled })()" % (num, what))
     def click(self, num, what): self.assertTrue(until(lambda: self.ready(num, what), 5), self.js("JSON.stringify({hidden: document.hidden, lost: $('#lost').hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id), at: document.querySelector('.request .response')?.getBoundingClientRect(), clip: $('#inboxBody').getBoundingClientRect()})")); self.assertEqual(self.tell("click " + json.dumps("[data-request$='-%d'] [data-permit=%s]" % (num, what))), "clicked")
 
+    def test_solo_page_setup_and_vault(self):
+        self.new("claude")
+        post("/api/setup/done")
+        self.window()
+        self.assertTrue(until(lambda: self.js("!!document.querySelector('#clock .solo')") is True))
+        def press(selector):
+            self.assertTrue(until(lambda: self.js("!!document.querySelector(%s)?.getClientRects().length" % json.dumps(selector)) is True), selector)
+            self.assertEqual(self.tell("click " + json.dumps(selector)), "clicked")
+        press("#more")
+        press("#addVault")
+        self.assertTrue(until(lambda: self.js("document.querySelector('#vaultPlan')?.innerText.includes('The agent will record')") is True))
+        self.js("document.querySelector('#sheet').close()")
+        self.js("document.querySelector('#new').click()")
+        self.js("window.folderChosen(" + json.dumps(str(self.tmp)) + ")")
+        for size in (1, 2, 3):
+            press("#startCatalog [data-kind=claude]")
+            press("#enroll")
+            self.assertTrue(until(lambda: self.js("document.querySelectorAll('#chosen .member').length") == size))
+            self.assertIs(self.js("document.querySelector('#start').disabled"), size == 3)
+            self.assertIs(self.js("!!document.querySelector('#lead')"), size == 3)
+
+    def test_solo_page_keeps_a_departed_agents_draft_private(self):
+        pid = self.new("claude", "codex")
+        post("/api/setup/done")
+        self.window()
+        self.assertTrue(until(lambda: self.js("!!document.querySelector('#to option[value=codex]')")))
+        self.js("document.querySelector('#to').value='codex'; document.querySelector('#to').onchange(); document.querySelector('#notetext').value='Private draft'; document.querySelector('#notetext').oninput()")
+        self.assertFalse(self.js("document.querySelector('#sendNote').disabled"))
+        self.assertEqual(post("/api/act/remove-agent", project=pid, agent="codex"), {"ok": True})
+        self.assertTrue(until(lambda: self.js("!!document.querySelector('#clock .solo')")))
+        self.assertEqual(self.js("[document.querySelector('#to').value,document.querySelector('#notetext').value,document.querySelector('#sendNote').disabled]"), ["", "Private draft", True])
+        self.assertFalse(self.js("!!document.querySelector('#to option[value=all]')"))
+        self.js("document.querySelector('#to').value='claude'; document.querySelector('#to').onchange()")
+        self.assertFalse(self.js("document.querySelector('#sendNote').disabled"))
+        self.tell('click "#addAgent"')
+        self.assertTrue(until(lambda: self.js("document.querySelector('#directorChoice')?.hidden === true")))
+
     def test_planted_scripts_do_not_run(self):
         bad = "<img src=x onerror=\"window.ran='%s'\"><script>window.ran='%s'</script>"; pid = self.new("claude", "codex"); post("/api/setup/done"); self.window(); self.js("$('#inboxScope').value='all'")
         # text from agents, everywhere it can come from

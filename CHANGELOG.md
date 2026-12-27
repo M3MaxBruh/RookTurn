@@ -2,6 +2,12 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.11.0
+
+- **Start a project with one agent.** It can ask you for help if it needs another agent. You decide whether to add one.
+- **Change the team as you go.** Two agents collaborate as equals. When you add a third, choose a director.
+- You can remove an agent from a pair. The remaining agent takes over unfinished To Dos and pending requests.
+
 ## 0.10.3
 
 - While an update waits, you can see what each agent is working on. **Installation continues automatically** when they finish.
