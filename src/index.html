@@ -2521,10 +2521,11 @@ function updateWaiting(u){
   return {message,hint,counts,list};
 }
 function releaseNotes(note){
-  // Preserve literal links and tags. Lay out list lines and remove Markdown emphasis marks.
+  // Escape release text first. Only these two inline styles can produce markup.
   const lines=note.text.split("\n").map(line=>{
     const bullet=/^[-*] /.test(line);
-    const text=esc((bullet?line.slice(2):line).replace(/\*\*([^*]+)\*\*/g,"$1"));
+    const text=esc(bullet?line.slice(2):line).replace(/`([^`]+)`|\*\*([^*]+)\*\*/g,
+      (_,code,strong)=>code!==undefined?`<code>${code}</code>`:`<strong>${strong}</strong>`);
     return `<p class="preserve ${bullet?"bullet":""}">${text}</p>`;
   }).join("");
   return `<section><h3>Version ${esc(note.version)}</h3>${lines}</section>`;
@@ -3643,6 +3644,8 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #updateActions button:not(.primary) small{color:var(--muted)}
 #updateTitle{outline:none;line-height:1.28}
 #updateBody{line-height:1.55;overflow-wrap:anywhere;padding-right:4px}
+#updateBody section strong{font-weight:650}
+#updateBody section code{font:var(--type-label)/1.5 ui-monospace,monospace;background:var(--soft);color:var(--accentUI);padding:2px 5px;border-radius:var(--radius-control)}
 #updateBody section p+p{margin-top:7px}
 #updateBody .bullet{padding-left:17px;position:relative}
 #updateBody .bullet::before{content:"•";position:absolute;left:2px;color:var(--accentUI)}

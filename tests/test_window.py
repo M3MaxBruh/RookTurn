@@ -57,6 +57,20 @@ class Window(B.Flow):
         # a list that has really moved takes the menu away: nobody can put this one back
         self.tell("context " + row(second)); self.assertTrue(until(lambda: menu() == second, 5)); self.js("(list.style.maxHeight = 'none', 1)"); self.assertTrue(until(lambda: menu() is None, 5))
 
+    def test_release_notes_only_format_bold_and_code(self):
+        self.new("claude", "codex")
+        post("/api/setup/done")
+        self.window()
+        literal = '<b>plain</b> <img src=x onerror="window.ran=1"> [link](https://example.org) * `'
+        note = {"version": "1.2.3", "text": "- **Read this** and `<tag> & **stars**` " + literal}
+        update = {"on": True, "state": "available", "text": "Update available", "notes": [note], "can": {"install": True}}
+        self.js("(updateChanged(%s), 1)" % json.dumps(update))
+        self.assertEqual(self.tell('click "#updateInfo"'), "clicked")
+        self.assertTrue(until(lambda: self.js("document.querySelector('#updateBox').open")))
+        result = self.js("(() => { const p = document.querySelector('#updateBody p.bullet'); "
+                         "return [p.textContent, ...Array.from(p.querySelectorAll('*'), el => el.tagName)] })()")
+        self.assertEqual(result, ["Read this and <tag> & **stars** " + literal, "STRONG", "CODE"])
+
     def test_closing_the_update_dialog_calls_nothing_off(self):
         """It promises that the update goes on by itself. Only Not now may tell the app to stop it."""
         self.new("claude", "codex"); post("/api/setup/done"); self.window(); self.js("(window.sent = [], webkit.messageHandlers.update.postMessage = m => { sent.push(m.do) }, 1)")
