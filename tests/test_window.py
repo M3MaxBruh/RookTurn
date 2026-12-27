@@ -57,6 +57,16 @@ class Window(B.Flow):
         # a list that has really moved takes the menu away: nobody can put this one back
         self.tell("context " + row(second)); self.assertTrue(until(lambda: menu() == second, 5)); self.js("(list.style.maxHeight = 'none', 1)"); self.assertTrue(until(lambda: menu() is None, 5))
 
+    def test_closing_the_update_dialog_calls_nothing_off(self):
+        """It promises that the update goes on by itself. Only Not now may tell the app to stop it."""
+        self.new("claude", "codex"); post("/api/setup/done"); self.window(); self.js("(window.sent = [], webkit.messageHandlers.update.postMessage = m => { sent.push(m.do) }, 1)")
+        shown = lambda: self.js("document.querySelector('#updateBox').open"); text = lambda part: self.js("document.querySelector('%s').innerText" % part) or ""; press = lambda at: self.assertEqual(self.tell("click " + json.dumps(at)), "clicked")
+        for state, why, words in (("stopping", "", "The update will continue automatically when the agents finish."), ("stuck", "Codex in Test: could not be closed", "The update will continue automatically once all agents close.")):
+            self.js("(updateChanged(%s), 1)" % json.dumps({"on": True, "state": state, "text": "An update", "why": why, "version": "1.0.0", "new": "1.0.1", "notes": [], "auto": False, "restart": "pick_up", "looked": 0, "problem": "", "can": {"cancel": True, "close_now": state == "stopping", "install": state == "stuck"}}))
+            press("#updateStatus"); self.assertTrue(until(shown), state); self.assertIn(words, text("#updateProgress")); self.assertIn(why, text("#updateBody"))
+            press("#updateBox [data-close]"); self.assertTrue(until(lambda: shown() is False), state); self.assertEqual(self.js("sent"), [])
+        press("#updateStatus"); self.assertTrue(until(shown)); press("#updateActions [data-update=cancel]"); self.assertTrue(until(lambda: self.js("sent") == ["cancel"]), self.js("sent"))
+
     def test_removing_from_the_project_menu(self):
         """A right-click on a project that is not the open one: everything that follows is about that one."""
         here, other = (self.new("claude", "codex") for _ in range(2)); post("/api/setup/done"); self.window(); row = lambda n: "#projects [data-p=\"%d\"]" % n; there = lambda s: self.js("!!document.querySelector(%s)" % json.dumps(s)); click = lambda s, how="click": self.tell("%s %s" % (how, json.dumps(s)))

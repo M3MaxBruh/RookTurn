@@ -1,5 +1,5 @@
 """Pause work closes the agents: who only listens at once and without being woken, who works after its current To Do. Resume work opens them again."""
-import os, sys, time, types, unittest
+import json, os, sys, time, types, unittest
 from unittest import mock
 from pathlib import Path
 sys.dont_write_bytecode = True
@@ -51,6 +51,7 @@ class Pause(B.Flow):
 
     def test_an_answer_and_a_question_keep_it_open(self):
         b, pid = self.board(*PAIR); self.pause(b, pid, PAIR); b.note(pid, "claude", "How far are you?"); f = b.facts(pid, "codex"); f["needs"] = "Run a command"; self.assertEqual(b.to_close(), {}); s = b.snapshot()["projects"][0]["agents"]; self.assertEqual([s[a]["pause"]["text"] for a in PAIR], ["Answering you", "Waits for your answer"])
+        self.assertIn("pause.text===" + json.dumps(s["codex"]["pause"]["text"]), (S.APP / "index.html").read_text())      # the page knows by these words that the owner has to answer before an update can go on
         f["needs"] = ""; self.assertEqual(b.to_close(), {pid: ["codex"]}); self.assertIn("Owner: How far", b.in_between(pid, "claude")); b.use("tell_owner", pid, "claude", {"message": "Half way."}); self.assertEqual(b.to_close(), {pid: ["claude"]})
 
     def test_it_may_simply_end_its_turn(self):
@@ -185,7 +186,7 @@ class Pause(B.Flow):
             self.assertEqual((asked, b.facts(pid, "claude")["kept"], b.facts(pid, "codex")["kept"]), ([["claude", "codex"], ["codex"]], "", why))
 
     def test_a_local_agent_stays(self):
-        b, pid = self.board(*PAIR); b.run("UPDATE agents SET kind='local', provider='omlx', provider_type='omlx', model='m' WHERE id='codex'"); self.pause(b, pid, PAIR); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(b.snapshot()["projects"][0]["agents"]["codex"]["pause"], {"state": "here", "text": "Stands by"}); b.close_now(pid); self.assertFalse(b.facts(pid, "codex")["now"])
+        b, pid = self.board(*PAIR); b.run("UPDATE agents SET kind='local', provider='omlx', provider_type='omlx', model='m' WHERE id='codex'"); self.pause(b, pid, PAIR); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(b.snapshot()["projects"][0]["agents"]["codex"]["pause"], {"state": "here", "text": "Stands by"}); b.updates.write({"projects": [pid], "with": "pick_up", "at": time.time(), "back": False}); u = b.updates.status(); self.assertEqual((len(u["waiting"]), u["stuck"]), (1, [])); self.assertIn("Claude", u["waiting"][0]); b.updates.write(None); b.close_now(pid); self.assertFalse(b.facts(pid, "codex")["now"])
 
     # ---------- what stays closed
     def test_reconnecting_leaves_a_paused_board_alone(self):
