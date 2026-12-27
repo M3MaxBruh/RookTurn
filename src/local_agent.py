@@ -596,8 +596,10 @@ class LocalAgent:
                 # A failed model cannot hand off. Rest until the owner replies or adds help.
                 b.say(pid, self.id, message, "", "work")
                 b.set_turn(p, "open", self.id)
-                if not worked or b.todos(pid, self.id, "open"):
-                    b.give_owner_todo(pid, self.id, "%s needs help" % b.name(pid, self.id),
+                title = "%s needs help" % b.name(pid, self.id)
+                asked = b.one("SELECT 1 FROM errands WHERE project=? AND asker=? AND title=? AND finished IS NULL", pid, self.id, title)
+                if not asked and (not worked or b.todos(pid, self.id, "open")):
+                    b.give_owner_todo(pid, self.id, title,
                                       message + "\n\nSend a note to try again, or add another agent.")
                 b.changed()
                 return

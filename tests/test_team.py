@@ -199,7 +199,30 @@ class Team(B.Flow):
         self.act("set-director", agent="codex"); s = state(); self.assertEqual((s["planners"], s["turn"]), (["codex", "claude"], "codex")); self.assertIn("message 1 of 3", a.do("wait"))
         self.assertIn("message 2 of 3", a.do("done", message="two")); a.start("done", message="three"); self.assertIn("message 2 of 3", c.text(cw))      # whoever has sent fewer goes next
 
+    def test_solo_does_not_stop_the_watcher(self):
+        # Leave a solo project disconnected through several watch cycles. The next
+        # project's director must still recover control from a missing member.
+        self.new("claude", connect=False)
+        self.check_lost_member()
+
+    def test_solo_after_an_idle_pair(self):
+        self.new("claude", "codex")
+        waits = self.plan_all()
+        a = self.agents["claude"]
+        a.text(waits["claude"])
+        for num in (1, 2):
+            a.do("edit_todo", number=num, status="dropped")
+        w = a.start("open_board")
+        self.assertTrue(a.pending(w))
+        self.act("remove-agent", agent="codex")
+        self.assertIn("You work alone", a.text(w))
+        self.assertTrue(a.pending(a.start("open_board")))
+        self.assertEqual(state()["turn"], "open")
+
     def test_lost_member_returns_control(self):
+        self.check_lost_member()
+
+    def check_lost_member(self):
         self.new("claude", "codex", "omlx"); w = self.plan_all(); c, a = self.agents["claude"], self.agents["codex"]; c.text(w["claude"])
         wc = c.start("done", message="go", to="codex"); a.text(w["codex"]); a.do("start_todo", number=2); a.p.stdin.close(); a.p.wait(5)
         t = c.text(wc, 8); self.assertIn("Codex cannot continue (it is not connected), so control went to Claude. #2 is open again", t); self.assertEqual(state()["todos"][1]["status"], "open")

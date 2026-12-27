@@ -106,6 +106,16 @@ class Local(unittest.TestCase):
             cw = c.start("done", message="c%d" % n); a.text(aw); aw = a.start("done", message="a%d" % n); c.text(cw)
         self.until(lambda s: s["agents"]["local-1"]["state"] == "listening"); return c
 
+    def test_solo_local_repeated_failure(self):
+        self.begin("omlx")
+        self.m.script = [("done", {"message": "No partner"})] * 12
+        self.go()
+        self.until(lambda s: s["turn"] == "open" and len(s["errands"]) == 1)
+        self.act("note", to="local-1", body="Try again")
+        s = self.until(lambda s: len(self.m.asked) >= 12 and s["turn"] == "open")
+        self.assertEqual(len(s["errands"]), 1)
+        self.assertEqual(len(self.m.asked), 12)
+
     def test_solo_local_finishes_without_handoff(self):
         self.begin("omlx")
         self.m.script = [("add_todos", {"items": [{"title": "Review"}]}), ("start_todo", {"number": 1}),

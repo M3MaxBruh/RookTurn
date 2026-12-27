@@ -29,6 +29,15 @@ class Vault(unittest.TestCase):
     def files(self, d): return {str(f.relative_to(d)): f.read_bytes() for f in sorted(d.rglob("*")) if f.is_file()}
 
     # ---------- making it
+    def test_solo_vault_assignment(self):
+        b, pid, folder = self.new(notes=False)
+        b.remove_agent(pid, "codex")
+        self.assertEqual(S.add_vault(b, pid)["todo"], 1)
+        task, = b.todos(pid)
+        self.assertEqual(task["owner"], "claude")
+        self.assertTrue(task["title"].startswith("Fill "))
+        self.assertTrue((folder / "Harbor Notes Vault" / "Start here.md").exists())
+
     def test_with_a_new_project(self):
         b, pid, d = self.new(); v = d / "Harbor Notes Vault"; self.assertEqual(sorted(os.listdir(v)), [".gitignore", ".ignore", "Start here.md"]); page = (v / "Start here.md").read_text(encoding="utf-8")
         for x in ("# Harbor Notes\n", "Map the harbor", "`[[name]]`", "None yet."): self.assertIn(x, page)
