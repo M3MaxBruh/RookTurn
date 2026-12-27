@@ -2482,16 +2482,41 @@ function openUpdate(notes){
   $("#updateTitle").focus();
 }
 function updateWaiting(u){
-  const lines=new Set(u.why?u.why.split("\n"):[]);
+  // Match the board's update status, including local agents still finishing a task.
+  const stuck=u.state==="stuck", rows=[], reasons=new Set();
+  let closing=0, closed=0, answer=false;
   for(const p of state.projects){
     if(!p.stop)continue;
     for(const a of roster(p)){
-      if(!a.pause||a.pause.state==="closed"||a.kind==="local")continue;
-      const prefix=a.label+" in "+p.name+": ";
-      if(![...lines].some(line=>line.startsWith(prefix)))lines.add(prefix+a.pause.text);
+      const pause=a.pause;
+      if(!pause)continue;
+      if(pause.state==="closed"){closed++;continue}
+      if(pause.state==="closing"){closing++;continue}
+      if(pause.state==="here"&&a.kind==="local")continue;
+      const blocked=pause.state==="here";
+      if(blocked)reasons.add(a.label+" in "+p.name+": "+pause.text);
+      const needsAnswer=pause.text==="Waits for your answer";
+      answer ||= needsAnswer;
+      const task=a.doing&&title(p,a.doing);
+      const detail=blocked||needsAnswer||!task?pause.text:"#"+a.doing+" "+task;
+      const piece=kind(p,a.id);
+      rows.push(`<li class="updateAgent ${piece}">${avatar(piece)}
+        <strong class="cut" title="${esc(a.label)}">${esc(a.label)}</strong>
+        <span class="cut" title="${esc(p.name)}">${esc(p.name)}</span>
+        <span class="cut${blocked||needsAnswer?" warning":""}" title="${esc(detail)}">${esc(detail)}</span></li>`);
     }
   }
-  return [...lines].map(line=>`<li>${esc(line)}</li>`).join("");
+  // Final shutdown can report a window outside the current team. Keep its exact explanation.
+  if(stuck&&u.why)for(const line of u.why.split("\n")){
+    if(line&&!reasons.has(line))rows.unshift(`<li class="preserve">${esc(line)}</li>`);
+  }
+  const counts=[closing&&closing+" closing",closed&&closed+" closed"].filter(Boolean).join(" · ");
+  const message=stuck?"The update will continue automatically once all agents close.":
+    answer?"An agent needs your answer. Check For you. The update continues automatically when the agents finish.":
+    "The update will continue automatically when the agents finish.";
+  const hint=stuck||answer?"":"You can close this dialog and keep working. Follow progress in the Projects sidebar.";
+  return {message,hint,list:(rows.length?`<ul>${rows.join("")}</ul>`:counts?"":"<p>Checking on agents…</p>")+
+    (counts?`<p class="sub">${counts}</p>`:"")};
 }
 function releaseNotes(note){
   // Preserve literal links and tags. Lay out list lines and remove Markdown emphasis marks.
@@ -2511,6 +2536,8 @@ function drawUpdate(){
   const heading=$("#updateTitle");
   if(heading.textContent!==title)heading.textContent=title;
   const body=$("#updateBody"), actions=$("#updateActions");
+  const intro=$("#updateProgress");
+  intro.hidden=!stopping||notes;
   let detail="", buttons="";
   const action=(order,label,primary=false)=>`<button data-update="${order}" class="${primary?"primary":""}">${label}</button>`;
   if(notes){
@@ -2525,14 +2552,14 @@ function drawUpdate(){
   }else{
     if(stopping){
       const waiting=updateWaiting(u);
-      detail=waiting?`<ul>${waiting}</ul>`:"<p>Checking which agents are still working…</p>";
-      if(u.can.close_now)detail+='<p class="sub">Close now interrupts unfinished work.</p>';
+      put(intro,`<p>${waiting.message}</p>`+(waiting.hint?`<p class="sub">${waiting.hint}</p>`:""));
+      detail=waiting.list;
     }else if(u.why)detail=`<p class="preserve">${esc(u.why)}</p>`;
-    if(u.can.cancel)buttons+=action("cancel","Not now");
-    if(u.can.close_now)buttons+=action("close_now","Close now");
+    if(u.can.cancel)buttons+=action("cancel",stopping?"Not now<small>Cancel the update</small>":"Not now");
+    if(u.can.close_now)buttons+=action("close_now","Close now<small>Interrupt unfinished work</small>");
     if(["failed","blocked","undone"].includes(s))buttons+=action("dismiss","Dismiss");
     if(s==="blocked")buttons+=action("show","Show in Finder",true);
-    if(u.can.install)buttons+=action("install","Try again",true);
+    if(u.can.install)buttons+=action("install",stopping?"Try again<small>Retry closing agents</small>":"Try again",true);
   }
   const scroll=body.scrollTop;
   if(put(body,detail))body.scrollTop=stopping?scroll:0;
@@ -3601,6 +3628,16 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #updateInfo svg{width:18px;height:18px}
 #updateBox[open]{display:flex;flex-direction:column;width:min(520px,93vw);gap:16px}
 #updateBox header{margin:0}
+#updateBox[open]:has(#updateProgress:not([hidden])){width:min(644px,93vw)}
+#updateProgress .sub{margin-top:5px}
+#updateProgress:not([hidden])+#updateBody{max-height:320px}
+#updateBody .updateAgent{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.35fr) minmax(0,2.6fr);gap:10px;align-items:center;font-size:var(--type-label)}
+.updateAgent .avatar{width:26px;height:26px}
+.updateAgent strong{color:var(--tone)}
+.updateAgent strong+span{color:var(--muted)}
+#updateProgress:not([hidden])~#updateActions button{flex:1;flex-direction:column;gap:3px;padding:9px 4px}
+#updateActions small{font-size:var(--type-caption);font-weight:400}
+#updateActions button:not(.primary) small{color:var(--muted)}
 #updateTitle{outline:none;line-height:1.28}
 #updateBody{line-height:1.55;overflow-wrap:anywhere;padding-right:4px}
 #updateBody section p+p{margin-top:7px}
@@ -3821,6 +3858,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 </dialog>
 <dialog id="updateBox" aria-labelledby="updateTitle">
   <header class="row"><h2 class="grow" id="updateTitle" role="status" tabindex="-1"></h2><button class="ghost mini" data-close data-icon="x" aria-label="Close"></button></header>
+  <div id="updateProgress" hidden></div>
   <div id="updateBody" class="scroll"></div>
   <div id="updateActions" class="actions"></div>
 </dialog>
