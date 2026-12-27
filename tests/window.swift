@@ -11,9 +11,16 @@
 //   due NOW LOOKED TRIED LATE     whether it would look for a new version, all in seconds since 1970, by the clock of Berlin
 //   swap A B         tries to exchange two folders
 // With BOARD_TEST_PLACE it is a whole app for test_updates.py: it starts its own board, and takes orders from a file there, because an app that opens itself again has no one at its input.
+//   context SELECTOR a real click with the right button there
+//   wheel SELECTOR|PIXELS|PHASE|MOMENTUM     one event of a trackpad there. PHASE: 1 begins, 2 goes on, 4 ends. MOMENTUM, after the fingers have left: 1, 2, 3
 //   click SELECTOR   a real mouse click in the middle of that element, which the page sees as the owner's
 import Cocoa
 import WebKit
+
+/// A menu of macOS would open on the screen of whoever runs the tests.
+final class Quiet: WKWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) { menu.removeAllItems() }
+}
 
 @main
 @MainActor
@@ -28,12 +35,17 @@ enum Test {
         fflush(stdout)
     }
 
-    static func click(_ selector: String) {
+    static func place(_ selector: String, _ then: @escaping (NSPoint) -> Void) {
         let at = "(() => { const r = document.querySelector(\(selector)).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()"
         app.web.evaluateJavaScript(at) { found, _ in
             guard let p = found as? [Double] else { return say("nothing there") }
-            let point = NSPoint(x: p[0], y: Double(window.contentView!.bounds.height) - p[1])
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            then(NSPoint(x: p[0], y: Double(window.contentView!.bounds.height) - p[1]))
+        }
+    }
+
+    static func click(_ selector: String, _ types: [NSEvent.EventType] = [.leftMouseDown, .leftMouseUp]) {
+        place(selector) { point in
+            for type in types {
                 let e = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
                 window.sendEvent(e)
             }
@@ -41,8 +53,25 @@ enum Test {
         }
     }
 
+    static func wheel(_ text: String) {
+        let part = text.split(separator: "|").map(String.init), n = part.dropFirst().map { Int64($0)! }
+        place(part[0]) { point in
+            let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(n[0]), wheel2: 0, wheel3: 0)!
+            e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            e.setIntegerValueField(.scrollWheelEventScrollPhase, value: n[1])
+            e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: n[2])
+            // it belongs to no window, so its place counts from the corner of the screen
+            let at = NSEvent(cgEvent: e)!.locationInWindow
+            e.location = CGPoint(x: e.location.x + point.x - at.x, y: e.location.y - (point.y - at.y))
+            window.contentView!.hitTest(point)!.scrollWheel(with: NSEvent(cgEvent: e)!)      // never posted: only this window gets it
+            say("sent")
+        }
+    }
+
     static func order(_ line: String, _ text: String) {
         if line.hasPrefix("click ") { return click(text) }
+        if line.hasPrefix("context ") { return click(text, [.rightMouseDown, .rightMouseUp]) }
+        if line.hasPrefix("wheel ") { return wheel(text) }
         if line.hasPrefix("quit ") {
             var said: [String] = []
             app.confirm = { title, body, yes in said.append("\(title)|\(body)|\(yes)"); return text == "YES" }
@@ -104,7 +133,7 @@ enum Test {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let config = WKWebViewConfiguration()
         for name in ["dashboard", "approval", "update"] { config.userContentController.add(app, name: name) }
-        app.web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), configuration: config)
+        app.web = Quiet(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), configuration: config)
         app.web.navigationDelegate = app
         window = NSWindow(contentRect: app.web.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = app.web

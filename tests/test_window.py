@@ -38,6 +38,25 @@ class Window(B.Flow):
         self.assertEqual(self.js("(() => { document.querySelector('[data-permit=allow]').click(); return document.querySelectorAll('.request').length })()"), 1); time.sleep(0.5); self.assertEqual(len(self.waits(pid)), 1)      # a script's click is not the owner's
         self.click(1, "allow"); self.assertEqual(self.said("claude", 1), {"behavior": "allow"}); self.assertEqual(self.settled(pid), [(1, "allowed")])
 
+    def test_a_trackpad_keeps_the_project_menu_open(self):
+        """Two fingers seldom press without rolling a little, and a list that was scrolled runs on for a moment."""
+        pids = [self.new("claude", "codex", wait=False) for _ in range(3)]; post("/api/setup/done"); self.window(); self.js("(window.list = document.querySelector('#projects'), list.style.maxHeight = '145px', list.style.flex = 'none', 1)")
+        self.assertTrue(until(lambda: self.js("list.scrollHeight - list.clientHeight") > 40)); self.js("(window.log = [], list.addEventListener('scroll', () => log.push(list.scrollTop)), 1)")
+        row = lambda n: "'#projects button[data-p=\"%d\"]'" % n; top = lambda: self.js("list.scrollTop"); menu = lambda: self.js("document.querySelector('#projectMenu').hidden ? null : +(document.querySelector('#projects [data-menu]')?.dataset.p ?? 0)"); order = self.js("[...document.querySelectorAll('#projects button')].map(b => +b.dataset.p)")
+        def wheel(*steps):
+            for pixels, phase, momentum in steps: self.tell("wheel '#projects'|%d|%d|%d" % (pixels, phase, momentum)); time.sleep(.016)
+        def reset(): self.js("(document.body.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})), list.scrollTop = 0, 1)"); wheel((0, 4, 0)); time.sleep(.3); self.js("(log.length = 0, 1)"); self.assertIsNone(menu())
+        def rolls(): wheel((-20, 1, 0), (-20, 2, 0), (0, 4, 0)); time.sleep(.2); return top() > 10
+        self.assertTrue(until(rolls), "these events do not scroll, so they prove nothing")
+        first, second = order[:2]; roll = ((-2, 1, 0), (-3, 2, 0), (0, 4, 0)); glide = [(-12, 0, 1)] + [(-d, 0, 2) for d in (10, 8, 6, 4, 2, 1)] + [(0, 0, 3)]
+        for name, before, after in (("before", roll, ()), ("with", roll[:1], roll[1:]), ("after", (), roll), ("a long one after", (), [(-30, 1, 0)] + [(-30, 2, 0)] * 5 + [(0, 4, 0)] + glide), ("momentum", [(-6, 1, 0), (-6, 2, 0), (0, 4, 0)] + glide[:2], glide[2:])):
+            with self.subTest(name):
+                reset(); wheel(*before); self.tell("context " + row(second)); self.assertTrue(until(lambda: menu() == second, 5)); at = top(); wheel(*after); time.sleep(.4); self.assertEqual((menu(), self.js("document.activeElement.id")), (second, "removeProject"), self.js("log")); self.assertLessEqual(abs(top() - at), 1)
+        # and afterwards the list scrolls again, also after a choice
+        reset(); self.assertTrue(until(rolls)); self.assertEqual(self.js("[list.style.overflow, list.style.paddingRight]"), ["", ""])
+        # a list that has really moved takes the menu away: nobody can put this one back
+        self.tell("context " + row(second)); self.assertTrue(until(lambda: menu() == second, 5)); self.js("(list.style.maxHeight = 'none', 1)"); self.assertTrue(until(lambda: menu() is None, 5))
+
     def test_clicks_in_the_window(self):
         pid = self.new("claude", "codex"); post("/api/setup/done"); self.window(); self.js("$('#inboxScope').value='all'")
         self.ask("claude", 1, "make two"); self.one(pid, num=1); self.click(1, "deny"); self.assertEqual(self.said("claude", 1)["behavior"], "deny")

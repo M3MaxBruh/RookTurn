@@ -1423,14 +1423,25 @@ async function quitDashboard(button){
 }
 // Keep the menu outside the list that live board updates replace, but inside
 // the rail so it travels into the modal Projects drawer on smaller windows.
-const projectMenu=$("#projectMenu"), removeItem=$("#removeProject");
-let menuProject=null;
+const projectMenu=$("#projectMenu"), removeItem=$("#removeProject"), projectList=$("#projects");
+let menuProject=null, menuTop=0;
+// Like a menu of macOS, it holds the page still. Two fingers that press also roll a little,
+// and a list that was just scrolled runs on for a moment.
+const holdStill=e=>e.preventDefault();
+function holdList(on){
+  const bar=on?projectList.offsetWidth-projectList.clientWidth:0;
+  projectList.style.paddingRight=bar?parseFloat(getComputedStyle(projectList).paddingRight)+bar+"px":"";
+  projectList.style.overflow=on?"hidden":"";
+  if(on)addEventListener("wheel",holdStill,{passive:false});
+  else removeEventListener("wheel",holdStill);
+}
 const projectRow=id=>document.querySelector(`#projects button[data-p="${id}"]`);
 function hideProjectMenu(restore=true){
   if(menuProject===null)return;
   const row=projectRow(menuProject);
   menuProject=null;
   projectMenu.hidden=true;
+  holdList(false);
   row?.removeAttribute("data-menu");
   if(restore)(row||$("#new")).focus({preventScroll:true});
 }
@@ -1446,6 +1457,8 @@ function refreshProjectMenu(){
 function showProjectMenu(row,x,y){
   hideProjectMenu(false);
   menuProject=+row.dataset.p;
+  menuTop=projectList.scrollTop;
+  holdList(true);
   projectMenu.hidden=false;
   refreshProjectMenu();
   const r=row.getBoundingClientRect();
@@ -1484,8 +1497,11 @@ removeItem.onclick=()=>{
 document.addEventListener("pointerdown",e=>{
   if(!projectMenu.contains(e.target))hideProjectMenu(false);
 },true);
-$("#projects").addEventListener("scroll",()=>hideProjectMenu());
-window.addEventListener("wheel",()=>hideProjectMenu(),{passive:true});
+projectList.addEventListener("scroll",()=>{
+  if(menuProject===null||projectList.scrollTop===menuTop)return;
+  projectList.scrollTop=menuTop;
+  if(Math.abs(projectList.scrollTop-menuTop)>1)hideProjectMenu();      // it has really moved
+});
 $("#sidebar").addEventListener("close",()=>hideProjectMenu(false));
 window.addEventListener("resize",()=>hideProjectMenu());
 function sidebar(p) {
