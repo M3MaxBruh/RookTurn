@@ -5,7 +5,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), os.environ.get("BOARD_APP") or str(Path(__file__).resolve().parents[1] / "src")]
 import test_board as B
 from test_board import post
-from test_terminals import every, until, wake
+from test_terminals import every, left, settled, sweep, until, wake
 from test_hidden import Hidden
 import terminals
 
@@ -72,7 +72,8 @@ class Updates(B.Flow):
                 except OSError: pass      # it has just ended by itself
         end(self.pids()); watchers = lambda: [int(x.split(None, 1)[0]) for x in subprocess.run(["/bin/ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines() if Path(self.tmp).name in x and "--watch-update" in x]
         end(watchers())
-        self.stop_board(); self.srv = subprocess.Popen(["/usr/bin/true"]); Hidden.stop(self)
+        settled(); self.stop_board(); self.srv = subprocess.Popen(["/usr/bin/true"])      # settled asks the board who is still being opened, so first
+        gone = until(lambda: (sweep(self.tmp), left(self.tmp).endswith("  nothing"))[1], 10); still = left(self.tmp); Hidden.stop(self); self.assertTrue(gone, still)
     def stop_board(self):
         try: pid = B.get("/api/health")["pid"]; os.kill(pid, signal.SIGKILL)
         except (OSError, ValueError, KeyError, TypeError): return
@@ -115,7 +116,15 @@ class Updates(B.Flow):
     def tell(self, line):
         """An order for the app that is open now."""
         a, o = Path(self.tmp) / "answer", Path(self.tmp) / "order"; a.unlink(missing_ok=True); (Path(self.tmp) / "order.new").write_text(line); os.rename(Path(self.tmp) / "order.new", o)
-        self.assertTrue(until(a.exists, 20), "No answer to " + line); return json.loads(a.read_text())[0]
+        if not until(a.exists, 20) and not a.exists(): self.fail(self.silence(line, o))
+        return json.loads(a.read_text())[0]
+    def silence(self, line, order):
+        """Why the app may have given no answer: is it still there, did it take the order, and what is it doing right now?"""
+        pid = self.pids()[-1]; row = subprocess.run(["/bin/ps", "-o", "pid=,stat=,etime=,time=,command=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        try: waits = "still lies there, for %.0f s" % (time.time() - order.stat().st_mtime)
+        except OSError: waits = "was taken"
+        busy = subprocess.run(["/usr/bin/sample", str(pid), "1", "-mayDie"], capture_output=True, text=True).stdout.split("Call graph:")[-1].splitlines()[1:45] if row and " Z" not in row else []
+        return "\n".join(["No answer to " + line, "The order " + waits, "The app: " + (row or "%d has ended" % pid), "All started: %s" % self.pids(), "It said: %s" % self.said()[-5:], "Its load: %s" % (os.getloadavg(),), *busy])
     def do(self, what, **more): self.tell("update " + json.dumps(dict({"do": what}, **more)))
     def view(self): return self.tell("view")
     def reaches(self, *states, seconds=40):
