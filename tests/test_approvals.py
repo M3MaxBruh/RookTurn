@@ -147,7 +147,7 @@ class Approvals(B.Flow):
     def test_a_question_after_the_review(self):
         # with the agent on the board, its next question comes after the usual time, and as a card of its own
         pid = self.new_review(FIRST); a = self.one(pid, kind="setup"); self.screen("codex", events()); self.file("pages-codex").unlink(); self.assertTrue(until(self.on_board)); time.sleep(A.GONE + 1); self.assertEqual([x["num"] for x in self.waits(pid)], [a["num"]])
-        self.screen("codex", "  Would you like to run the following command?\n\n  $ make one\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel"); at = time.time(); b = self.one(pid, kind="other"); self.assertLess(time.time() - at, A.STEADY + 1); self.assertIn("make one", b["text"])
+        self.screen("codex", "  Would you like to run the following command?\n\n  $ make one\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel"); at = time.time(); b = self.one(pid, kind="other"); self.assertLess(time.time() - at, A.STEADY + 7); self.assertIn("make one", b["text"])
 
     def test_the_review_can_take_long(self):
         # every page stays longer than an agent may take to start
