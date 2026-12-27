@@ -182,7 +182,9 @@ RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leav
 
 All agents except local models start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
 
-Closing the board window hides it. Click RookTurn in the Dock to bring it back. Removing a project ends its agents and keeps your files.
+Closing the board window hides it. Click RookTurn in the Dock to bring it back.
+
+To remove a project, right-click its name in **Projects** (or click with two fingers on a trackpad) and choose **Remove project from board**. In a narrow window, open **Projects** first. With the keyboard, focus the project and press Control-Return or Shift-F10. Review the project name and affected agents before confirming. Your files stay in place.
 
 ### Write to your agents
 

@@ -702,6 +702,8 @@ folder is not touched.
 
 ## Removing a project
 
+Open **Remove project from board** from the project row’s shortcut menu (right-click, Control-Return or Shift-F10). Keep the current selection while checking another project. Use the target row’s project ID for both requests, even across state updates. Disable removal while that project is closing. If the current project disappears, show the first remaining project or the empty board.
+
 Ask for the plan when the dialog opens, and show what it says rather than working it out from the state.
 
 `/api/act/removal-plan` returns `{project: {id, name}, agents, windows, can: {close, remove}, why: {close, remove}, token}`. It takes

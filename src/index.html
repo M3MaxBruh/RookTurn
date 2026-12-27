@@ -665,7 +665,7 @@ function projectSheet(p,receipt="") {
       <div id="vaultTools"></div>
     </section>
     <div id="projectActions"></div>
-    <div id="removeOption"></div>
+    <p class="sub">To remove this project, right-click it in the list.</p>
   </div>`);
   projectControls(p);
   if(receipt)$("#vaultPanel .vaultReceipt").focus();
@@ -680,7 +680,6 @@ function projectControls(p){
       <button id="refreshAgents" ${p.can.refresh?"":'disabled aria-describedby="refreshWhy"'}>${icon("restore")}Refresh all agents</button>
       ${p.can.refresh?"":`<p class="sub" id="refreshWhy">${esc(p.why.refresh)}</p>`}
     </div>`);
-  put($("#removeOption"),`<button class="danger" id="remove" ${p.closing?"disabled":""}>${p.closing?"Ending sessions…":"Remove from board…"}</button>`);
 }
 function vaultControls(p){
   const el=$("#vaultTools"), v=p.vault, receipt=$("#vaultPanel .vaultReceipt");
@@ -872,13 +871,13 @@ function removalTarget(p,a){
 }
 function removeProject(p){
   // Capture the project and this particular sheet. A notification may switch projects mid-request.
-  sheet("Remove project?",`<div class="stack" id="removal">
+  sheet("Remove project?",`<div class="stack" id="removal" data-project="${p.id}">
     <div class="row"><span class="folder">${icon("folder")}</span>
       <div class="grow"><h2>${esc(p.name)}</h2><p class="location sub" title="${esc(p.path)}">${esc(p.path)}</p></div></div>
     <div id="removalBody" class="stack" aria-live="polite"></div>
     <div class="actions"></div></div>`);
   const el=$("#removal"), body=$("#removalBody"), actions=el.querySelector(".actions");
-  const open=()=>$("#sheet").open&&el.isConnected&&pick===p.id;
+  const open=()=>$("#sheet").open&&el.isConnected&&state.projects.some(q=>q.id===p.id);
   const cancel='<button data-close>Cancel</button>';
   const retry='<button id="checkRemoval">'+icon("restore")+'Check again</button>';
   function showStep(html,buttons){
@@ -928,7 +927,7 @@ function removeProject(p){
         if(r.changed&&open())return confirmPlan(r.plan,r.error);
         return problem(r.error||"The project is still on the board.",r.results);
       }
-      if(open())$("#sheet").close();
+      if(open()){$("#sheet").close();$("#sidebar").close()}
       const left=r.results.filter(x=>x.result!=="closed").map(x=>x.label+" — "+x.detail);
       notice([p.name+" was removed from the board.",...left].join(" "));
     }
@@ -1422,13 +1421,83 @@ async function quitDashboard(button){
     button.disabled=false;
   }
 }
+// Keep the menu outside the list that live board updates replace, but inside
+// the rail so it travels into the modal Projects drawer on smaller windows.
+const projectMenu=$("#projectMenu"), removeItem=$("#removeProject");
+let menuProject=null;
+const projectRow=id=>document.querySelector(`#projects button[data-p="${id}"]`);
+function hideProjectMenu(restore=true){
+  if(menuProject===null)return;
+  const row=projectRow(menuProject);
+  menuProject=null;
+  projectMenu.hidden=true;
+  row?.removeAttribute("data-menu");
+  if(restore)(row||$("#new")).focus({preventScroll:true});
+}
+function refreshProjectMenu(){
+  if(menuProject===null)return;
+  const project=state.projects.find(q=>q.id===menuProject), row=projectRow(menuProject);
+  if(!project||!row)return hideProjectMenu();
+  row.dataset.menu="";
+  projectMenu.setAttribute("aria-label",project.name);
+  removeItem.setAttribute("aria-disabled",String(!!project.closing));
+  removeItem.textContent=project.closing?"Ending sessions…":"Remove project from board";
+}
+function showProjectMenu(row,x,y){
+  hideProjectMenu(false);
+  menuProject=+row.dataset.p;
+  projectMenu.hidden=false;
+  refreshProjectMenu();
+  const r=row.getBoundingClientRect();
+  if(!x&&!y){x=r.left+16;y=r.bottom-4}
+  projectMenu.style.left=Math.max(6,Math.min(x,innerWidth-projectMenu.offsetWidth-6))+"px";
+  projectMenu.style.top=Math.max(6,Math.min(y,innerHeight-projectMenu.offsetHeight-6))+"px";
+  removeItem.focus({preventScroll:true});
+}
+$("#projects").addEventListener("contextmenu",e=>{
+  const row=e.target.closest("button[data-p]");
+  if(!row)return;
+  e.preventDefault();
+  showProjectMenu(row,e.clientX,e.clientY);
+});
+$("#projects").addEventListener("keydown",e=>{
+  if(!(e.shiftKey&&e.key==="F10"||e.ctrlKey&&e.key==="Enter"||e.key==="ContextMenu"))return;
+  const row=e.target.closest("button[data-p]");
+  if(row){e.preventDefault();showProjectMenu(row)}
+});
+projectMenu.onkeydown=e=>{
+  if(e.key==="Tab")return hideProjectMenu();
+  if(!["Escape","ArrowUp","ArrowDown","Home","End"].includes(e.key))return;
+  e.stopPropagation();e.preventDefault();
+  if(e.key==="Escape")hideProjectMenu();
+  else removeItem.focus();
+};
+removeItem.onclick=()=>{
+  const project=state.projects.find(q=>q.id===menuProject);
+  if(!project||project.closing)return;
+  hideProjectMenu();
+  removeProject(project);
+  $("#sheet").addEventListener("close",()=>{
+    if(!$("#sheet").open&&$("#removal"))projectRow(project.id)?.focus({preventScroll:true});
+  },{once:true});
+};
+document.addEventListener("pointerdown",e=>{
+  if(!projectMenu.contains(e.target))hideProjectMenu(false);
+},true);
+$("#projects").addEventListener("scroll",()=>hideProjectMenu());
+window.addEventListener("wheel",()=>hideProjectMenu(),{passive:true});
+$("#sidebar").addEventListener("close",()=>hideProjectMenu(false));
+window.addEventListener("resize",()=>hideProjectMenu());
 function sidebar(p) {
+  const focused=document.activeElement.closest("#projects button")?.dataset.p;
   put($("#projects"),state.projects.map(q=>{
     const n=needsYou(q);
-    return `<button data-p="${q.id}" aria-current="${q===p}" title="${esc(q.name)}">${icon("folder")}<span class="grow">
+    return `<button data-p="${q.id}" aria-current="${q===p}" aria-keyshortcuts="Shift+F10 Control+Enter" title="${esc(q.name)} · Right-click for options">${icon("folder")}<span class="grow">
       <span class="cut">${esc(q.name)}</span><span class="pstat cut">${esc(summary(q))}</span></span>
       ${n?`<span class="count" aria-label="${n} need your attention">${n}</span>`:""}</button>`;
   }).join("")||'<p class="empty">No projects yet</p>');
+  if(focused)projectRow(+focused)?.focus({preventScroll:true});
+  refreshProjectMenu();
   const servers=state.connections||[];
   $("#modelTitle").hidden=!servers.length;
   put($("#providers"),servers.map(c=>`<button class="provider row ${esc(c.status)}" data-prefs="2" title="${esc(sourceName(c)+" · "+c.detail)}">
@@ -2078,6 +2147,11 @@ function render(){
   if(state.projects.some(p=>p.id===requested)){pick=requested;requested=null}
   if(!cur())pick=state.projects[0]?.id??null;
   const p=cur(), changed=displayed!==pick;
+  // The removal event can arrive before the response to the confirmation.
+  const removal=$("#sheet[open] #removal");
+  if(removal&&!state.projects.some(q=>q.id===+removal.dataset.project)){
+    $("#sheet").close();$("#sidebar").close();
+  }
   if(changed){
     if(displayed)drafts.set(displayed,{body:$("#notetext").value,to:pickedRecipient});
     displayed=pick;
@@ -2225,7 +2299,6 @@ document.addEventListener("click",async e=>{
     try{await act("stop",{on:true})}finally{restoring=false;restoreButtons(cur())}
     if(focused&&pick===p.id&&document.activeElement===document.body)b.focus({preventScroll:true});
   }
-  else if(b.id==="remove")removeProject(p);
   else if(d.plan)showPlan(p,p.agents[d.plan]);
   else if(d.agent)agentSheet(p,p.agents[d.agent]);
   else if(b.id==="prev"||b.id==="next")$("#clock").scrollBy({left:(b.id==="prev"?-1:1)*($(".face").offsetWidth+12),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
@@ -2563,6 +2636,11 @@ svg{width:18px;height:18px;display:block;flex:none}
 #projects button{display:flex;align-items:flex-start;width:100%;padding:12px 10px;color:#e1f5ee;text-align:left;gap:9px;margin-bottom:3px;border-color:transparent;box-shadow:none;background:transparent}
 #projects svg{width:17px}
 #projects button:hover,.rail button.ghost:hover{background:#ffffff0b}
+#projects button[data-menu]{outline:2px solid #93edd3;outline-offset:-2px}
+#projectMenu{position:fixed;z-index:12;padding:4px;max-width:calc(100vw - 12px);border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface);box-shadow:0 5px 20px #081c2032}
+#removeProject{color:var(--red);background:transparent;border-color:transparent;box-shadow:none;padding:8px 12px}
+#removeProject:is(:hover,:focus-visible){background:var(--dangerFill);outline-offset:-2px}
+#removeProject[aria-disabled=true]{color:var(--muted);background:transparent;cursor:default}
 #projects .count{background:#ffcf90;color:#442514;min-width:18px;height:18px;font-size:var(--type-small)}
 .pstat{margin-top:5px;font-size:var(--type-caption);font-weight:430}
 .rail .empty{padding:9px;text-align:left}
@@ -2731,9 +2809,8 @@ dialog h2{font-size:var(--type-heading);overflow-wrap:anywhere}
 #sheet:has(#projectControls),#sheet:has(#vaultPlan){width:min(468px,94vw);max-height:94vh}
 #projectControls .info{margin-top:8px;max-height:14vh}
 #projectActions{display:grid;gap:10px}
-#projectActions button,#removeOption button,#addVault{width:100%}
+#projectActions button,#addVault{width:100%}
 #projectActions p,#vaultPlan .info .sub,#addVault+p{margin-top:6px}
-#removeOption{padding-top:14px;border-top:1px solid var(--line)}
 #vaultPanel:has(.vaultName),#vaultPanel:has(.vaultReceipt:not([hidden])){padding:14px;border-radius:var(--radius-card);background:var(--soft);border:1px solid var(--line)}
 .vaultName{color:var(--accentUI);overflow-wrap:anywhere;font-size:var(--type-body)}
 .vaultButtons{margin-top:10px;flex-wrap:wrap}
@@ -2762,7 +2839,6 @@ dialog h2{font-size:var(--type-heading);overflow-wrap:anywhere}
   #vaultHelp summary{padding:3px 4px}
   #vaultHelp p,.vaultPath,.vaultButtons{margin-top:6px}
   #projectActions{gap:7px}
-  #removeOption{padding-top:10px}
 }
 .refreshOption button{width:100%}
 .refreshOption button:enabled,.refreshProject{color:var(--accentUI)}
@@ -3545,6 +3621,9 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
   <button id="new" data-icon="plus">New project</button>
   <h2 class="eyebrow">Projects</h2>
   <div class="scroll" id="projects"></div>
+  <div id="projectMenu" role="menu" hidden>
+    <button role="menuitem" tabindex="-1" id="removeProject">Remove project from board</button>
+  </div>
   <button id="restoreAll" hidden></button>
   <div id="updateSlot" hidden><div id="updateLine" hidden>
       <button id="updateStatus" aria-haspopup="dialog"></button>
