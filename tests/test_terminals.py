@@ -153,15 +153,30 @@ class Closing(B.Flow):
         import unittest.mock as mock; launch = self.data / "launch"; me = os.getuid(); f = os.path.realpath(launch / "5-claude.command")
         p = lambda pid, up, command, start="1": {"pid": pid, "ppid": up, "uid": me, "tty": "ttys900", "start": start, "command": command}; shell = {900001: p(900001, 1, terminals.SHELL + " " + f), 900002: p(900002, 900001, "claude")}
         idle = {900001: shell[900001], 900003: p(900003, 900001, terminals.SHELL)}; s = terminals.find(launch, 5, shell); self.assertEqual(s[0]["use"], "agent")
-        for later, result in ((idle | {900004: p(900004, 900003, "vim notes")}, "in_use"), ({900001: p(900001, 1, "somebody else", "2")}, "still_open"), ({}, "window_left")):
+        for later, result in ((idle | {900004: p(900004, 900003, "vim notes")}, "in_use"), ({900001: p(900001, 1, "somebody else", "2")}, "still_open"), ({}, "window_left")):      # the second has another program's id now
             now = [shell]
             def asked(): now[0] = later; return {"ttys900": [7]}
-            with mock.patch.object(terminals, "processes", lambda also=(): now[0]), mock.patch.object(terminals, "windows", asked), mock.patch.object(terminals, "signal_all") as hit: r = terminals.close(launch, 5, s)
+            with mock.patch.object(terminals, "processes", lambda also=(): now[0]), mock.patch.object(terminals, "windows", asked), mock.patch.object(terminals, "signal_all") as hit, mock.patch.object(terminals, "SETTLES", 0.5), mock.patch.object(terminals, "exists", lambda pid: pid in later): r = terminals.close(launch, 5, s)
             self.assertEqual(r[0]["result"], result); hit.assert_not_called()
         # one look that misses it is not enough to call it changed
-        looks = [shell, {}]
-        with mock.patch.object(terminals, "processes", lambda also=(): looks.pop(0) if looks else shell), mock.patch.object(terminals, "windows", lambda: {"ttys900": [7]}), mock.patch.object(terminals, "exists", lambda pid: False), mock.patch.object(terminals, "signal_all") as hit: terminals.close(launch, 5, s)
+        looks, asked = [shell, {}], []
+        with mock.patch.object(terminals, "processes", lambda also=(): looks.pop(0) if looks else shell), mock.patch.object(terminals, "windows", lambda: {"ttys900": [7]}), mock.patch.object(terminals, "exists", lambda pid: not asked), mock.patch.object(terminals, "signal_all", side_effect=lambda *a: asked.append(1)) as hit: terminals.close(launch, 5, s)
         self.assertEqual({p["pid"] for p in hit.call_args_list[0][0][0]}, {900001, 900002})
+
+    def test_one_that_has_ended_and_was_not_collected_yet(self):
+        """On a slow Mac its keeper takes a while to notice. Until then it is in macOS's list, but without its terminal and its command."""
+        launch = self.data / "launch"; launch.mkdir(exist_ok=True); f = Path(os.path.realpath(launch)) / "5-claude.command"; f.write_text("sleep 60\ntrue\n")
+        for ends_first in (True, False):
+            child, fd = os.forkpty()
+            if not child: os.execv("/bin/zsh", terminals.SHELL.split() + [str(f)])
+            try:
+                self.assertTrue(until(lambda: [s["use"] for s in terminals.find(launch, 5)] == ["agent"])); s = terminals.find(launch, 5)
+                if ends_first: terminals.signal_all([{"pid": p} for p in [child] + terminals.below(terminals.processes(), child)], signal.SIGHUP); self.assertTrue(until(lambda: terminals.processes()[child]["tty"] == "??"))
+                at = time.time(); r = terminals.close(launch, 5, [dict(s[0], hidden=True)]); self.assertEqual((r[0]["result"], r[0]["detail"]), ("closed", "It had just ended by itself." if ends_first else "")); self.assertFalse(terminals.exists(child)); self.assertLess(time.time() - at, 4)
+            finally:
+                for do in (lambda: os.set_blocking(fd, False), lambda: os.read(fd, 65536), lambda: os.close(fd), lambda: os.kill(child, signal.SIGKILL), lambda: os.waitpid(child, 0)):      # nobody read what it wrote, so it was still ending
+                    try: do()
+                    except OSError: pass
 
     def test_both_process_lists_agree(self):
         child, fd = os.forkpty()

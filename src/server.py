@@ -376,7 +376,7 @@ class Board:
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
             "reminded": {}, "told_of": set(), "typed": "", "typed_at": 0.0, "knocked": -1, "moves": (0.0, 0.0), "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
-            "closing": False, "now": False, "kept": "", "kept_at": 0.0, "kept_from": 0.0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
+            "closing": False, "now": False, "kept": "", "kept_at": 0.0, "kept_from": 0.0, "tries": 0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
             "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
@@ -1587,7 +1587,7 @@ class Board:
         if ready and f["kept"] and time.monotonic() - f["kept_from"] < STAYS:
             return "closing", "Closing", False
         if ready and f["kept"]:
-            return "here", f["kept"], time.time() - f["kept_at"] >= 60
+            return "here", f["kept"], time.time() - f["kept_at"] >= (15 if f["tries"] < 2 else 60)
         return ("closing", "Closes in a moment", True) if ready else ("finishing", at, False)
 
     def leaving(self, p, a):
@@ -1632,6 +1632,7 @@ class Board:
         f = self.facts(pid, agent)
         if kept and not f["kept"]:
             f["kept_from"] = time.monotonic()
+        f["tries"] = f["tries"] + 1 if kept else 0
         f.update(closing=False, now=False, kept=kept, kept_at=0.0 if not kept else time.time() if self.runs_hidden(pid, agent) else float("inf"))      # Terminal is not asked about its window again and again
         if not kept and agent in self.ids(pid):
             self.close_looks(pid, "It was closed, because the owner paused work.", agent)
@@ -2561,7 +2562,15 @@ def close_paused(board, pid, agents):
         for hidden_ones in (True, False):      # a window that cannot be closed does not hold up the others
             group = [s for s in mine if s["hidden"] == hidden_ones and s["agent"] not in kept]
             try:
-                kept.update({r["agent"]: r["detail"].rstrip(".") for r in (terminals.close(folder, pid, group, DATA / "run") if group else []) if r["result"] == "still_open"})
+                for _ in range(2):      # what was found can have been a passing thing, such as a copy a shell made of itself: then a new look finds the right one
+                    said = {r["agent"]: r["detail"].rstrip(".") for r in (terminals.close(folder, pid, group, DATA / "run") if group else []) if r["result"] == "still_open"}
+                    for s in group:
+                        kept.pop(s["agent"], None)
+                    kept.update(said)
+                    other = [a for a, why in said.items() if why == terminals.CHANGED.rstrip(".")]
+                    if not other:
+                        break
+                    group = [s for s in sessions(board, pid, other, STAYS)[1] if s["agent"] in other and s["hidden"] == hidden_ones and s["use"] != "other"]
             except terminals.TerminalError as e:
                 kept.update({s["agent"]: str(e).rstrip(".") for s in group})
     except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
@@ -2831,6 +2840,10 @@ def end_all(board):
         def close(pid, group):
             try:
                 for r in terminals.close(DATA / "launch", pid, group, DATA / "run"):
+                    if errors.get((pid, r["agent"])) == terminals.CHANGED:
+                        del errors[(pid, r["agent"])]      # this is a newer look
+                    if r["detail"] == terminals.CHANGED and time.time() < end:
+                        tried.difference_update({(s["pid"], s["start"]) for s in group if s["agent"] == r["agent"]})
                     if r["detail"] == terminals.ENDED:
                         ours.discard((pid, r["agent"]))      # if it stays connected all the same, that is told below
                     elif r["result"] == "still_open":

@@ -81,6 +81,7 @@ class Keeper:
         self.srv = socket.socket(socket.AF_UNIX)
         self.srv.bind(spec["socket"])
         os.chmod(spec["socket"], 0o600)
+        spec["own"] = os.stat(spec["socket"]).st_ino
         self.srv.listen(8)
         self.srv.setblocking(False)
         self.pid, self.fd = pty.fork()
@@ -315,7 +316,8 @@ def keep():
         Keeper(spec).run()
     finally:
         try:
-            os.unlink(spec["socket"])
+            if os.stat(spec["socket"]).st_ino == spec.get("own"):      # the next one may already be here, in the same place
+                os.unlink(spec["socket"])
         except OSError:
             pass
 

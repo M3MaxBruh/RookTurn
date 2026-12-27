@@ -51,6 +51,9 @@ class Hidden(B.Flow):
         self.assertEqual((self.open(one), self.open(two)), ([], other)); self.assertTrue(until(lambda: not list((self.data / "run").glob("%d-*" % one)))); self.assertTrue(self.up(two))
 
 
+    def test_one_that_leaves_late_does_not_take_the_next_ones_place(self):
+        pid = self.new("claude", "codex"); s = next(s for s in self.open(pid) if s["agent"] == "claude"); keeper = terminals.processes()[s["pid"]]["ppid"]; at = self.data / ("run/%d-claude.sock" % pid); at.unlink(); at.write_text("the next one"); os.kill(s["pid"], signal.SIGHUP); self.assertTrue(until(lambda: not terminals.exists(keeper), 20)); self.assertEqual(at.read_text(), "the next one"); at.unlink()
+
     def test_agents_outlive_the_app(self):      # and the app finds them again
         pid = self.new("claude", "codex"); before = self.open(pid); self.srv.kill(); self.srv.wait(); time.sleep(0.5); self.assertEqual(self.open(pid), before); (self.data / "run/77-old.sock").touch(); self.boot()
         self.assertTrue(until(lambda: self.up(pid)), every()[pid]["agents"]); self.assertEqual(self.open(pid), before); self.assertIn("Nothing to reconnect", post("/api/act/reopen", project=pid)["error"]); self.assertTrue(until(lambda: not (self.data / "run/77-old.sock").exists()))

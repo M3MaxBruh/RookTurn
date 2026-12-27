@@ -193,7 +193,7 @@ class Flow(unittest.TestCase):
         post("/api/act/stop", project=self.pid, on=True)
         self.assertTrue(c.pending(cw)); self.assertFalse(state()["stopped"])      # it has nothing in progress, so it is not woken
         self.assertIn("STOP WORK", a.do("finish_todo", number=3)); self.assertIn("STOP WORK", a.do("start_todo", number=3))
-        aw = a.start("wait"); self.assertTrue(a.pending(aw)); end = time.time() + 15
+        aw = a.start("wait"); self.assertTrue(a.pending(aw)); end = time.time() + 40
         while not state()["stopped"] and time.time() < end: time.sleep(0.2)
         s = state(); self.assertTrue(s["stopped"]); self.assertFalse(s["agents"]["codex"]["running"]); self.assertEqual({x["pause"]["state"] for x in s["agents"].values()}, {"here"}); self.assertIn("not from a terminal", s["agents"]["claude"]["pause"]["text"])      # these run nowhere the app could close them
         post("/api/act/stop", project=self.pid, on=False)

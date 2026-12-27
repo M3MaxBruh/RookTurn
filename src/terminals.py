@@ -12,6 +12,7 @@ import signal
 import stat
 import struct
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ KEEPER = Path(__file__).resolve().parent / "keeper.py"
 OSASCRIPT = os.environ.get("BOARD_OSASCRIPT", "/usr/bin/osascript")      # replaced only when testing
 CHANGED = "Its session changed, so it was left alone."
 ENDED = "It had just ended by itself."
+SETTLES = 2      # seconds in which a session that looks different is looked at again
 HANG_UP, TERMINATE = (float(x) for x in os.environ.get("BOARD_CLOSE_WAIT", "8,4").split(","))      # seconds to wait after each request to end
 
 
@@ -98,7 +100,7 @@ def processes(also=()):
 
 # macOS's own list in one call: half a millisecond, where ps takes a tenth of a second and longer when several ask at once.
 # These are the places of the facts in struct kinfo_proc (sys/sysctl.h). They are checked against this very process each time.
-SIZE, START, PID, UID, NAME, PPID, TTY = 648, 0, 40, 420, 243, 560, 572
+SIZE, START, FLAGS, PID, UID, NAME, PPID, TTY = 648, 0, 32, 40, 420, 243, 560, 572
 LIBC = ctypes.CDLL(None, use_errno=True)
 LIBC.devname.restype, LIBC.devname.argtypes = ctypes.c_char_p, [ctypes.c_int32, ctypes.c_uint16]
 
@@ -262,9 +264,12 @@ def signal_all(procs, sig):
 
 
 def exists(pid):
+    """Whether it still runs. One that has ended, or is ending and will do nothing more, stays in macOS's list without its terminal and its command,
+    until its last output was read and the program that started it has taken note. On a slow Mac that can take seconds."""
     try:
         os.kill(pid, 0)
-        return True
+        raw = sysctl(1, 14, 1, pid)      # KERN_PROC_PID
+        return len(raw) != SIZE or not struct.unpack_from("<i", raw, FLAGS)[0] & 0x2000      # P_WEXIT. What cannot be read counts as running
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -295,8 +300,9 @@ def close(folder, project, sessions, shows=None):
         procs = processes()      # macOS may have asked the owner first, and they can take a minute to answer: look again before anything is touched
         seen = [v for v in seen if same(procs, v)]
     now = {s["pid"]: s for s in find(folder, project, procs)}
-    for _ in range(2):      # on a busy Mac one look can miss something: only what is still different after another look has changed
-        if all(same(procs, s) and s["pid"] in now for s in sessions):
+    end = time.time() + SETTLES
+    while time.time() < end:      # on a busy Mac one look can miss something: only what stays different has changed
+        if all(same(procs, s) and s["pid"] in now or not exists(s["pid"]) for s in sessions):
             break
         time.sleep(0.2)
         procs = processes()
@@ -306,10 +312,11 @@ def close(folder, project, sessions, shows=None):
         r = {"agent": s["agent"], "result": "still_open", "detail": ""}
         out.append(r)
         ids = tabs.get(s["tty"], [])
-        if s["pid"] not in procs and not exists(s["pid"]):
+        if not (same(procs, s) and s["pid"] in now) and not exists(s["pid"]):
             r.update(result="window_left" if ids else "closed", detail=ENDED)
         elif not same(procs, s) or s["pid"] not in now:
-            r["detail"] = CHANGED
+            r["detail"], p = CHANGED, procs.get(s["pid"], {})
+            print("A session of %s was not as it was found: %s." % (s["agent"], ", ".join(k for k in ("start", "tty", "command") if p.get(k) != s[k]) or "not found again"), file=sys.stderr, flush=True)
         elif now[s["pid"]]["use"] == "other" or (s["use"] == "idle" and now[s["pid"]]["use"] != "idle"):
             r.update(result="in_use", detail="Something else is running in its window, so it was left open.")
         elif len(ids) != 1 and not s["hidden"]:

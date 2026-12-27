@@ -66,6 +66,11 @@ class Messages(unittest.TestCase):
         looks = [[one("claude", gone.pid)]]; said = said[:1]; b.facts(pid, "claude").update(seen=time.time() + 60, met=True)
         with mock.patch.object(S, "running_now", lambda b: {pid: (looks.pop(0) if looks else [], [])}), mock.patch.object(S.terminals, "close", return_value=said): self.assertIn("It is connected, but not from a terminal", S.end_all(b)["stuck"][0])      # its session has ended, but it has not
 
+    def test_one_that_looks_changed_is_looked_for_once_more(self):
+        b, pid = self.board("claude", "codex"); session = {"pid": 1, "start": "1", "agent": "claude", "use": "agent", "hidden": True}; said = [[{"agent": "claude", "result": "still_open", "detail": S.terminals.CHANGED}], [{"agent": "claude", "result": "closed", "detail": ""}]]; looks = [[session], [session]]
+        with mock.patch.object(S, "running_now", lambda b: {pid: (looks.pop(0) if looks else [], [])}), mock.patch.object(S.terminals, "close", side_effect=said) as close: self.assertEqual(S.end_all(b), {"stuck": []})
+        self.assertEqual(close.call_count, 2)
+
     def test_a_note_reaches_only_its_agent(self):
         b, pid = self.board("claude", "codex", "gemini"); mail = lambda: {a: b.drain(pid, a) for a in b.ids(pid)}; mail(); b.cond.acquire()
         b.note(pid, "claude", "for the director"); self.assertEqual({a: len(m) for a, m in mail().items()}, {"claude": 1, "codex": 0, "gemini": 0}); b.note(pid, "codex", "for codex"); self.assertEqual({a: len(m) for a, m in mail().items()}, {"claude": 1, "codex": 1, "gemini": 0})

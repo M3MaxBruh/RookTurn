@@ -158,7 +158,7 @@ class Pause(B.Flow):
     def test_one_that_cannot_be_closed_stands_by(self):
         b, pid = self.board(*PAIR); self.pause(b, pid, PAIR); b.to_close(); b.closed(pid, "claude", "Its window could not be matched"); b.closed(pid, "codex"); self.assertEqual(self.how(b, pid)["claude"], "closing"); b.facts(pid, "claude")["kept_from"] -= S.STAYS; s = b.snapshot()["projects"][0]      # not at once: often it ends a moment later
         self.assertTrue(s["stopped"]); self.assertEqual(s["agents"]["claude"]["pause"], {"state": "here", "text": "Its window could not be matched"}); self.assertEqual(b.to_close(), {})
-        self.assertEqual(b.facts(pid, "claude")["kept_at"], float("inf")); b.facts(pid, "claude")["kept_at"] = time.time() - 61; self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(self.how(b, pid)["claude"], "here"); b.closed(pid, "claude", "Still"); b.close_now(pid, "claude"); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(self.how(b, pid)["claude"], "closing")
+        self.assertEqual(b.facts(pid, "claude")["kept_at"], float("inf")); b.facts(pid, "claude")["kept_at"] = time.time() - 16; self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(self.how(b, pid)["claude"], "here"); b.closed(pid, "claude", "Still"); b.facts(pid, "claude")["kept_at"] = time.time() - 16; self.assertEqual(b.to_close(), {}); b.facts(pid, "claude")["kept_at"] = time.time() - 61; self.assertEqual(b.to_close(), {pid: ["claude"]}); b.closed(pid, "claude", "Still"); b.close_now(pid, "claude"); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(self.how(b, pid)["claude"], "closing")
         b.closed(pid, "claude", "Still"); self.assertIsNone(b.wait(pid, "claude", 0.01)); b.stop_work(pid, False); self.assertEqual(b.facts(pid, "claude")["kept"], ""); self.assertIn("YOU HAVE CONTROL", b.wait(pid, "claude", 0.01))
         # it has ended after all: then it counts as closed, with everything that belongs to that
         self.doing(b, pid, "claude"); b.stop_work(pid, True); b.facts(pid, "claude")["now"] = True; b.to_close(); b.closed(pid, "claude", "Still"); self.assertEqual(b.todos(pid)[-1]["status"], "doing"); b.facts(pid, "claude")["seen"] = 0.0; b.to_close(); self.assertEqual((b.facts(pid, "claude")["kept"], b.todos(pid)[-1]["status"]), ("", "open"))
@@ -174,6 +174,15 @@ class Pause(B.Flow):
         self.assertEqual((go([], both[1:], both), sorted(asked)), ({"claude": "", "codex": ""}, ["claude", "codex"])); r = go(both[1:]); self.assertIn("not from a terminal", r["claude"]); self.assertEqual(r["codex"], "")
         looks = [[], both]; [b.facts(pid, a).update(seen=time.time() + 60) for a in PAIR]      # the same before a project is removed
         with mock.patch.object(S.terminals, "processes", lambda also=(): {}), mock.patch.object(S.terminals, "find", lambda *a: looks.pop(0) if len(looks) > 1 else looks[0]), mock.patch.object(S.terminals, "viewers", lambda *a: []): self.assertIn("End them first", self.refused(S.remove_project, b, pid))
+
+    def test_a_session_that_looks_changed_is_looked_for_once_more(self):
+        """What the first look found can have been a passing thing. Only one that is different twice is told to the owner."""
+        b, pid = self.board(*PAIR); one = lambda a, n: {"pid": n, "start": "x", "agent": a, "use": "agent", "hidden": True}; both = [one("claude", 1), one("codex", 2)]; asked = []
+        for times, why in ((1, ""), (9, S.terminals.CHANGED.rstrip("."))):
+            def close(folder, project, group, shows=None): asked.append([s["agent"] for s in group]); return [{"agent": s["agent"], "result": "still_open", "detail": S.terminals.CHANGED} if s["agent"] == "codex" and len(asked) <= times else {"agent": s["agent"], "result": "closed", "detail": ""} for s in group]
+            asked.clear(); self.pause(b, pid, PAIR); [b.facts(pid, a).update(seen=time.time() + 60, closing=True) for a in PAIR]
+            with mock.patch.object(S.terminals, "processes", lambda also=(): {}), mock.patch.object(S.terminals, "find", lambda *a: both), mock.patch.object(S.terminals, "close", close), mock.patch.object(S, "STAYS", 0.5): S.close_paused(b, pid, list(PAIR))
+            self.assertEqual((asked, b.facts(pid, "claude")["kept"], b.facts(pid, "codex")["kept"]), ([["claude", "codex"], ["codex"]], "", why))
 
     def test_a_local_agent_stays(self):
         b, pid = self.board(*PAIR); b.run("UPDATE agents SET kind='local', provider='omlx', provider_type='omlx', model='m' WHERE id='codex'"); self.pause(b, pid, PAIR); self.assertEqual(b.to_close(), {pid: ["claude"]}); self.assertEqual(b.snapshot()["projects"][0]["agents"]["codex"]["pause"], {"state": "here", "text": "Stands by"}); b.close_now(pid); self.assertFalse(b.facts(pid, "codex")["now"])

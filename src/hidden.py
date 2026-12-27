@@ -240,6 +240,11 @@ class Hidden:
                 if not k or k.over or time.time() > end:      # while its keeper answers, one look that finds nothing proves nothing
                     return not k or k.over
                 time.sleep(0.2)
-            return all(r["result"] in ("closed", "window_left") for r in terminals.close(self.scripts, pid, mine, self.folder))
+            if not all(r["result"] in ("closed", "window_left") for r in terminals.close(self.scripts, pid, mine, self.folder)):
+                return False
+            end = time.time() + 6
+            while k and not k.over and time.time() < end:      # its keeper has something left to say, and leaves
+                time.sleep(0.05)
+            return True
         except (terminals.TerminalError, OSError, subprocess.SubprocessError):
             return False
