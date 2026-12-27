@@ -2510,13 +2510,15 @@ function updateWaiting(u){
   if(stuck&&u.why)for(const line of u.why.split("\n")){
     if(line&&!reasons.has(line))rows.unshift(`<li class="preserve">${esc(line)}</li>`);
   }
-  const counts=[closing&&closing+" closing",closed&&closed+" closed"].filter(Boolean).join(" · ");
+  const counts=[rows.length&&rows.length+" still open",closing&&closing+" closing",closed&&closed+" closed"].filter(Boolean).join(" · ");
   const message=stuck?"The update will continue automatically once all agents close.":
     answer?"An agent needs your answer. Check For you. The update continues automatically when the agents finish.":
     "The update will continue automatically when the agents finish.";
   const hint=stuck||answer?"":"You can close this dialog and keep working. Follow progress in the Projects sidebar.";
-  return {message,hint,list:(rows.length?`<ul>${rows.join("")}</ul>`:counts?"":"<p>Checking on agents…</p>")+
-    (counts?`<p class="sub">${counts}</p>`:"")};
+  // Before the board starts pausing, it may be waiting for a project refresh.
+  const pending=!state.update&&!stuck&&u.why;
+  const list=rows.length?`<ul>${rows.join("")}</ul>`:pending?`<p class="cut" title="${esc(pending)}">${esc(pending)}</p>`:counts?"":"<p>Checking on agents…</p>";
+  return {message,hint,counts,list};
 }
 function releaseNotes(note){
   // Preserve literal links and tags. Lay out list lines and remove Markdown emphasis marks.
@@ -2552,7 +2554,8 @@ function drawUpdate(){
   }else{
     if(stopping){
       const waiting=updateWaiting(u);
-      put(intro,`<p>${waiting.message}</p>`+(waiting.hint?`<p class="sub">${waiting.hint}</p>`:""));
+      put(intro,`<p>${waiting.message}</p>`+(waiting.hint?`<p class="sub">${waiting.hint}</p>`:"")+
+        (waiting.counts?`<p class="sub">${waiting.counts}</p>`:""));
       detail=waiting.list;
     }else if(u.why)detail=`<p class="preserve">${esc(u.why)}</p>`;
     if(u.can.cancel)buttons+=action("cancel",stopping?"Not now<small>Cancel the update</small>":"Not now");
