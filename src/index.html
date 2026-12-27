@@ -718,7 +718,7 @@ function askVault(p){
     <p class="refreshProject row">${icon("folder")}<strong>${esc(p.name)}</strong></p>
     <p>RookTurn creates a folder for notes inside this project. If a vault is already there, it uses that folder and keeps its notes.</p>
     <div class="info">
-      <p>${p.director?"The director will fill the vault with what the team has learned so far.":"The two agents will agree on who fills the vault with what they’ve learned so far."}</p>
+      <p>${p.director?"The director will fill the vault with what the team has learned so far.":p.roster.length===1?"The agent will record what it has learned so far.":"The two agents will agree on who fills the vault with what they’ve learned so far."}</p>
       <p class="sub">${p.stop?"This waits until work resumes.":"This starts now."} It uses some of your plan. If the vault already has notes, the agents skip this step.</p>
     </div>
     <p id="vaultChanged" class="sub" role="status" hidden></p>
@@ -727,7 +727,7 @@ function askVault(p){
   $("#vaultPlan")._state=vaultState(p);
   $("#vaultPlan [data-close]").focus({preventScroll:true});
 }
-const vaultState=p=>JSON.stringify([p.path,p.director,p.stop,p.vault?.name,p.vault?.there]);
+const vaultState=p=>JSON.stringify([p.path,p.director,p.mode,p.stop,p.vault?.name,p.vault?.there]);
 function vaultReady(p){
   const plan=$("#vaultPlan"), hint=$("#vaultChanged");
   const reason=!p.can.vault?p.why.vault:plan._state!==vaultState(p)?"The project changed. Check it again before adding a vault.":"";
@@ -984,10 +984,11 @@ function renameAgent(p,id){
 }
 function removeAgent(p,id){
   const left=p.roster.filter(a=>a!==id), appoint=p.director===id&&left.length>2;
-  const target=appoint?"the new director":esc(label(p,left.length===2?left[0]:p.director));
+  const target=appoint?"the new director":esc(label(p,left.length<3?left[0]:p.director));
   sheet("Remove "+label(p,id)+"?",`<form id="removeAgent" data-id="${esc(id)}" class="stack">
     <p>Unfinished To Dos and pending requests will go to ${target}. Past messages and finished To Dos will stay on the board.</p>
     ${left.length===2?'<p class="info">The remaining two agents will work as equals.</p>':""}
+    ${left.length===1?'<p class="info">The remaining agent will work alone.</p>':""}
     ${appoint?directorField(options({...p,roster:left}))+guide:""}
     <div class="actions"><button type="button" data-close>Cancel</button><button class="danger">Remove agent</button></div></form>`);
 }
