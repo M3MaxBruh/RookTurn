@@ -1945,11 +1945,12 @@ function recipients(p,changed){
     $("#notetext").value=draft?.body||"";
     pickedRecipient=draft?.to??null;
   }
-  const selected=pickedRecipient??p.director??"all";
+  const only=p.roster.length===1?p.roster[0]:null;
+  const selected=only&&(pickedRecipient===null||pickedRecipient==="all")?only:pickedRecipient??p.director??"all";
   const missing=selected!=="all"&&!p.roster.includes(selected);
   const prompt=missing?'<option value="" disabled>Choose recipient</option>':"";
   const members=p.roster.map(id=>`<option value="${esc(id)}">${esc(label(p,id))}${p.director===id?" · Director":""}</option>`);
-  put(to,prompt+'<option value="all">Everyone</option>'+members.join(""));
+  put(to,prompt+(only?"":'<option value="all">Everyone</option>')+members.join(""));
   to.value=missing?"":selected;
   compose(p);
 }
@@ -1962,7 +1963,11 @@ function fitNote(){
 $("#search").oninput=()=>conversation(cur());
 $("#to").onchange=()=>{pickedRecipient=$("#to").value;compose(cur())};
 $("#openToReply").onchange=()=>compose(cur());
-$("#notetext").oninput=()=>{fitNote();compose(cur())};
+$("#notetext").oninput=()=>{
+  const p=cur();
+  if(p.roster.length===1&&$("#notetext").value&&(pickedRecipient===null||pickedRecipient==="all"))pickedRecipient=p.roster[0];
+  fitNote();compose(p);
+};
 document.addEventListener("keydown",e=>{
   if(!cur()||$("dialog[open]"))return;
   if((e.metaKey||e.ctrlKey)&&e.key==="f"){e.preventDefault();search(true)}
@@ -2397,13 +2402,14 @@ document.addEventListener("submit",async e=>{
       // A different draft may already have been started, or the board may have switched.
       if(pick===id&&i.value===body&&pickedRecipient===choice){
         i.value="";
-        if(cur().director)pickedRecipient=null;
+        if(cur().director||cur().roster.length===1)pickedRecipient=null;
         recipients(cur(),false);fitNote();search(false);i.focus();
       }
       const old=drafts.get(id);
       if(old?.body===body&&old.to===choice){
         old.body="";
-        if(state.projects.find(q=>q.id===id)?.director)drafts.delete(id);
+        const from=state.projects.find(q=>q.id===id);
+        if(from?.director||from?.roster.length===1)drafts.delete(id);
       }
     }
     f._busy=false;if(cur())compose(cur());
