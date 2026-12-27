@@ -19,7 +19,8 @@ APP_NAME = json.loads((Path(__file__).resolve().parent / "app.json").read_text(e
 SHELL, VIEWER = "/bin/zsh -il", "/bin/zsh -f"
 KEEPER = Path(__file__).resolve().parent / "keeper.py"
 OSASCRIPT = os.environ.get("BOARD_OSASCRIPT", "/usr/bin/osascript")      # replaced only when testing
-CHANGED = "Its session changed, so it was left alone."      # or it has just ended
+CHANGED = "Its session changed, so it was left alone."
+ENDED = "It had just ended by itself."
 HANG_UP, TERMINATE = (float(x) for x in os.environ.get("BOARD_CLOSE_WAIT", "8,4").split(","))      # seconds to wait after each request to end
 
 
@@ -305,7 +306,9 @@ def close(folder, project, sessions, shows=None):
         r = {"agent": s["agent"], "result": "still_open", "detail": ""}
         out.append(r)
         ids = tabs.get(s["tty"], [])
-        if not same(procs, s) or s["pid"] not in now:
+        if s["pid"] not in procs and not exists(s["pid"]):
+            r.update(result="window_left" if ids else "closed", detail=ENDED)
+        elif not same(procs, s) or s["pid"] not in now:
             r["detail"] = CHANGED
         elif now[s["pid"]]["use"] == "other" or (s["use"] == "idle" and now[s["pid"]]["use"] != "idle"):
             r.update(result="in_use", detail="Something else is running in its window, so it was left open.")

@@ -74,6 +74,7 @@ QUIET = 120          # seconds without a sign of life after which a stopped agen
 SILENT = 300         # the same for one that nobody saw stop, for example because the app was closed at that moment
 SETTLE = float(os.environ.get("BOARD_SETTLE", "10"))      # seconds after opening in which terminals left open reconnect by themselves
 CONVERSATION = re.compile("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")      # how all four tools name one. It goes into a command, so nothing else will do
+STAYS = 5            # seconds in which one that could not be closed still counts as closing: often it ends a moment later
 LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not connected"
 SHORT = 300          # characters an older message between agents keeps in a status that is not full
 SHORT_NOTE = 160     # the same for how a finished To Do went
@@ -375,7 +376,7 @@ class Board:
             "seen": 0.0, "waiting": 0, "epoch_seen": -1, "stop_seen": -1,
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
             "reminded": {}, "told_of": set(), "typed": "", "typed_at": 0.0, "knocked": -1, "moves": (0.0, 0.0), "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
-            "closing": False, "now": False, "kept": "", "kept_at": 0.0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
+            "closing": False, "now": False, "kept": "", "kept_at": 0.0, "kept_from": 0.0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
             "failed": "", "reached": False, "told": False, "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
@@ -1583,6 +1584,8 @@ class Board:
         else:
             seen = a["kind"] != "grok" and self.hidden and self.hidden.link(pid, aid)      # the screens of the others move for as long as they work
             ready = stuck or f["idle"] and (not busy or quiet > QUIET) or bool(seen) and quiet > SILENT and not self.approvals.resting(pid, aid)
+        if ready and f["kept"] and time.monotonic() - f["kept_from"] < STAYS:
+            return "closing", "Closing", False
         if ready and f["kept"]:
             return "here", f["kept"], time.time() - f["kept_at"] >= 60
         return ("closing", "Closes in a moment", True) if ready else ("finishing", at, False)
@@ -1604,6 +1607,8 @@ class Board:
                     self.close_look(x, "The owner paused work before it began.")
             for a in self.team(pid):
                 f = self.facts(pid, a["id"])
+                if f["kept"] and not f["closing"] and self.pausing(p, a)[0] == "closed":
+                    self.closed(pid, a["id"])      # it could not be closed, and has ended since
                 if a["kind"] != "local" and not f["closing"] and (f["now"] or self.in_force(p) and self.pausing(p, a)[2] and (f["idle"] or pid not in self.resuming)):
                     f["closing"] = True
                     out.setdefault(pid, []).append(a["id"])
@@ -1625,6 +1630,8 @@ class Board:
     def closed(self, pid, agent, kept=""):
         """It was closed for the pause, or could not be. What it had in progress is open again."""
         f = self.facts(pid, agent)
+        if kept and not f["kept"]:
+            f["kept_from"] = time.monotonic()
         f.update(closing=False, now=False, kept=kept, kept_at=0.0 if not kept else time.time() if self.runs_hidden(pid, agent) else float("inf"))      # Terminal is not asked about its window again and again
         if not kept and agent in self.ids(pid):
             self.close_looks(pid, "It was closed, because the owner paused work.", agent)
@@ -2529,13 +2536,27 @@ def start_again(board, pid):
         board.changed()
 
 
+def sessions(board, pid, agents, seconds):
+    """(every program, this project's sessions). On a busy Mac one look can miss something, and one that has just ended still looks connected.
+    So while one of these agents is connected and its session is not seen, it looks again, for that long."""
+    end = time.time() + seconds
+    while True:
+        procs = terminals.processes()
+        found = terminals.find(DATA / "launch", pid, procs)
+        with board.cond:
+            unseen = any(board.connected(pid, a) and not any(s["agent"] == a and s["use"] == "agent" for s in found) for a in agents)
+        if not unseen or time.time() > end:
+            return procs, found
+        time.sleep(0.2)
+
+
 def close_paused(board, pid, agents):
     """Close these agents, whose work is paused, the same way as at quitting. Not under the board's lock: it takes a moment. Never forces one."""
     kept, folder = {}, DATA / "launch"
     try:
         if board.hidden:
             board.hidden.expect(pid, agents)
-        mine = [s for s in terminals.find(folder, pid) if s["agent"] in agents and s["use"] != "other"]
+        mine = [s for s in sessions(board, pid, agents, STAYS)[1] if s["agent"] in agents and s["use"] != "other"]
         kept = {a: "It is connected, but not from a terminal %s can recognise. It stands by, or close it yourself" % APP_NAME for a in agents if not any(s["agent"] == a and s["use"] == "agent" for s in mine)}
         for hidden_ones in (True, False):      # a window that cannot be closed does not hold up the others
             group = [s for s in mine if s["hidden"] == hidden_ones and s["agent"] not in kept]
@@ -2809,9 +2830,9 @@ def end_all(board):
 
         def close(pid, group):
             try:
-                for s, r in zip(group, terminals.close(DATA / "launch", pid, group, DATA / "run")):
-                    if r["detail"] == terminals.CHANGED and not terminals.exists(s["pid"]):
-                        ours.discard((pid, r["agent"]))      # it ended by itself just before it was asked. If it stays connected all the same, that is told below
+                for r in terminals.close(DATA / "launch", pid, group, DATA / "run"):
+                    if r["detail"] == terminals.ENDED:
+                        ours.discard((pid, r["agent"]))      # if it stays connected all the same, that is told below
                     elif r["result"] == "still_open":
                         errors[(pid, r["agent"])] = r["detail"]
             except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
@@ -2915,10 +2936,10 @@ def removal_plan(board, pid, sessions, shows=()):
 def remove_project(board, pid, close=False, token=""):
     """Take a project off the board, closing its Terminal windows first only if the owner confirmed exactly those."""
     folder = DATA / "launch"
-    def look():
+    def look(agents=()):
         try:
-            procs = terminals.processes()
-            return terminals.find(folder, pid, procs), terminals.viewers(DATA / "run", pid, procs)
+            procs, found = sessions(board, pid, agents, 1)
+            return found, terminals.viewers(DATA / "run", pid, procs)
         except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
             raise BoardError("The running agents could not be checked, so nothing was changed. %s" % e)
     def archive():
@@ -2928,9 +2949,10 @@ def remove_project(board, pid, close=False, token=""):
         board.on_team()
     with board.cond:
         board.until_closed(pid)      # two that end the same agents would be in each other's way
-    sessions, shows = look()      # not under the lock: it runs another program
+        team = [a["id"] for a in board.team(pid) if a["kind"] != "local"]
+    open_now, shows = look(team)      # not under the lock: it runs another program
     with board.cond:
-        plan = removal_plan(board, pid, sessions, shows)
+        plan = removal_plan(board, pid, open_now, shows)
         if pid in board.closing:
             raise BoardError(CLOSING)
         if not close:
@@ -2943,7 +2965,7 @@ def remove_project(board, pid, close=False, token=""):
                     "error": "The agents or their windows changed, so nothing was closed. Check the list and confirm again."}
         if not plan["can"]["close"]:
             raise BoardError(plan["why"]["close"])
-        wanted = [s for s in sessions if s["use"] != "other" and any(a["id"] == s["agent"] and a["action"] == "close" for a in plan["agents"])]
+        wanted = [s for s in open_now if s["use"] != "other" and any(a["id"] == s["agent"] and a["action"] == "close" for a in plan["agents"])]
         board.closing.add(pid)
         board.changed()
     try:
@@ -3164,9 +3186,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/act/removal-plan":
             with b.cond:
                 b.until_closed(pid)
-            procs = terminals.processes()
+                team = [a["id"] for a in b.team(pid) if a["kind"] != "local"]
+            procs, found = sessions(b, pid, team, 1)
             with b.cond:
-                return removal_plan(b, pid, terminals.find(DATA / "launch", pid, procs), terminals.viewers(DATA / "run", pid, procs))
+                return removal_plan(b, pid, found, terminals.viewers(DATA / "run", pid, procs))
         if path == "/api/act/show":
             with b.cond:
                 a, p = b.member(pid, d.get("agent")), b.project(pid)

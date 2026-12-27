@@ -149,7 +149,7 @@ final class Updater: NSObject {
     var busy: (String?) -> Void = { _ in }
 
     private(set) var state = "current"
-    private var why = "", problem = "", looking = false, tried = Date.distantPast, pausedUntil = Date.distantPast, asked = false, timer: Timer?
+    private var why = "", problem = "", looking = false, tried = Date.distantPast, pausedUntil = Date.distantPast, turn = 0, atEnd = false, timer: Timer?
     var told = false            // the board knows that this window is open
     private var found: Release?      // the newest one that we signed and that is known here
     private var saved: [String: Any] = [:]      // auto, restart, looked, ready, bad, alerted
@@ -196,7 +196,7 @@ final class Updater: NSObject {
         switch what {
         case "install": install()
         case "cancel" where state == "stopping" || state == "stuck": callOff()
-        case "close_now" where state == "stopping": order(["update": "close_now"]) { self.heard($0) }
+        case "close_now" where state == "stopping": tell(["update": "close_now"])
         case "look" where on && resting && !looking: look()
         case "show":
             if state == "blocked" { show(fresh) } else if let url = URL(string: address + "/latest") { show(url) }
@@ -442,7 +442,7 @@ final class Updater: NSObject {
 
     private func install() {
         guard let f = found, newer(f), cannot(f) == nil else { return }
-        if state == "stuck" { now("stopping"); return order(["update": "close_now"]) { self.heard($0) } }
+        if state == "stuck" { atEnd = false; now("stopping"); return tell(["update": "close_now"]) }
         guard ["available", "ready", "failed"].contains(state) else { return }
         let load = {
             self.prepare(f) { no in
@@ -464,29 +464,40 @@ final class Updater: NSObject {
     }
 
     private func begin() {
+        atEnd = false
         now("stopping")
-        order(["update": "begin", "with": restart]) { self.heard($0) }
+        tell(["update": "begin", "with": restart])
+    }
+
+    private var closing: Bool { state == "stopping" || state == "stuck" }
+    /// The next order while the agents close. What an older one still answers does not count any more.
+    private func tell(_ what: [String: Any], after seconds: Double = 0) {
+        turn += 1
+        let mine = turn
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            guard self.turn == mine, self.closing else { return }
+            self.order(what) { said in if self.turn == mine, self.closing { self.heard(said) } }
+        }
     }
 
     /// The board said how far it is.
     private func heard(_ said: [String: Any]?) {
-        guard state == "stopping", !asked else { return }
-        let again = { (what: [String: Any]) in
-            self.asked = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.asked = false; if self.state == "stopping" { self.order(what) { self.heard($0) } } }
-        }
         guard let said = said else { return giveUp("The board did not answer.") }
-        if said["wait"] as? Bool == true { now("stopping", said["error"] as? String ?? ""); return again(["update": "begin", "with": restart]) }
+        if said["wait"] as? Bool == true { now("stopping", said["error"] as? String ?? ""); return tell(["update": "begin", "with": restart], after: 1) }
         guard said["ok"] as? Bool == true else { return giveUp(said["error"] as? String ?? "") }
         let stuck = said["stuck"] as? [String] ?? [], waiting = said["waiting"] as? [String] ?? []
-        if !stuck.isEmpty { return now("stuck", stuck.joined(separator: "\n")) }
-        if said["closed"] as? Bool == true { return finish() }
-        let text = waiting.joined(separator: "\n")
-        if text != why { now("stopping", text) }
-        again(["update": "status"])
+        if stuck.isEmpty && said["closed"] as? Bool == true { return finish() }
+        say(stuck.isEmpty ? "stopping" : "stuck", stuck.isEmpty ? waiting : stuck)
+        tell(["update": "status"], after: stuck.isEmpty ? 1 : 2)      // one that could not be closed may end a moment later. Then it goes on by itself
+    }
+
+    private func say(_ state: String, _ lines: [String]) {
+        let text = lines.joined(separator: "\n")
+        if (state, text) != (self.state, why) { now(state, text) }
     }
 
     private func callOff() {
+        turn += 1
         state = "current"
         order(["update": "cancel"]) { _ in }
         rest()
@@ -498,10 +509,18 @@ final class Updater: NSObject {
 
     private func finish() {
         guard let f = found else { return giveUp("The new version is gone.") }
-        now("installing")
+        turn += 1
+        let mine = turn
+        if !atEnd { now("installing") }      // each further try at the very end is made without a word
         order(["update": "finish"], wait: 240) { said in
-            if let stuck = said?["stuck"] as? [String] { return self.now("stuck", stuck.joined(separator: "\n")) }
+            guard self.turn == mine else { return }      // called off, or Try again was clicked
+            if let stuck = said?["stuck"] as? [String] {
+                self.atEnd = true
+                self.say("stuck", stuck)
+                return self.tell(["update": "status"], after: 20)
+            }
             guard said?["ok"] as? Bool == true else { return self.giveUp(said?["error"] as? String ?? "The board did not answer.") }
+            self.say("installing", [])
             self.line.async {
                 self.stop(self.build)
                 DispatchQueue.main.async {

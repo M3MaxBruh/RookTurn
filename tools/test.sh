@@ -12,7 +12,7 @@ mkdir "$OUT/t" && export TMPDIR="$OUT/t" BOARD_TEST_SHARED="$OUT/t"      # what 
 port=${TEST_BASE:-48200}; jobs=${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}; began=$SECONDS
 one() {      # file, class and test: runs it and says how it went, in one piece, since others do the same at this moment
   python3 -W ignore limit.py "${TEST_LIMIT:-180}" $1 $2.$3 >"$OUT/$3" 2>&1 && touch "$OUT/$3.ok"
-  if [[ ! -e "$OUT/$3.ok" ]]; then print -r -- "--- FAILED $3, $((SECONDS-began)) s after the start"$'\n'"$(tail -40 "$OUT/$3" | cut -c1-400)"
+  if [[ ! -e "$OUT/$3.ok" ]]; then print -r -- "--- FAILED $3, $((SECONDS-began)) s after the start"$'\n'"$(tail -40 "$OUT/$3" | awk '{ print /Error|^[-+?] / ? $0 : substr($0, 1, 400) }')"      # the reason is never cut
   elif [[ -n $TEST_TIMES ]]; then print -r -- "$(grep -o "in [0-9.]*s" "$OUT/$3") $3"; fi
 }
 for f in test_{window,approvals,hidden,local}.py test_^(window|approvals|hidden|local).py; do      # the long ones first

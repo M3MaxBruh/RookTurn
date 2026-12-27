@@ -61,7 +61,7 @@ class Messages(unittest.TestCase):
     def test_one_that_ends_by_itself_while_all_are_ended(self):
         """Each was there at the first look. Claude has ended before it was asked; Codex is another program now, and Gemini would not end."""
         b, pid = self.board("claude", "codex", "gemini"); gone = subprocess.Popen(["/usr/bin/true"]); gone.wait(); one = lambda a, n: {"pid": n, "start": "x", "agent": a, "use": "agent", "hidden": True}; looks = [[one("claude", gone.pid), one("codex", os.getpid()), one("gemini", os.getpid())]]
-        said = [{"agent": a, "result": "still_open", "detail": d} for a, d in (("claude", S.terminals.CHANGED), ("codex", S.terminals.CHANGED), ("gemini", "It was asked to close but is still running."))]
+        said = [{"agent": a, "result": "still_open", "detail": d} for a, d in (("claude", S.terminals.ENDED), ("codex", S.terminals.CHANGED), ("gemini", "It was asked to close but is still running."))]; said[0]["result"] = "closed"
         with mock.patch.object(S, "running_now", lambda b: {pid: (looks.pop(0) if looks else [], [])}), mock.patch.object(S.terminals, "close", return_value=said): self.assertEqual([x.split()[0] for x in S.end_all(b)["stuck"]], ["Codex", "Gemini"])
         looks = [[one("claude", gone.pid)]]; said = said[:1]; b.facts(pid, "claude").update(seen=time.time() + 60, met=True)
         with mock.patch.object(S, "running_now", lambda b: {pid: (looks.pop(0) if looks else [], [])}), mock.patch.object(S.terminals, "close", return_value=said): self.assertIn("It is connected, but not from a terminal", S.end_all(b)["stuck"][0])      # its session has ended, but it has not

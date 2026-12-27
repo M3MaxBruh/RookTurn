@@ -2,9 +2,22 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
-## 0.10.0
+## 0.10.1
 
-The first version on GitHub since 0.6.0. It also has what is listed under 0.7.0 to 0.9.0: Pause work that really closes the agents, Refresh all agents, a vault of notes for a project, directors who plan and review, and how much is left of each plan.
+The first version on GitHub since 0.6.0, and the first that you can download as a finished app. New since then:
+
+- RookTurn finds its own updates, and a click installs them.
+- Pause work really closes the agents, and Refresh all agents gives each an empty context.
+- A project can have a vault of notes that its agents keep.
+- Directors plan and review, the other agents do the work.
+- Each agent's card shows how much is left of its plan.
+
+The entries from 0.10.0 down to 0.7.0 have the details. Only this is new since 0.10.0:
+
+- Fixed: on a slow or very busy Mac, an update could stop with "An agent could not be closed" although the agent was about to end. RookTurn now looks again, and goes on by itself once the agent has ended.
+- The same for Pause work, Refresh all agents and removing a project: an agent that has just ended by itself no longer counts as one that could not be closed.
+
+## 0.10.0
 
 - **You can download the finished app**, for Macs with Apple silicon and with Intel. It is not notarized by Apple, so macOS stops it the first time. The README shows what to click.
 - **RookTurn finds its own updates.** Once a day it reads one small signed file on GitHub. If there is a newer version, **Update available** appears in the lower left corner, with what is new behind the i.

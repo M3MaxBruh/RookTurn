@@ -214,6 +214,24 @@ class Updates(B.Flow):
         v = self.reaches("blocked", seconds=60); self.assertIn("did not let RookTurn replace itself", v["why"]); self.assertEqual((self.here(), len(self.pids())), ("1.0.0", 1)); self.assertTrue(until(lambda: self.board() and self.up(pid), 40), every())
         self.do("show"); self.assertTrue(self.said()[-1].rstrip("/").endswith("update/app/RookTurn.folder")); self.assertTrue((self.folder / "app/RookTurn.folder").exists()); self.do("dismiss"); self.reaches("available")
 
+    def test_one_that_closes_late_is_waited_for(self):
+        # the corner said that it cannot be closed. Once it has ended the update goes on, and nobody has to click
+        self.env["BOARD_CLOSE_WAIT"] = "1,1"; self.polite(); self.start(); (self.term / "stubborn-codex").touch(); pid = self.new("claude", "codex"); (self.term / "stubborn-codex").unlink(); self.release("1.0.1", 101); self.looks("available"); n = len(self.views()); self.do("install"); v = self.reaches("stuck"); self.assertIn("Codex in", v["why"]); time.sleep(3)
+        for x in subprocess.run(["/bin/ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines():
+            if Path(self.tmp).name in x and "fake_terminal.py" in x and "codex" in x: os.kill(int(x.split(None, 1)[0]), signal.SIGKILL)
+        self.reaches("updated", seconds=60); said = [v["state"] for v in self.views()[n:]]; self.assertEqual(said.count("stuck"), 1, said); self.assertEqual(said[said.index("stuck") + 1:][:1], ["installing"], said); self.assertTrue(until(lambda: self.up(pid), 40), every())
+
+    def test_a_session_that_macos_does_not_show_for_a_moment(self):
+        """As on a very busy Mac: from the first look on, for a second and a half, Claude's session is missing from the list."""
+        shutil.rmtree(self.place); self.make(self.place, "1.0.0", 100, change=lambda a: (a / "Contents/Resources/terminals.py").open("a").write("""
+whole = find
+def find(folder, project, procs=None):
+    out, f = whole(folder, project, procs), Path(os.environ["BOARD_DATA"]) / "missing"
+    if f.exists() and not f.read_text(): f.write_text(str(time.time() + 1.5))
+    return [s for s in out if s["agent"] != "claude"] if f.exists() and time.time() < float(f.read_text()) else out
+""")); self.polite(); self.start(); pid = self.new("claude", "codex"); self.release("1.0.1", 101); self.looks("available"); (self.data / "missing").touch(); n = len(self.views()); self.do("install"); v = self.reaches("updated", "stuck", seconds=60); self.assertEqual((v["state"], v["why"]), ("updated", "")); self.assertTrue((self.data / "missing").read_text())
+        self.assertNotIn("stuck", [v["state"] for v in self.views()[n:]]); self.assertTrue(until(lambda: self.up(pid), 40), every())
+
     # ---------- Autoupdate ----------
     def test_by_itself_and_at_the_next_opening(self):
         p = self.start(); self.release("1.0.1", 101); self.looks("available"); self.do("auto", on=True); v = self.reaches("ready"); self.assertEqual((v["text"], v["auto"], v["can"]["install"]), ("Restart to update", True, True)); self.assertEqual([x for x in self.said() if "is ready" in x], ["RookTurn 1.0.1 is ready: Click Restart to update in the lower left corner when it suits you."])

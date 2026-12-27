@@ -598,7 +598,8 @@ Without `project`: `/api/projects` with `path`, `goal`, `agents`, `director` and
   A limit that was reached, or a sign-in that ran out, does not hold it. In a Terminal window of its own, and for Grok, only `close-now` helps then.
 - A report that was asked for but not begun is called off.
 - `close-now` does not wait. What the agent had in progress is `open` again, and the conversation says so. The page should ask for a second click for an agent that is `finishing`.
-- Agents are closed the way quitting closes them: asked, never forced, and only in terminals that are certainly theirs. What they started in the background ends with them. One that cannot be closed stays and stands by. Without a window it is tried again each minute.
+- Agents are closed the way quitting closes them: asked, never forced, and only in terminals that are certainly theirs. What they started in the background ends with them. One that cannot be closed stays and stands by. It says `closing` for five more seconds first, because often it ends a moment later. Without a window it is tried again each minute, and one that has ended meanwhile counts as closed.
+- On a busy Mac macOS's list of programs can lack one for a moment. So while an agent is connected and its session is not seen, the app looks again, up to five seconds, before it says that it cannot be closed.
 - Local agents stay. They have no program of their own and use nothing while they listen.
 - Conversations are kept. The board stays as it is and can be read and written to. Reconnect agents and Reconnect all agents leave it alone, also after the app was opened again.
 
@@ -729,7 +730,7 @@ there is also a new `plan`. Each result has `id`, `label`, `detail` (a sentence,
 
 | `result` | Meaning |
 | --- | --- |
-| `closed` | the agent ended and its window is gone |
+| `closed` | the agent ended and its window is gone. Also one that had just ended by itself |
 | `window_left` | the agent ended, but the window is still there. This does not stop the removal |
 | `in_use` | something else began in the window, so it was left open. This does not stop the removal |
 | `still_open` | it could not be matched with certainty, or did not end. The project stays on the board; the ones that closed can be restored |
@@ -812,7 +813,7 @@ Downloaded files wait in the data folder, where any program of this person can w
 
 1. **The question**, on the page: `Pause all workers and install update?` After the yes it is first downloaded and checked, and only then is anyone stopped, so a bad download costs no work. One that already waits is checked again here too. A file that is refused is deleted at once, and fetched anew.
 2. **Work stops.** The window tells the server `begin`. It writes down which projects have an agent running and are not paused, and the choice of conversations, in one step with pausing them. Agents finish as with Pause work, and `close-now` does not wait. Projects that were paused stay paused, also afterwards. While a project is being refreshed or removed, the update waits. Resume work and Reconnect are refused meanwhile, with the words `An update is stopping the agents. Click Not now in the corner to call it off.`; `cancel` calls it off, and everything it paused goes on.
-3. **When all are closed**, the window ends what is left with `end-all`. If an agent cannot be closed, nothing is exchanged: the page names it and offers to try again or to call it off. Nothing is forced.
+3. **When all are closed**, the window ends what is left with `end-all`. If an agent cannot be closed, nothing is exchanged: the page names it and offers to try again or to call it off. Meanwhile the window keeps asking the board every two seconds, and goes on by itself once the agent has ended. Nothing is forced.
 4. The server saves a copy of the board and stops.
 5. **The exchange** is one step: `renamex_np` with `RENAME_SWAP` puts the new app in place and the old one where the new one was. There is no moment without an app, also if the power goes. Where a disk cannot do that, the app is not replaced.
 6. The old app's program, from where it is now, waits until the window is gone and opens the new app. If that does not say within 90 seconds that its window shows the board, it is asked to quit, and ended if it does not within 10 seconds, the two are exchanged back, and the old app opens. Ending it is safe: it has shown nothing, and agents are not part of it.
@@ -833,7 +834,7 @@ without a question: nobody is at work then. If agents are still running, as afte
 
 | | what is known | from |
 | --- | --- | --- |
-| **App Management** (macOS 13 and later) | Apps of the same Team ID may change each other. For anything else macOS "will block the modification and notify the user". Our app is signed ad hoc and has no Team ID, and whether such an app may replace itself is not documented. **Tried on macOS 27.3: it may.** A small app signed like ours, dragged to Applications and opened in Finder, exchanged itself twice, and macOS showed nothing. It had been built on that Mac. One that came through a browser still has to be tried | Apple: WWDC22 session 10096, NSUpdateSecurityPolicy; our own trial, December 2026 |
+| **App Management** (macOS 13 and later) | Apps of the same Team ID may change each other. For anything else macOS "will block the modification and notify the user". Our app is signed ad hoc and has no Team ID, and whether such an app may replace itself is not documented. **Tried on macOS 27.3: it may.** A small app signed like ours, dragged to Applications and opened in Finder, exchanged itself twice, and macOS showed nothing. It had been built on that Mac. **One with the mark of a browser may too,** once the person had allowed it with Open Anyway: it went from one version to the next in Applications | Apple: WWDC22 session 10096, NSUpdateSecurityPolicy; our own trial, December 2026 |
 | Quarantine, Gatekeeper | An app that is not sandboxed and does not ask for it gets no quarantine mark on what it downloads, so Gatekeeper does not look at an update. The first download with a browser has the mark, and macOS warns about it, as it does today | reports, not Apple |
 | Permissions | macOS cannot tell that a new build of an ad hoc signed app is the same app. So it may ask again for folders, Terminal and the local network, as after each update by hand. An agent may wait for that | Apple's developer forum, 795739 |
 | Secure Enclave without a certificate | CryptoKit needs no entitlement for it, and a public tool, age-plugin-se, works that way. **Tried:** an ad hoc signed app signed after a touch. A second program with the same key file, told to ask nobody, was refused at once, before and right after the touch, while it could use a key that needs no one | age-plugin-se, forum 786171; our own trial, December 2026 |

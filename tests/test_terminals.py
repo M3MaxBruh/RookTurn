@@ -153,7 +153,7 @@ class Closing(B.Flow):
         import unittest.mock as mock; launch = self.data / "launch"; me = os.getuid(); f = os.path.realpath(launch / "5-claude.command")
         p = lambda pid, up, command, start="1": {"pid": pid, "ppid": up, "uid": me, "tty": "ttys900", "start": start, "command": command}; shell = {900001: p(900001, 1, terminals.SHELL + " " + f), 900002: p(900002, 900001, "claude")}
         idle = {900001: shell[900001], 900003: p(900003, 900001, terminals.SHELL)}; s = terminals.find(launch, 5, shell); self.assertEqual(s[0]["use"], "agent")
-        for later, result in ((idle | {900004: p(900004, 900003, "vim notes")}, "in_use"), ({900001: p(900001, 1, "somebody else", "2")}, "still_open"), ({}, "still_open")):
+        for later, result in ((idle | {900004: p(900004, 900003, "vim notes")}, "in_use"), ({900001: p(900001, 1, "somebody else", "2")}, "still_open"), ({}, "window_left")):
             now = [shell]
             def asked(): now[0] = later; return {"ttys900": [7]}
             with mock.patch.object(terminals, "processes", lambda also=(): now[0]), mock.patch.object(terminals, "windows", asked), mock.patch.object(terminals, "signal_all") as hit: r = terminals.close(launch, 5, s)
