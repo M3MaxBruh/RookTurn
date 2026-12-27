@@ -200,7 +200,7 @@ class Hidden(B.Flow):
         self.assertEqual(post("/api/act/reopen", project=pid), {"ok": True}); self.assertTrue(until(lambda: every()[pid]["agents"]["claude"]["state"] == "listening" or every()[pid]["agents"]["claude"]["state"] == "working"))      # Restore tries hidden again
 
     def test_leaving_removing_and_not_ending(self):
-        pid = self.new("claude", "codex", "codex"); (self.term / "quit-codex").touch(); self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "offline")); self.assertEqual([s["agent"] for s in self.open(pid)], ["claude", "codex-2"]); (self.term / "quit-codex").unlink()
+        pid = self.new("claude", "codex", "codex"); (self.term / "quit-codex").touch(); self.assertTrue(until(lambda: every()[pid]["agents"]["codex"]["state"] == "offline")); self.assertTrue(until(lambda: [s["agent"] for s in self.open(pid)] == ["claude", "codex-2"]), self.open(pid)); (self.term / "quit-codex").unlink()      # its shell ends a moment after it
         self.assertEqual(post("/api/act/reopen", project=pid, agent="codex"), {"ok": True}); self.assertTrue(until(lambda: self.up(pid))); self.assertEqual(len(self.open(pid)), 3)
         self.assertEqual(post("/api/act/remove-agent", project=pid, agent="codex-2"), {"ok": True}); self.assertTrue(until(lambda: [s["agent"] for s in self.open(pid)] == ["claude", "codex"])); self.assertNotIn("codex-2", every()[pid]["agents"])
         (self.term / "stubborn-claude").touch(); post("/api/act/remove-agent", project=pid, agent="ghost"); two = self.new("claude", "codex"); p, r = self.remove(two); self.assertFalse(r["removed"]); self.assertIn("Claude could not be closed", r["error"]); self.assertIn(two, every())
