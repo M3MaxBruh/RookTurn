@@ -371,7 +371,7 @@ function prefStep(n){
         <button id="addLink" data-link="" type="button">${icon("local")}<span class="grow">This Mac<span class="sub">Add a local server</span></span>${icon("plus")}</button>
         <button id="addComputer" data-link="" data-away type="button">${icon("computers")}<span class="grow">Another computer<span class="sub">On your private network</span></span>${icon("plus")}</button>
       </div><div id="sourceList"></div>`,
-    `<p>Pick a folder, then add at least two agents. You can use the same model twice. With three or more agents, choose a director.</p>
+    `<p>Pick a folder, then add one or more agents. You can use the same model twice. With three or more agents, choose a director.</p>
       <div id="readyList"></div><p class="sub">Agents run in the background. Look in For you when they need your approval. Use Show to open an agent’s window.</p>`,
     `<p>Every agent gets these instructions. Leave this blank to clear your rules.</p>
       <textarea id="ownerRules" aria-labelledby="prefsTitle" aria-describedby="ruleCount ruleTiming" rows="8" autocomplete="off" placeholder="For example, ask a local model to handle simple coding tasks."></textarea>
@@ -622,7 +622,7 @@ function updateSetup(){
   const invalid=team.some(c=>!available(c));
   // Keep the notice beside Start even after the picker clears or the team list scrolls.
   showModelWarning($("#teamWarning"),team);
-  $("#teamHint").textContent=invalid?"Update or remove the unavailable agents to start.":size<2?"Choose at least two agents. You can pick the same one more than once.":size===2?"Two agents work as equals. Add a third to choose a director.":size===8?"Your team is full.":"Pick a director to coordinate work and assign To Dos.";
+  $("#teamHint").textContent=invalid?"Update or remove the unavailable agents to start.":size===0?"Choose one or more agents. You can pick the same one more than once.":size===1&&connection(team[0].kind)?"This agent works alone. It can edit files but can’t run commands or tests.":size===1?"This agent works alone. You can add another later.":size===2?"Two agents work as equals. Add a third to choose a director.":size===8?"Your team is full.":"Pick a director to coordinate work and assign To Dos.";
   $("#teamHint").classList.toggle("invalid",invalid);
   const list=$("#chosen");
   put(list,team.map((c,i)=>{
@@ -647,7 +647,7 @@ function updateSetup(){
     $("#lead").value=directorChoice?String(team.indexOf(directorChoice)):"";
     $("#lead").disabled=creating;
   }
-  $("#start").disabled=creating||!!setupChoice||!folder||invalid||size<2||(size>2&&!directorChoice);
+  $("#start").disabled=creating||!!setupChoice||!folder||invalid||size<1||(size>2&&!directorChoice);
   $("#choose").disabled=$("#goal").disabled=$("#createVault").disabled=creating;
 }
 function resetSetup(){
@@ -1248,7 +1248,7 @@ function updateAdd(p){
   if(!form)return;
   catalog(form.querySelector(".catalog"),selected);
   showModelWarning($("#addWarning"),[selected]);
-  const need=!p.director, box=$("#directorChoice");
+  const need=p.roster.length===2&&!p.director, box=$("#directorChoice");
   box.hidden=!need;
   const old=$("#director")?.value;
   if(put(box,need?directorField(options(p)+'<option value="new">New agent</option>'):"")&&need&&p.agents[old])$("#director").value=old;
@@ -1256,7 +1256,7 @@ function updateAdd(p){
   if(need&&$("#director").lastElementChild.textContent!==name+" (new)")$("#director").lastElementChild.textContent=name+" (new)";
   $("#newLabel").placeholder=selected?.name||"Automatic";
   const problem=!p.can.add_agent?p.why.add_agent:selected&&!available(selected)?"This model or effort is no longer available. Choose again or reload the model.":"";
-  $("#addHint").textContent=problem||(need?"Any of the three agents can direct the team.":label(p,p.director)+" will continue as director.");
+  $("#addHint").textContent=problem||(need?"Any of the three agents can direct the team.":p.roster.length===1?"The two agents will work as equals.":label(p,p.director)+" will continue as director.");
   $("#join").disabled=!selected||!!problem||(need&&!$("#director").value)||!!$("#sheet")._busy;
 }
 function summary(p) {
@@ -3698,7 +3698,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 <section id="blank" hidden>
   <img class="crest" alt="">
   <h1>One board for your agents</h1>
-  <p>Choose a folder and at least two agents. They’ll plan the work here, then collaborate on the board.</p>
+  <p>Choose a folder and one or more agents. They’ll plan the work here, then collaborate on the board.</p>
   <button class="primary" id="first" data-icon="plus">New project</button> <button data-prefs="1">Settings</button>
 </section>
 <main id="main" hidden>
@@ -3798,7 +3798,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
         </div>
         <div>
           <div class="row"><h3>Your team</h3><span id="teamCount" class="count"></span></div>
-          <p id="teamHint" class="sub">Choose at least two agents. You can pick the same one more than once.</p>
+          <p id="teamHint" class="sub">Choose one or more agents. You can pick the same one more than once.</p>
           <div id="chosen" class="scroll"></div>
         </div>
         <div id="startDirector" hidden></div>
