@@ -66,6 +66,21 @@ class Links(unittest.TestCase):
         return json.dumps(self.c.snapshot()) + "".join(self.board.db.iterdump()) + ((self.tmp / "args.log").read_text() if (self.tmp / "args.log").exists() else "")
 
     # ---------- addresses ----------
+    def test_many_calls_at_the_same_moment_all_arrive(self):
+        class Hello(BaseHTTPRequestHandler):
+            def do_GET(self): self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+            def log_message(self, *a): pass
+        srv = LocalServer(("127.0.0.1", 0), Hello); srv.handle_error = lambda *a: None; threading.Thread(target=srv.serve_forever, daemon=True).start(); self.addCleanup(lambda: (srv.shutdown(), srv.server_close())); lost = []
+        def call():
+            try:
+                start.wait()
+                with socket.create_connection(srv.server_address, 10) as c:
+                    c.sendall(b"GET / HTTP/1.0\r\n\r\n"); self.assertTrue(c.recv(99))
+            except Exception as e: lost.append(repr(e))
+        for _ in range(8):
+            start = threading.Barrier(40); all_ = [threading.Thread(target=call) for _ in range(40)]; [t.start() for t in all_]; [t.join() for t in all_]
+        self.assertEqual(lost, [])
+
     def test_addresses(self):
         for text, url, origin in (("127.0.0.1:9000", "http://127.0.0.1:9000/v1", "http://127.0.0.1:9000"), ("HTTP://LocalHost:9000/v1/", "http://localhost:9000/v1", "http://localhost:9000"), ("https://box.local", "https://box.local/v1", "https://box.local:443"),
                                   ("http://[::1]:9000//api/", "http://[::1]:9000/api", "http://[::1]:9000"), ("http://[0:0:0:0:0:0:0:1]:9", "http://[::1]:9/v1", "http://[::1]:9"), ("box.local.:80", "http://box.local:80/v1", "http://box.local:80")):

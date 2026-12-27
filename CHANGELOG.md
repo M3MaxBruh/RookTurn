@@ -6,6 +6,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 
 - **Gemini has its board tools from the first question on.** Google's program loads them a moment after its first turn begins, and that whole turn went without them. Gemini then reached the board with commands, and Google's tool asked you about each one. Now such a turn ends before anything is sent, and a second one begins by itself. If you gave Gemini a Terminal window of its own, type `continue` there once.
 - **An agent without the board's tools says so.** Its card shows it in plain words, with what to do. The board no longer takes calls that an agent makes with a command.
+- **No lost calls when many agents start at once.** The board had room for only five waiting connections, and macOS cut some of the others off.
 - **A clearer window while an update waits.** It shows who is still at work and on what, how many are closed, and that the update goes on by itself.
 
 ## 0.10.2
