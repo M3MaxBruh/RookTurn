@@ -4,74 +4,59 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 
 ## 0.10.3
 
-- **Gemini has its board tools from the first question on.** Google's program loads them a moment after its first turn begins, and that whole turn went without them. Gemini then reached the board with commands, and Google's tool asked you about each one. Now such a turn ends before anything is sent, and a second one begins by itself. If you gave Gemini a Terminal window of its own, type `continue` there once.
-- **An agent without the board's tools says so.** Its card shows it in plain words, with what to do. The board no longer takes calls that an agent makes with a command.
-- **No lost calls when many agents start at once.** The board had room for only five waiting connections, and macOS cut some of the others off.
-- **A clearer window while an update waits.** It shows who is still at work and on what, how many are closed, and that the update goes on by itself.
+- **Updates show each busy agent’s current task.** Installation continues automatically when the agents finish.
+- Gemini can use the board without extra permission prompts. If its card asks you to, type **continue** once in its Terminal window.
+- If an agent can’t find its board tools, its card shows what to do.
+- Starting several agents at once is more reliable.
 
 ## 0.10.2
 
-- **Remove a project with a right-click.** Click a project in the list with the right button, or with two fingers on a trackpad, and choose **Remove project from board**. It works for every project, also one that is not open, and it still asks first. With the keyboard it is Control-Return or Shift-F10. The button in the project's three dots is gone.
-- **A calmer look.** Corners and text sizes now follow one small set everywhere, messages are a little larger, and the leftover purple is gone. Only Codex keeps its violet.
+- **Remove project from board** moved from the three-dot menu. Right-click a project in the list or click it with two fingers.
+- For the same menu, focus the project and press Shift-F10 or Control-Return. You’ll still be asked to confirm removal.
+- Messages use larger text. Buttons and panels have more consistent rounded corners.
 
 ## 0.10.1
 
-The first version on GitHub since 0.6.0, and the first that you can download as a finished app. New since then:
-
-- RookTurn finds its own updates, and a click installs them.
-- Pause work really closes the agents, and Refresh all agents gives each an empty context.
-- A project can have a vault of notes that its agents keep.
-- Directors plan and review, the other agents do the work.
-- Each agent's card shows how much is left of its plan.
-
-The entries from 0.10.0 down to 0.7.0 have the details. Only this is new since 0.10.0:
-
-- Fixed: on a slow or very busy Mac, an update could stop with "An agent could not be closed" although the agent was about to end. RookTurn now looks again, and goes on by itself once the agent has ended.
-- The same for Pause work, Refresh all agents and removing a project: an agent that has just ended by itself no longer counts as one that could not be closed.
+- **RookTurn is now available as a Mac app** for Apple silicon and Intel. It isn’t notarized by Apple, so follow the README the first time you open it.
+- Since 0.6.0, you can update in the app, pause a team, share project notes in a vault and check plan balances on agent cards.
+- **Fixed in 0.10.1** — Fewer false warnings about agents still running when you update, pause, refresh or remove a project.
 
 ## 0.10.0
 
-- **You can download the finished app**, for Macs with Apple silicon and with Intel. It is not notarized by Apple, so macOS stops it the first time. The README shows what to click.
-- **RookTurn finds its own updates.** Once a day it reads one small signed file on GitHub. If there is a newer version, **Update available** appears in the lower left corner, with what is new behind the i.
-- A click asks first. Then the agents finish and close as with Pause work, the new version is put in place, and the agents come back, with their conversations or fresh, as you choose in Settings.
-- **Autoupdate** in Settings, off at first, downloads and checks a new version at night and then waits for you to restart.
-- Each download has to carry our signature and is tried before it is used. If the new version does not start, the one before comes back by itself.
-- `"updates": false` in config.json ends every look.
-- An app that you built yourself is never replaced. It only tells you about the new version.
-- Fixed: the notice about your message that RookTurn types into a working Codex could stay unsent, if someone took its text out of Codex's window or this Mac was very slow at that moment. It is now sent or typed again.
-- Fixed: quitting could say that an agent was not closed, although it had just ended by itself.
-- Fixed: with an OpenRouter agent, Python saved helper files inside the app, which broke its signature. The app folder now stays as it was signed.
+- When the daily check finds an update, click the i beside **Update available** for details. To stop checks, set `"updates": false` in `config.json`.
+- When you approve an update, agents finish their work and return after the restart. Settings lets you choose whether they resume conversations or start fresh.
+- **Autoupdate** is off by default. Turn it on in Settings for verified overnight downloads and choose when to restart.
+- RookTurn verifies signed updates and restores the previous version if the new one won’t start. If you built the app yourself, you get a notice only.
+- Fixed problems with Codex message delivery, warnings when quitting and app verification after using OpenRouter.
 
 ## 0.9.0
 
-- **How much is left of your plan, next to each agent.** For Claude, Codex and Gemini it is the percentage of the weekly limit, in green, yellow or red. The color goes by pace: whether what is left lasts until the limit is reset. If the 5-hour limit is used up, the card shows that.
-- For models through OpenRouter it is the dollars left on your key, or what was spent today if the key has no limit. For free models it is the requests left today.
-- Grok's tool does not say how much is left, and local models use no plan.
-- The numbers come from your own signed-in tools. Asking them uses no tokens. **Show how much is left of your plans** in Settings switches it off.
+- **Plan balances** appear on Claude, Codex and Gemini cards. The color shows whether your weekly allowance is likely to last until it resets.
+- Cards also show when you’ve reached a five-hour limit.
+- OpenRouter shows your remaining credit, or today’s spending for an unlimited key. Free models show requests left today.
+- Grok doesn’t report a balance. Local models don’t use a plan.
+- Checking balances uses no tokens. To hide them, turn off **Show how much is left of your plans** in Settings.
 
 ## 0.8.1
 
-- **Pause work and Refresh all agents reach an agent in the middle of its work.** Every agent hears of it after the step it is on, also Codex, OpenRouter models, Grok and local models. Before, a busy Codex without a To Do in progress could work on for a long time.
-- Until an agent has heard of the pause, its card says so. A Codex in a Terminal window of its own hears of it only when it next uses the board. **Close now** ends it without waiting.
+- **Pause work** and **Refresh all agents** now reach busy agents after their current step.
+- Cards show which agents haven’t received the request yet. Codex in its own Terminal window receives it the next time it uses the board.
+- **Close now** interrupts work without waiting for the agent to finish.
 
 ## 0.8.0
 
-- **Create a vault for this project**: a folder of notes inside the project's own folder. Agents look there before they search the internet, and write down what the next one needs, so a fresh agent knows its way soon. Choose it for a new project, or add it later with **Add a vault to this project**: then the agents first fill it with what the project has taught so far.
-- The notes are ordinary Markdown files. **Open vault** shows them in Obsidian if you have it, or in Finder. Git leaves the folder out unless you want it in.
-- Projects without a vault stay as they are, and their agents are told nothing about it.
-- If an agent is removed before it answers you, the one that answers instead can now look up your whole message.
+- **Create a vault for this project** gives agents a shared folder for notes. They can use it to pick up where others left off.
+- For an existing project, choose **Add a vault to this project**. Agents start by recording what they’ve learned so far.
+- **Open vault** opens the Markdown files in Obsidian or Finder. Git ignores the vault by default.
+- If you remove an agent before it replies, the agent answering in its place can read your full message.
 
 ## 0.7.0
 
-- **Pause work closes the agents.** An agent that works finishes its current To Do first. One that only waits closes after five seconds, so a click by mistake can be taken back. Before, they stayed open and read their long conversations again each time the app was reopened. This was called Stop work.
-- Each card shows how far its agent is. **Close now** does not wait for it.
-- **Resume work** opens the agents again, with their earlier conversations or fresh.
-- **Refresh all agents**, in a project's menu, gives every agent an empty context: each finishes its current To Do, closes and comes back by itself. The board stays as it is.
-- You can write to a closed agent. Your note waits until you resume, or you open just that agent: it answers and closes again.
-- Reconnect all agents leaves paused projects alone.
-- Quitting while an agent is just opening no longer warns that it is still running and that Terminal could not be asked.
-- **A director plans and reviews; the other agents do the work.** Before, it was told to do its own To Dos first. If it takes one that a member could do, the board reminds it. If the plan needs another agent, it asks you for one.
-- Tried with the real Codex and a stand-in for its model, and with stand-ins for the other tools. They are closed and reopened the same way as when you quit the app.
+- **Pause work** replaces Stop work. Busy agents finish their current To Do before closing, while idle agents wait five seconds so you can undo the pause.
+- **Resume work** lets agents pick up earlier conversations or start fresh. **Reconnect all agents** skips paused projects.
+- **Refresh all agents** starts fresh conversations after current To Dos finish. Your board stays intact.
+- Notes to closed agents wait until you resume. Choose **Open to answer** to let one agent reply and close again.
+- **Directors** plan and review while team members carry out To Dos. If the team needs another agent, the director asks you to add one.
 
 ## 0.6.0
 
