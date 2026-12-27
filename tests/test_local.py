@@ -106,6 +106,18 @@ class Local(unittest.TestCase):
             cw = c.start("done", message="c%d" % n); a.text(aw); aw = a.start("done", message="a%d" % n); c.text(cw)
         self.until(lambda s: s["agents"]["local-1"]["state"] == "listening"); return c
 
+    def test_solo_local_finishes_without_handoff(self):
+        self.begin("omlx")
+        self.m.script = [("add_todos", {"items": [{"title": "Review"}]}), ("start_todo", {"number": 1}),
+                         ("finish_todo", {"number": 1}), ("done", {"message": "No partner"}),
+                         ("open_board", {})]
+        self.go()
+        s = self.until(lambda s: s["turn"] == "open")
+        self.assertEqual(s["todos"][0]["status"], "done")
+        self.assertIn("work alone", self.m.asked[-1]["messages"][-1]["content"])
+        self.assertNotIn("done", [t["function"]["name"] for t in self.m.asked[0]["tools"]])
+        self.assertEqual(len(self.m.asked), 5)
+
     def test_the_owner_gets_an_answer_in_the_middle_of_a_turn(self):
         c = self.team(); note = lambda req: (self.act("note", to="local-1", body="Which file?"), ("read_file", {"path": "notes.md"}))[1]; last = lambda i: self.m.asked[i]["messages"][-1]
         self.m.script = [note, ("done", {"message": "Too early"}), ("tell_owner", {"message": "It is notes.md."}), ("done", {"message": "Ready"})]; self.assertIn("Ready", c.text(c.start("done", message="go", to="local-1"), 20))

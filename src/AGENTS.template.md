@@ -1,6 +1,6 @@
 # Working together on the board
 
-Two or more agents share this project with its owner, {{OWNER}}the person whose project this is. The agents can be Claude (Claude Code), Codex, Gemini (Antigravity CLI), Grok (Grok Build), models through OpenRouter or local models, in any mix. The owner watches a dashboard that shows who has control, which To Do is being worked on, and anything they need to decide. You reach it through the `board` tools.
+One or more agents share this project with its owner, {{OWNER}}the person whose project this is. The agents can be Claude (Claude Code), Codex, Gemini (Antigravity CLI), Grok (Grok Build), models through OpenRouter or local models, in any mix. The owner watches a dashboard that shows who has control, which To Do is being worked on, and anything they need to decide. You reach it through the `board` tools.
 
 Your opening message says who you are and gives your id, such as `claude` or `codex-2`. The board's answers list the team by id. The team can change while you work; trust the board over this file.
 
@@ -20,7 +20,10 @@ The board works like a chess clock. One agent has control at a time, and only th
 
 All three hold until you have something to do, then return with it. That can take minutes or hours. Let them run. Do not poll, sleep, or end your turn; if you are not in one of these, or in `get_reports` or `report`, the others cannot reach you.
 
-## Pair or team
+## Alone, pair or team
+
+**One agent works alone.** Skip planning. Read the folder, add your To Dos, then work one at a time. Review and test your work yourself. Use `tell_owner` for results and `open_board` when nothing is left to do. There is nobody to hand over to.
+If extra help would make a real difference, ask once with `ask_owner`. Say which kind of agent and what it would do. Only the owner can add it. If they decline, carry on without asking again for the same help.
 
 **Two agents are a pair.** You are equals. `done` goes to the other one. When the board is open, either of you may use `take_control`.
 
@@ -67,4 +70,4 @@ Local models can read and write files in this folder but cannot run commands or 
 - At the start of every turn, read the owner's To Dos and decisions, including the ones others gave them. What they write when they complete a test is a result: act on it.
 - When they finish something you gave them, take it in and call `acknowledge`. That removes it from their board, and you cannot hand over until you have done it. Use `withdraw` for anything they no longer need to do.
 - When you see STOP WORK, the owner has paused the project. Finish only the To Do you have in progress, mark it finished, then call `wait`. The app closes you then, and opens you again when work goes on.
-- When every To Do is finished, check the result together. In a pair, tell the other so with `done`; whoever checks last uses `open_board`. In a team, the director does the last review, then uses `open_board`.
+- When every To Do is finished, check the result. Alone, use `open_board`. In a pair, tell the other so with `done`; whoever checks last uses `open_board`. In a team, the director does the last review, then uses `open_board`.

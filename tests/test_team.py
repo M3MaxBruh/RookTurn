@@ -45,7 +45,7 @@ class Team(B.Flow):
         return w
 
     def test_choices_at_start(self):
-        for kinds in ((), ("claude",)): self.assertIn("at least two agents", self.new(*kinds)["error"])
+        self.assertIn("at least one agent", self.new()["error"])
         self.assertIn("at most", self.new(*["claude"] * 9)["error"]); self.assertIn("Choose Claude, Codex", self.new("claude", "gpt")["error"])
         d = Path(self.tmp) / "x"; d.mkdir()
         self.assertIn("not loaded in oMLX", post("/api/projects", path=str(d), agents=[{"kind": "claude"}, {"kind": "omlx", "model": "Other-7B"}])["error"])
@@ -61,6 +61,67 @@ class Team(B.Flow):
             self.assertTrue(all(a["state"] == "starting" for a in s["agents"].values()))
         self.assertEqual([a["label"] for a in s["agents"].values()], ["Example 35B", "Codex", "Example 35B 2"])
         s = self.new("claude", "codex", "omlx", connect=False, boss=2); self.assertEqual((s["director"], s["planners"], s["turn"]), ("local-1", ["local-1", "claude"], "local-1"))
+
+    def test_solo_work_and_owner(self):
+        s = self.new("claude")
+        self.assertEqual((s["mode"], s["director"], s["planners"], s["turn"], s["phase"]), ("solo", None, [], "claude", "working"))
+        self.assertEqual(s["agents"]["claude"]["role"], "solo")
+        c = self.agents["claude"]
+        self.assertIn("You work alone", c.do("wait"))
+        self.assertIn("needs one agent", self.act("remove-agent", agent="claude")["error"])
+        for tool, args in [("done", {"message": "Never sent"}), ("ask_members", {"tasks": []}), ("report", {"report": "No"})]:
+            self.assertIn("alone", c.do(tool, **args))
+        self.assertEqual(s["messages"], state()["messages"])
+        c.do("add_todos", items=[{"title": "Map"}])
+        self.assertIn("open To Dos", c.do("open_board"))
+        c.do("ask_owner", question="Color?", todo_number=1)
+        w = c.start("open_board")
+        self.assertTrue(c.pending(w))
+        self.act("decide", num=1, answer="Blue")
+        self.assertIn("Blue", c.text(w))
+        c.do("take_control")
+        c.do("acknowledge", items=["D1"])
+        c.do("start_todo", number=1)
+        c.do("finish_todo", number=1)
+        c.do("give_owner_todo", title="Check the map")
+        w = c.start("open_board")
+        self.assertTrue(c.pending(w))
+        self.act("complete", num=1, result="Looks good")
+        self.assertIn("Looks good", c.text(w))
+        c.do("take_control")
+        c.do("acknowledge", items=["Y1"])
+        w = c.start("open_board")
+        self.assertTrue(c.pending(w))
+        self.act("note", to="all", body="Which color?")
+        self.assertIn("Which color?", c.text(w))
+        c.do("tell_owner", message="Blue")
+        self.assertIn("You work alone", c.do("take_control"))
+
+    def test_solo_team_changes(self):
+        self.new("claude")
+        c = self.agents["claude"]
+        c.do("wait")
+        c.do("add_todos", items=["Map"])
+        c.do("start_todo", number=1)
+        self.assertEqual(self.act("add-agent", kind="codex"), {"id": "codex"})
+        self.assertEqual(state()["mode"], "pair")
+        self.assertIn("as a pair", c.do("status"))
+        self.assertIn("choose who directs", self.act("add-agent", kind="claude")["error"])
+        self.act("add-agent", kind="claude", director="claude")
+        self.assertEqual(state()["mode"], "director")
+        self.act("remove-agent", agent="claude-2")
+        self.assertIn("Wait for it", self.act("remove-agent", agent="claude")["error"])
+        self.act("remove-agent", agent="codex")
+        s = state()
+        self.assertEqual((s["mode"], s["turn"], s["agents"]["claude"]["doing"]), ("solo", "claude", 1))
+
+    def test_solo_ends_planning(self):
+        self.new("claude", "codex")
+        self.agents["claude"].do("add_todos", items=["Map"])
+        self.act("remove-agent", agent="claude")
+        s = state()
+        self.assertEqual((s["turn"], s["phase"], s["planners"], s["todos"][0]["owner"]), ("codex", "working", [], "codex"))
+        self.assertIn("work alone", self.agents["codex"].do("wait"))
 
     def test_same_kind_pair(self):
         for kinds in (("claude", "claude"), ("omlx", "omlx")):
@@ -93,7 +154,7 @@ class Team(B.Flow):
         self.act("decide", num=1, answer="Warm"); self.assertIn("Warm", c.text(wc))
 
     def test_add_and_remove(self):
-        self.new("claude", "codex"); self.assertIn("at least two agents", self.act("remove-agent", agent="codex")["error"])
+        self.new("claude", "codex")
         self.assertIn("not loaded", self.act("add-agent", kind="omlx", model="Other-7B")["error"])
         self.assertIn("choose who directs", self.act("add-agent", kind="omlx", model=MODEL)["error"]); self.assertEqual(state()["roster"], ["claude", "codex"]); self.assertIn("work as a pair", self.act("set-director", agent="codex")["error"])
         self.assertEqual(self.act("add-agent", kind="omlx", model=MODEL, label="Helper <b>", director="claude"), {"id": "local-1"}); self.join("local-1"); s = state()

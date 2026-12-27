@@ -19,6 +19,22 @@ class PauseLive(B.Flow):
     def starts(self, a): f = self.term / ("args-" + a); return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
     def talk(self, a): return (self.term / ("talk-" + a)).read_text()
 
+    def test_solo_pause_resume_refresh_quit_reconnect(self):
+        pid = self.new("claude")
+        post("/api/act/stop", project=pid, on=True)
+        self.closed(pid)
+        self.assertEqual(post("/api/act/stop", project=pid, on=False, conversation="fresh"), {"opened": 1})
+        self.assertTrue(until(lambda: self.up(pid)))
+        self.assertEqual(post("/api/act/refresh", project=pid), {"ok": True})
+        time.sleep(1.2)
+        post("/api/hook/stop?project=%d&agent=claude" % pid)
+        self.assertTrue(until(lambda: not every()[pid]["stop"] and self.up(pid), 30))
+        self.assertEqual(post("/api/quit-plan")["count"], 1)
+        self.assertEqual(post("/api/end-all")["stuck"], [])
+        self.assertEqual(post("/api/restore-all", conversation="fresh")["restored"], 1)
+        self.assertTrue(until(lambda: self.up(pid)))
+        self.assertEqual(every()[pid]["turn"], "claude")
+
     def test_pause_closes_and_resume_opens(self):
         pid, other = self.new("claude", "codex", "gemini"), self.new("codex", "claude"); there = self.open(other); self.assertTrue(until(lambda: all(a["can"]["pick_up"] for a in every()[pid]["agents"].values()))); talk = {a: self.talk(a) for a in ("gemini",)}; n = len(self.starts("claude"))
         self.assertEqual(post("/api/act/stop", project=pid, on=True), {"ok": True}); self.closed(pid); s = every()[pid]; self.assertEqual({(a["state"], a["pause"]["state"]) for a in s["agents"].values()}, {("paused", "closed")}); self.assertEqual([m["body"] for m in s["messages"] if "could not" in m["body"] or "went" in m["body"]], []); self.assertEqual(self.open(other), there)      # only its own

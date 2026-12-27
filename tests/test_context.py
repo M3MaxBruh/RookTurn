@@ -25,6 +25,15 @@ class Context(unittest.TestCase):
     def ask(self, b, pid, agent, question="Which color?", **more): b.ask_owner(pid, agent, question, ["Blue", "Red"], **more); return b.one("SELECT MAX(num) n FROM decisions")["n"]
 
     # ---------- straight to the owner
+    def test_solo_rescue_keeps_watching_other_projects(self):
+        b, pid = self.board("claude")
+        f = b.facts(pid, "claude")
+        f.update(seen=0, lost=time.time() - S.RETURN_AFTER - 10, down="Gone")
+        b.rescue()
+        self.assertEqual(b.project(pid)["turn"], "claude")
+        self.assertIsNone(b.partner(pid, "claude"))
+        self.assertEqual(b.answers_for(pid), "claude")
+
     def test_any_agent_can_write_to_the_owner_and_nobody_is_woken(self):
         for kinds in (ONE, PAIR, TEAM):
             for who in dict.fromkeys(("claude", "codex", "claude-2")):

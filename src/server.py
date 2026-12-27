@@ -346,12 +346,15 @@ class Board:
         """Who picks up what a missing agent leaves behind."""
         return self.director(pid) or self.ids(pid)[0]
 
+    def solo(self, pid):
+        return len(self.ids(pid)) == 1
+
     def partner(self, pid, agent):
         """Who this agent hands to unless it says otherwise: the other of a pair, or a member's director."""
         d = self.director(pid)
         if d:
             return None if d == agent else d
-        return next(a for a in self.ids(pid) if a != agent)
+        return next((a for a in self.ids(pid) if a != agent), None)
 
     def planners(self, p):
         return json.loads(p["planners"])
@@ -496,6 +499,8 @@ class Board:
         """Whoever has control asks others to look into things, all at the same time. They change nothing."""
         p, d = self.project(pid), self.director(pid)
         self.need_control(p, agent)
+        if self.solo(pid):
+            raise BoardError("You work alone. If you need another agent, ask the owner with ask_owner.")
         if p["stop"]:
             raise BoardError("STOP WORK is on. Do not start anything new.")
         if p["phase"] == "planning":
@@ -542,6 +547,8 @@ class Board:
                 self.close_look(x, why)
 
     def report(self, pid, agent, text):
+        if self.solo(pid):
+            raise BoardError("You work alone. If you need another agent, ask the owner with ask_owner.")
         look, text = self.look_for(pid, agent), str(text or "").strip()
         if not look:
             raise BoardError("Nobody is waiting for a report from you. Call wait.")
@@ -593,6 +600,8 @@ class Board:
             if agent != p["opened_by"]:
                 return "open"
             o = self.partner(p["id"], agent)
+            if o is None:
+                return "open" if self.has_mail(p["id"], agent) else None
             of = self.facts(p["id"], o)
             other_may_take = (self.connected(p["id"], o) and not (of["epoch_seen"] == p["epoch"] and of["waiting"]) and
                               (self.todos(p["id"], o, "open", "doing") or self.has_mail(p["id"], o)))
@@ -852,7 +861,9 @@ class Board:
             else:
                 lines.append("Planning is between %s and %s. Call wait; you will be woken when there is work for you." % tuple(self.name(pid, a) for a in pair))
         elif p["turn"] == agent:
-            if d == agent:
+            if self.solo(pid):
+                lines.append("YOU HAVE CONTROL. You work alone. Look over the folder, add To Dos with add_todos, then work one at a time (start_todo, do the work, finish_todo). Review and check your work. Use tell_owner for results and open_board when no work remains. If you need help, ask once with ask_owner, naming the agent and its job.")
+            elif d == agent:
                 lines.append("YOU HAVE CONTROL, and you direct this team: you plan and review, the members do the work. Give a To Do to a member with add_todos or edit_todo, then call done with to set to that member's id. Only the one with control works, and members hand back to you. Review their work before you build on it. Take a To Do yourself only if no member can do it (start_todo, do the work, finish_todo)." + (" " + LEAN if self.member(pid, agent)["kind"] == "local" else self.rules_line()))      # the others have LEAN in AGENTS.md, and a local model has the owner's rules in its instructions
             elif d:
                 lines.append("YOU HAVE CONTROL. %s directs this team. Work your To Dos one at a time (start_todo, do the work, finish_todo), then call done to hand back with what you did and how you checked it." % self.name(pid, d))
@@ -1334,6 +1345,8 @@ class Board:
     def done(self, pid, agent, message, first_control=None, to=None):
         p, d = self.project(pid), self.director(pid)
         self.need_control(p, agent)
+        if self.solo(pid):
+            raise BoardError("You work alone, so use tell_owner for news, continue with your next To Do or call open_board when finished.")
         message = fits(message, "message")
         if not message:
             raise BoardError("Write a message, or use open_board if you have nothing to say.")
@@ -1403,6 +1416,8 @@ class Board:
         self.need_answers(pid, agent)
         self.need_acks(pid, agent)
         self.ready_to_hand_over(pid, agent)
+        if self.solo(pid) and self.todos(pid, agent, "open"):
+            raise BoardError("You still have open To Dos. Finish them or link work that needs the owner to ask_owner or give_owner_todo.")
         left = [t for t in self.todos(pid, None, "open") if self.connected(pid, t["owner"])] if d else []
         if left:        # nobody else may pick these up, so the team would stall
             raise BoardError("There is still work to give out: %s. Do it, hand control to its owner with done, or drop it." % "; ".join("#%d %s (%s)" % (t["num"], t["title"], self.name(pid, t["owner"])) for t in left))
@@ -1881,6 +1896,8 @@ class Board:
         if look:
             return "You were asked to look into something and have not reported yet. Finish looking, then call the board tool report."
         if p["turn"] == agent:
+            if self.solo(pid):
+                return "You work alone. Continue your To Dos or call open_board when finished."
             return "You still have control of the board, so %s. Continue your work, or call the board tool done or open_board to hand over." % (
                 "the team is waiting on you" if self.director(pid) == agent else self.name(pid, self.partner(pid, agent)) + " is waiting on you")
         return "You are not listening to the board. Call the board tool wait now so you are woken when it is your turn."
@@ -1952,7 +1969,9 @@ class Board:
         if len(team) >= MAX_AGENTS:
             raise BoardError("A project can have %d agents at most. Remove one first." % MAX_AGENTS)
         before, c, boss = self.director(pid), self.check_choice(choice), str(choice.get("director") or "").lower()
-        if not boss and not before:
+        if len(team) == 1:
+            boss = None
+        elif not boss and not before:
             raise BoardError("That makes %d agents, so choose who directs them." % (len(team) + 1))
         if boss and boss != "new":
             boss = self.member(pid, boss)["id"]
@@ -1961,11 +1980,16 @@ class Board:
             self.post(pid, aid, self.rules_line().strip(), wakes=False)
         self.appoint(pid, aid if boss == "new" else boss or before)
         self.replan(p)
-        self.team_changed(pid, "The owner added %s." % self.name(pid, aid), before)
+        text = "The owner added %s." % self.name(pid, aid)
+        if len(team) == 1:
+            text += " You now work as a pair. Continue without a planning round."
+        self.team_changed(pid, text, before)
         return aid
 
     def set_director(self, pid, agent):
         p, agent, before = self.project(pid), self.member(pid, agent)["id"], self.director(pid)
+        if self.solo(pid):
+            raise BoardError("One agent works alone, without a director.")
         if not before:
             raise BoardError("Two agents work as a pair, without a director.")
         if agent != before:
@@ -1985,7 +2009,9 @@ class Board:
 
     def team_changed(self, pid, text, before):
         d = self.director(pid)
-        if d != before:
+        if self.solo(pid):
+            text += " You now work alone. Check your work and call open_board when finished."
+        elif d != before:
             text += " %s now directs the team." % self.name(pid, d) if d else " Two agents are left, so they work as a pair again."
         self.say(pid, "system", text)
         self.tell(pid, text + " Call status if you need the whole picture.", d or self.lead(pid))
@@ -1994,8 +2020,8 @@ class Board:
         self.on_team()
 
     def cannot_remove(self, pid, agent):
-        if len(self.team(pid)) <= 2:
-            return "A project needs at least two agents. Add another first."
+        if self.solo(pid):
+            return "A project needs one agent. To take it off the board, remove the project."
         busy = self.todos(pid, agent, "doing")
         if busy and self.connected(pid, agent):
             return "%s is on #%d. Wait for it to finish, or pause work." % (self.name(pid, agent), busy[0]["num"])
@@ -2025,7 +2051,11 @@ class Board:
         for table in ("decisions", "errands"):
             self.run("UPDATE %s SET asker=?, shown=0 WHERE project=? AND asker=? AND acked IS NULL" % table, to, pid, agent)
         p = self.project(pid)
-        if p["phase"] == "planning":
+        if len(left) == 1:
+            self.run("UPDATE projects SET phase='working', planners='[]' WHERE id=?", pid)
+            if p["turn"] != to:
+                self.set_turn(p, to)
+        elif p["phase"] == "planning":
             self.replan(p, agent)
         elif p["turn"] == agent:
             self.set_turn(p, to)
@@ -2151,12 +2181,15 @@ class Board:
             why["show"] = "A local model has no window." if a["kind"] == "local" else "It runs in a Terminal window of its own." if self.window_of(a) else "It is not running."
         if state != "failed":
             why["use_window"] = "A local model has no window." if a["kind"] == "local" else "It has one." if self.window_of(a) else "It can run without a window."
-        if not d or d == aid:
+        solo = not d and self.solo(pid)
+        if solo:
+            why["direct"] = "One agent works alone, without a director."
+        elif not d or d == aid:
             why["direct"] = "%s already directs this team." % a["label"] if d else "Two agents work as a pair, without a director."
         running = bool(p["since"] and p["turn"] == aid)
         return {"id": aid, "label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "model": a["model"],
                 "model_label": self.catalog.describe(a)["model"], "effort": a["effort"], "effort_label": catalog.effort_name(a["effort"]),
-                "role": "peer" if not d else "director" if d == aid else "member", "state": state, "detail": detail,
+                "role": "solo" if solo else "peer" if not d else "director" if d == aid else "member", "state": state, "detail": detail,
                 "activity": f["activity"] if state in ("working", "looking") else "", "attention": state in ("approve", "trust", "idle", "failed"), "hidden": a["kind"] != "local" and not self.window_of(a), "shown": bool(link and link.shown),
                 "pause": dict(zip(("state", "text"), self.pausing(p, a)[:2])) if p["stop"] else None,
                 "doing": doing[0]["num"] if doing else None, "owes": [m["id"] for m in self.owed(pid, aid)], "clock": a["clock"] + (now - p["since"] if running else 0), "running": running,
@@ -2212,7 +2245,7 @@ class Board:
             out.append({"id": pid, "name": p["name"], "path": p["path"], "goal": p["goal"], "phase": p["phase"],
                         "turn": p["turn"], "stop": bool(p["stop"]), "stopped": bool(p["stop"]) and all(a["pause"]["state"] in ("closed", "here") for a in agents.values()),
                         "refresh": bool(p["refresh"]), "closes_at": self.paused_at[pid] + PAUSE_AFTER if p["stop"] and self.paused_at.get(pid) else None,
-                        "closing": pid in self.closing, "mode": "director" if d else "pair", "director": d, "planners": self.planners(p),
+                        "closing": pid in self.closing, "mode": "director" if d else "solo" if len(team) == 1 else "pair", "director": d, "planners": self.planners(p),
                         "can": {k: k not in why for k in ("open_board", "add_agent", "restore", "refresh", "vault", "open_vault")}, "why": why, "vault": notes,
                         "roster": [a["id"] for a in team], "agents": agents,
                         "names": {a["id"]: {"label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "removed": bool(a["removed"])} for a in self.everyone(pid)},
@@ -2374,9 +2407,9 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
     base = "http://127.0.0.1:%d" % PORT
     py = sys.executable or "/usr/bin/python3"
     mcp_args = [str(APP / "board_mcp.py"), "--url", base, "--project", str(pid), "--agent", agent]
-    prompt = ("You are %s, working with %s and %s of this project. Your id on the board is %s. Read AGENTS.md in this folder first, "
+    prompt = ("You are %s, working with %s%s of this project. Your id on the board is %s. Read AGENTS.md in this folder first, "
               "then call the board tool wait. It returns when it is your turn and tells you what to do next."
-              % (label, ", ".join(others), owner + ", the owner" if owner else "the owner", agent)) + NO_TOOLS + (" This project is under way: before your first piece of work, call status once to see what was done so far." if p.get("phase") == "working" else "") + (" Also before your first piece of work, read \"%s/%s\" there: it leads to the notes on this project." % (p["vault"], vault.START) if vault.has_notes(p["path"], p.get("vault")) else "") + (already_loaded(p["path"], a["kind"]) if a["kind"] in LOADS_RULES else "")
+              % (label, ", ".join(others) + " and " if others else "", owner + ", the owner" if owner else "the owner", agent)) + NO_TOOLS + (" This project is under way: before your first piece of work, call status once to see what was done so far." if p.get("phase") == "working" else "") + (" Also before your first piece of work, read \"%s/%s\" there: it leads to the notes on this project." % (p["vault"], vault.START) if vault.has_notes(p["path"], p.get("vault")) else "") + (already_loaded(p["path"], a["kind"]) if a["kind"] in LOADS_RULES else "")
     if resume:
         prompt = ("You are back on the board as %s, id %s. The app was closed in between, so things may have changed and a To Do may be half done. Call the board tool wait now and go by what it says. "
                   "If you do not remember this project, read AGENTS.md in this folder first." % (label, agent)) + NO_TOOLS
@@ -2717,8 +2750,8 @@ def start_project(board, folder, goal, choices, boss=None, notes=False):
         raise BoardError("Choose a project folder, not your whole home folder or disk.")
     if any(same_folder(p["path"], folder) for p in board.q("SELECT path FROM projects WHERE archived=0")):
         raise BoardError("That folder is already on the board. Open it in Projects and click Reconnect agents.")
-    if not isinstance(choices, list) or len(choices) < 2:
-        raise BoardError("Choose at least two agents. They can be any mix of Claude, Codex, Gemini, Grok and local models, including two of the same.")
+    if not isinstance(choices, list) or not choices:
+        raise BoardError("Choose at least one agent.")
     if len(choices) > MAX_AGENTS:
         raise BoardError("A project can have %d agents at most." % MAX_AGENTS)
     if len(choices) > 2 and (not isinstance(boss, int) or isinstance(boss, bool) or not 0 <= boss < len(choices)):
@@ -2781,7 +2814,7 @@ def add_vault(board, pid):
                 board.run("DELETE FROM inbox WHERE project=? AND agent=? AND delivered=0 AND body LIKE ?", pid, a["id"], NEW_VAULT + "%")      # only the newest counts
                 board.post(pid, a["id"], NEW_VAULT + vault.about(name), wakes=False)
         if fill:
-            job = "Fill %s" % TAUGHT if boss else "Agree with %s which of you fills %s. Then do it, or give this To Do to the other one with edit_todo" % (board.name(pid, board.partner(pid, who)), TAUGHT)
+            job = "Fill %s" % TAUGHT if boss or board.solo(pid) else "Agree with %s which of you fills %s. Then do it, or give this To Do to the other one with edit_todo" % (board.name(pid, board.partner(pid, who)), TAUGHT)
             board.add_todos(pid, "owner", [{"title": job, "owner": who}])
             todo = board.one("SELECT MAX(num) n FROM todos WHERE project=?", pid)["n"]
         board.run("COMMIT")
@@ -2825,6 +2858,12 @@ def add_project(board, folder, goal, choices, boss):
         board.enroll(pid, c)
     if len(choices) > 2:
         board.appoint(pid, board.ids(pid)[boss])
+    if len(choices) == 1:
+        first = board.lead(pid)
+        board.run("UPDATE projects SET turn=?, phase='working' WHERE id=?", first, pid)
+        name = board.name(pid, first)
+        board.say(pid, "system", "Project started with %s. %s works alone." % (name, name))
+        return pid
     first = board.choose_planners(pid)[0]
     board.run("UPDATE projects SET turn=? WHERE id=?", first, pid)
     board.say(pid, "system", "Project started with %s. %s sends the first plan%s." % (", ".join(a["label"] for a in board.team(pid)), board.name(pid, first), " and directs the team" if len(choices) > 2 else ""))

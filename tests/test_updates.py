@@ -199,6 +199,17 @@ class Updates(B.Flow):
         os.kill(self.pids()[-1], signal.SIGKILL); self.stop_board(); shutil.rmtree(self.place); self.make(self.place, "1.0.0", 100, release=False); self.start(); v = self.reaches("by_hand"); self.assertIn("built on this Mac", v["why"]); self.do("show"); self.assertTrue(self.said()[-1].endswith("/releases/latest"))
 
     # ---------- the whole way ----------
+    def test_solo_update_returns_to_work(self):
+        self.polite()
+        self.start()
+        pid = self.new("claude")
+        self.release("1.0.1", 101)
+        self.looks("available")
+        self.do("install")
+        self.reaches("updated", seconds=60)
+        self.assertTrue(until(lambda: self.up(pid), 40))
+        self.assertEqual(every()[pid]["turn"], "claude")
+
     def test_from_one_version_to_the_next_and_back(self):
         self.polite(); self.start(); one, two, rests = self.new("claude", "codex"), self.new("codex", "claude"), self.new("claude", "codex"); post("/api/act/stop", project=rests, on=True); self.assertTrue(until(lambda: every()[rests]["stopped"], 30)); self.release("1.0.1", 101)
         self.looks("available"); self.do("install"); self.reaches("stopping"); self.assertEqual(B.get("/api/state")["update"], {"projects": [one, two]})
