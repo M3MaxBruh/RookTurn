@@ -87,6 +87,16 @@ class Answers(B.Flow):
         b, pid = self.board("claude", "gemini"); think = lambda **d: self.hook(b, "seen", pid, "gemini", **dict({"invocationNum": 3, "conversationId": "c", "rootConversationId": "c"}, **d)); self.assertEqual(think(), {}); self.write(b, pid, "gemini"); self.assertEqual(think(conversationId="helper"), {})
         self.assertIn("Owner: How far are you?", think()["injectSteps"][0]["userMessage"]); self.assertEqual(think(), {})
 
+    def test_geminis_first_turn_needs_the_boards_tools(self):
+        for window in (False, True):
+            b, pid = self.board("claude", "gemini"); b.always_windows = window; f = b.facts(pid, "gemini"); turn = lambda n=0, who="c": self.hook(b, "seen", pid, "gemini", invocationNum=n, conversationId=who, rootConversationId="c"); card = lambda: b.mood(pid, b.member(pid, "gemini"))
+            f["first"] = True; self.write(b, pid, "gemini"); self.assertEqual((turn(who="helper"), f["first"]), ({}, True)); r = turn(); self.assertEqual(r["terminationBehavior"], "terminate"); why = r["injectSteps"][0]["errorMessage"]["userMessage"]
+            self.assertEqual(("Type continue" in why, "by itself" in why), (window, not window)); self.assertEqual(card()[0], "idle" if window else "starting"); self.assertEqual("Type continue in its Terminal window" in card()[1], window)
+            self.assertEqual(self.hook(b, "stop", pid, "gemini", terminationReason="X"), {}); self.assertEqual(len(b.owed(pid, "gemini", False)), 1)      # it is not sent on in the same turn, and the owner's message is not used up
+            b.second_turns(); f["tools"] = time.monotonic(); self.assertIn("How far are you?", turn()["injectSteps"][0]["userMessage"]); self.assertEqual((f["again"], card()[0], turn()), (0.0, "working", {}))      # the second one is not ended, whatever happens
+            f.update(first=True, tools=time.monotonic() - 5); self.assertEqual((turn(), f["again"]), ({}, 0.0))      # one that had them in good time goes ahead
+        b.always_windows = False; f.update(first=True, tools=0.0); turn(); f["again"] -= S.TOOLS_WAIT + 1; b.second_turns(); self.assertEqual((card()[0], "doesn't see the board's tools" in card()[1]), ("idle", True))      # they never came
+
     def test_a_turn_that_ends_brings_it(self):
         b, pid = self.board(*TEAM); b.facts(pid, "claude")["last_call"] = 1.0; self.write(b, pid, "claude"); r = self.hook(b, "stop", pid, "claude"); self.assertEqual(r["decision"], "block"); self.assertIn("Owner: How far are you?", r["reason"]); self.assertIn(FIRST, self.hook(b, "stop", pid, "claude")["reason"])
         num = self.write(b, pid, "codex"); b.facts(pid, "codex")["last_call"] = 1.0      # Codex reads it on the board, so that nothing the owner wrote stands in a command line

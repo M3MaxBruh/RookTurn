@@ -95,7 +95,9 @@ LEAN = ("You own the plan; the members do the work. Write clear To Dos, make sur
 YOU_DIRECT = "You direct: could a member do this? Then set it back to open and give it to them, both with edit_todo, and hand over."      # one in progress cannot change its owner
 
 NEW_RULES = "The owner changed their rules for every project."
-TOOLS_WAIT = 10      # seconds Gemini's first question may wait for the board's tools. Its program loads them beside the first turn, and a turn that began without them never gets them
+TOOLS_WAIT = 20      # seconds until the card says that an agent has no board tools
+TOOLS_SETTLE = 1     # seconds Gemini's program had the board's tools before a turn began, to be sure that the turn has them
+GO_ON, GEMINI_EMPTY = "continue", "? for shortcuts"      # what begins its next turn, and what its program shows only while nothing is typed, asked or going on
 NO_TOOLS = " If you don't have the board tools, say so and stop; don't reach the board another way."
 NOT_A_TOOL = "The board takes calls only from its own tools, not from a command. Don't try another way. If you don't have the board tools, say so in one sentence and stop; the owner sees it and can help."
 TOLD = "which you were told (status with show [\"%s\"] repeats it)"
@@ -380,7 +382,7 @@ class Board:
             "needs": "", "last_call": 0.0, "nudges": 0, "cancels": 0, "last_mail": [], "idle": False, "nagged": set(),
             "reminded": {}, "told_of": set(), "typed": "", "typed_at": 0.0, "knocked": -1, "moves": (0.0, 0.0), "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
             "closing": False, "now": False, "kept": "", "kept_at": 0.0, "kept_from": 0.0, "tries": 0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
-            "failed": "", "reached": False, "tools": None, "blind": False, "told": False,      # tools: whether its program has fetched the board's tools, None: not known. blind: it works without them
+            "failed": "", "reached": False, "tools": 0.0, "first": False, "again": 0.0, "blind": False, "told": False,      # tools: when its program fetched the board's tools. first: its first turn is still to come. again: since when it waits for a second one. blind: it works without the tools
             "resuming": "", "pick_up": False,
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
@@ -1749,18 +1751,38 @@ class Board:
             self.start_clock(pid)
             self.changed()
 
-    def wait_for_tools(self, pid, agent, gone):
-        """Holds a Gemini that was just started until its program has the board's tools. Not under the board's lock."""
+    def began_too_early(self, pid, agent):
+        """The first turn of a Gemini after a start. Its program makes the list of tools when a turn begins, and starts the board's server only then if the owner
+        has just said that they trust the folder. Such a turn never gets the tools, so it is ended before the model is asked, and a second one begins."""
+        f = self.facts(pid, agent)
+        if f["again"]:      # this is the second one
+            f["again"] = 0.0
+            self.changed()
+        if not f["first"]:
+            return False
+        f["first"] = False
+        if f["tools"] and time.monotonic() - f["tools"] > TOOLS_SETTLE:
+            return False
+        f["again"] = time.monotonic()
+        self.changed()
+        return True
+
+    def second_turns(self):
+        """Types what begins the second turn, where the owner has no window to do it in. Only into an empty line, never into a question."""
         with self.cond:
-            f, end = self.facts(pid, agent), time.monotonic() + TOOLS_WAIT
-            if f["tools"] is not False:
-                return
-            while f["tools"] is False and time.monotonic() < end and not gone():
-                self.cond.wait(0.5)
-            if not f["tools"]:
-                f["tools"] = None      # it had its time once, so no later turn waits
-                return
-        time.sleep(0.3)      # its program still has to take them in
+            due = []
+            for (pid, agent), f in list(self.live.items()):
+                if not f["again"] or agent not in self.ids(pid):
+                    continue
+                if time.monotonic() - f["again"] > TOOLS_WAIT and not self.window_of(self.member(pid, agent)):
+                    f.update(again=0.0, blind=True, idle=True)
+                    self.changed()
+                elif f["tools"] and time.monotonic() - f["tools"] > TOOLS_SETTLE and self.runs_hidden(pid, agent) and not self.approvals.of(pid, agent):
+                    due.append((pid, agent))
+        for pid, agent in due:
+            if self.hidden.type(pid, agent, GO_ON, [GEMINI_EMPTY]):
+                time.sleep(0.5)
+            self.hidden.type(pid, agent, "\r", ["> " + GO_ON])
 
     # ---------- the conversation an agent can pick up ----------
     # Its id stays in the database: never in the page's state, a message or a log.
@@ -2045,6 +2067,8 @@ class Board:
             return "working", "Its model is busy. It tries again by itself"
         if f["needs"]:
             return "approve", "Needs your approval" + (" in its Terminal window" if near else "")
+        if f["again"]:
+            return ("idle", "The board's tools came a moment late. Type continue in its Terminal window") if near else ("starting", "Starting")
         if f["blind"]:
             return "idle", "It doesn't see the board's tools. %s. If that doesn't help, choose Refresh all agents" % ("Type continue in its Terminal window" if near else "Click Show, then type continue")
         look = self.look_for(pid, a["id"])
@@ -2386,7 +2410,7 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
             url = "%s/api/hook/%s?project=%d&agent=%s" % (base, kind, pid, agent)
             return [{"type": "command", "timeout": most + 10, "command":
                      "/usr/bin/curl -q --noproxy '*' -s -m %d -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' --data-binary @- %s || echo '{}'" % (most, shlex.quote(url))}]
-        files[side / "hooks.json"] = json.dumps({"board": {"Stop": hook("stop", 20), "PreInvocation": hook("seen", TOOLS_WAIT + 5)}}, indent=1)      # seen: which conversation it is in
+        files[side / "hooks.json"] = json.dumps({"board": {"Stop": hook("stop", 20), "PreInvocation": hook("seen", 5)}}, indent=1)      # seen: which conversation it is in
         # Never pay for more once the plan's own quota runs out, whatever the owner's usual setting is.
         rules = {"useG1Credits": False, "notifications": True, "permissions": {"allow": ["mcp(board/*)"]}}
         argv = [cfg["gemini_command"], "--no-server", "--add-dir", str(side.parent), "--settings", json.dumps(rules)] + usual_args(cfg["gemini_args"], *(["--model", "--effort"] if a["model"] else []))
@@ -2474,7 +2498,7 @@ def launch(board, p, ids, cfg, pick_up=False):
                     elif board.hidden and not os.environ.get("BOARD_NO_TERMINAL"):
                         threading.Thread(target=start_hidden, args=(board, p["id"], a["id"], script), daemon=True).start()
                 # only once it has opened, so one that failed can be tried again at once
-                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, tools=False, blind=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0)
+                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, tools=0.0, first=a["kind"] == "gemini", again=0.0, blind=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0)
                 board.forget(p["id"], a["id"])
                 if not resume:      # it starts another one, so the old one is not offered again
                     board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
@@ -3201,10 +3225,6 @@ class Handler(BaseHTTPRequestHandler):
             pid, agent = int(query["project"][0]), query["agent"][0]
             if path == "/api/hook/ask":
                 return b.approvals.ask(pid, agent, d, self.hung_up)
-            if path == "/api/hook/seen" and d.get("conversationId") and not d.get("invocationNum") and d["conversationId"] == d.get("rootConversationId", d["conversationId"]):
-                with b.cond:
-                    b.heard(pid, agent, d["conversationId"])      # first, because it says whether the earlier conversation could be opened
-                b.wait_for_tools(pid, agent, self.hung_up)
             with b.cond:
                 out = self.hook(path.rsplit("/", 1)[1], pid, agent, d)
                 tries = b.facts(pid, agent)["nudges"]
@@ -3347,6 +3367,9 @@ class Handler(BaseHTTPRequestHandler):
                 new = b.in_between(pid, agent)
                 return {"hookSpecificOutput": {"hookEventName": d["hook_event_name"], "additionalContext": new}} if new else {}
         elif kind == "seen" and "invocationNum" in d and d.get("conversationId") == d.get("rootConversationId", d.get("conversationId")):      # Gemini, before it asks its model
+            if not d["invocationNum"] and b.began_too_early(pid, agent):
+                why = "The board's tools came a moment late, so nothing was sent yet. " + ("Type continue." if b.window_of(b.member(pid, agent)) else "It goes on by itself.")
+                return {"injectSteps": [{"errorMessage": {"userMessage": why}}], "terminationBehavior": "terminate"}
             new = b.in_between(pid, agent)
             return {"injectSteps": [{"userMessage": new}]} if new else {}
         elif kind == "notes":      # Grok's go-between, after each step
@@ -3357,6 +3380,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"waiting": bool(b.owed(pid, agent, False) or p and b.unheard(p, agent))}
         elif kind == "stop":
             b.approvals.went_ahead(pid, agent)
+            if f["again"]:      # it goes on in a turn of its own
+                return {}
             if d.get("terminationReason") == "USER_CANCELED":      # the owner pressed Escape in a Gemini window, so leave it to them
                 return {}
             why = b.left_early(pid, agent)
@@ -3381,7 +3406,7 @@ class Handler(BaseHTTPRequestHandler):
             b.beat(pid, agent)
             if tool == "beat":
                 if a.get("tools") and not b.facts(pid, agent)["tools"]:
-                    b.facts(pid, agent)["tools"] = True
+                    b.facts(pid, agent)["tools"] = time.monotonic()
                     b.changed()
                 return None
             if tool == "cancel_wait":
@@ -3526,6 +3551,7 @@ def main():
         while True:
             time.sleep(0.5)
             try:
+                b.second_turns()
                 b.knock()
             except Exception as e:      # the next message gets its own try
                 print("An agent could not be told of a message or a pause: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)

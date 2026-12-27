@@ -58,15 +58,15 @@ class Hidden(B.Flow):
         pid = self.new("claude", "codex"); before = self.open(pid); self.srv.kill(); self.srv.wait(); time.sleep(0.5); self.assertEqual(self.open(pid), before); (self.data / "run/77-old.sock").touch(); self.boot()
         self.assertTrue(until(lambda: self.up(pid)), every()[pid]["agents"]); self.assertEqual(self.open(pid), before); self.assertIn("Nothing to reconnect", post("/api/act/reopen", project=pid)["error"]); self.assertTrue(until(lambda: not (self.data / "run/77-old.sock").exists()))
 
-    def test_geminis_first_question_waits_for_its_tools(self):
-        """Its program loads them beside the first turn. A turn that begins without them never gets them, and it went to the board with curl."""
-        at = lambda what: float((self.term / (what + "-gemini")).read_text()); hook = lambda pid: json.loads((self.data / ("launch/%d-gemini/.agents/hooks.json" % pid)).read_text())["board"]["PreInvocation"][0]["command"]
-        def think(pid, **d): t = time.time(); subprocess.run(hook(pid), shell=True, input=json.dumps(d), capture_output=True, text=True); return time.time() - t
-        for late in (0, 2): (self.term / "late-gemini").write_text(str(late)); (self.term / "thinks-gemini").unlink(missing_ok=True); pid = self.new("claude", "gemini"); self.assertTrue(until((self.term / "thinks-gemini").exists, 20)); self.assertGreater(at("thinks"), at("tools") + 0.2); self.assertLess(at("thinks"), at("tools") + 3)
-        self.assertLess(think(pid, conversationId="c", rootConversationId="c", invocationNum=0), 1)      # only the first turn after a start
-        self.srv.kill(); self.srv.wait(); self.boot(); self.assertLess(think(pid, conversationId="c", rootConversationId="c"), 1)      # nor after the app was opened again
-        (self.term / "late-gemini").write_text("25"); quick = 10; two = self.new("claude", "gemini", wait=False); self.assertTrue(until(lambda: (self.data / ("launch/%d-gemini" % two)).exists() and every()[two]["agents"]["claude"]["state"] in ("listening", "working"), 20), every()[two]["agents"])
-        took = think(two, conversationId="d", rootConversationId="d"); self.assertLess(took, quick + 3); self.assertGreater(took, quick - 4); self.assertLess(think(two, conversationId="d", rootConversationId="d"), 1)      # it had its time
+    def test_gemini_never_works_in_a_turn_without_its_tools(self):
+        """Its program lists the tools when a turn begins, and starts the board's server only then. That turn ends before the model is asked, and a second one begins."""
+        at = lambda what: float((self.term / (what + "-gemini")).read_text()); lines = lambda name: (self.term / name).read_text().splitlines() if (self.term / name).exists() else []
+        for n, late in enumerate((0, 3), 1):
+            (self.term / "late-gemini").write_text(str(late)); (self.term / "thinks-gemini").unlink(missing_ok=True); pid = self.new("claude", "gemini"); self.assertTrue(until((self.term / "thinks-gemini").exists, 20), every()[pid]["agents"]["gemini"])
+            self.assertGreater(at("thinks"), at("tools") + 0.8); self.assertEqual((len(lines("early")), lines("begins-gemini")), (n, ["continue"] * n)); self.assertIn("goes on by itself", lines("early")[-1]); self.assertTrue(until(lambda: every()[pid]["agents"]["gemini"]["state"] == "listening", 10))
+        think = lambda pid, n: json.loads(subprocess.run(json.loads((self.data / ("launch/%d-gemini/.agents/hooks.json" % pid)).read_text())["board"]["PreInvocation"][0]["command"], shell=True, input=json.dumps({"conversationId": "c", "rootConversationId": "c", "invocationNum": n}), capture_output=True, text=True).stdout)
+        self.assertEqual((think(pid, 0), think(pid, 1)), ({}, {})); self.srv.kill(); self.srv.wait(); self.boot(); self.assertEqual(think(pid, 0), {})      # only the first turn after a start, not after the app was opened again
+        (self.term / "late-gemini").write_text("60"); two = self.new("claude", "gemini", wait=False); self.assertTrue(until(lambda: len(lines("early")) == 3, 20)); time.sleep(3); self.assertEqual(lines("begins-gemini"), ["continue"] * 2)      # nothing is typed while the tools are missing
 
     def test_one_without_the_boards_tools_says_so(self):
         (self.term / "blind-gemini").touch(); pid = self.new("claude", "gemini"); card = lambda: (lambda a: (a["state"], a["detail"]))(every()[pid]["agents"]["gemini"]); url = "http://127.0.0.1:%d/api/" % B.PORT

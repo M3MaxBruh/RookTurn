@@ -114,9 +114,15 @@ elif what == "agent":
     loads = threading.Thread(target=serve, daemon=True); loads.start()
     if kind != "gemini": loads.join()      # Gemini's program loads its tools beside the first question
     if kind != "codex":      # its own tool names the conversation before each question to the model, so before it can call the board
-        says = {"session_id": talk, "transcript_path": str(kept)} if kind == "claude" else {"conversationId": talk, "rootConversationId": talk}
+        says = {"session_id": talk, "transcript_path": str(kept)} if kind == "claude" else {"conversationId": talk, "rootConversationId": talk, "invocationNum": 0}
         own = json.loads(Path(rest[rest.index("--settings") + 1]).read_text())["hooks"]["UserPromptSubmit"][0]["hooks"] if kind == "claude" else json.loads((Path(rest[rest.index("--add-dir") + 1]) / ".agents/hooks.json").read_text())["board"]["PreInvocation"]
-        subprocess.run(own[0]["command"], shell=True, input=json.dumps(says), stdout=subprocess.DEVNULL, text=True); (home / ("thinks-" + me)).write_text(repr(time.time()))
+        asks = lambda: subprocess.run(own[0]["command"], shell=True, input=json.dumps(says), capture_output=True, text=True).stdout; begun = time.time(); said = asks()
+        if kind == "gemini" and "terminate" in said:      # its turn is over before its model was asked. The next one begins with what is typed
+            with open(home / "early", "a") as f: f.write(said + "\n")
+            print("\x1b[H\x1b[2J? for shortcuts\n> ", end="", flush=True); line = sys.stdin.readline(); print("\x1b[H\x1b[2JWorking", flush=True)
+            with open(home / ("begins-" + me), "a") as f: f.write(line)
+            begun = time.time(); asks()
+        (home / ("thinks-" + me)).write_text(repr(begun))
     loads.join()
     if not (home / ("blind-" + me)).exists(): p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": dict({"name": "wait", "arguments": {}}, **{"_meta": {"sessionId": talk, "threadId": talk}} if kind == "codex" else {})}) + "\n"); p.stdin.flush()
     print("I am", me, flush=True)
