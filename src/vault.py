@@ -31,7 +31,7 @@ None yet.
 
 RULES = """## The vault
 
-`%s` in this folder holds this project's notes. If you don't know something about the project, look there before you search the internet: begin with `Start here.md`, open only the notes you need.
+`%s` in this folder holds this project's notes. Before searching online, check `Start here.md` and open only the notes you need.
 
 Before you hand over, write down what the next agent needs: a decision and why, how something works, what didn't work. One subject per note, short, listed in `Start here.md` as `[[name]]`. Correct a note rather than add a second. No passwords, keys or private details.
 

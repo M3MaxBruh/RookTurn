@@ -255,7 +255,10 @@ def find(folder, project, procs=None):
 
     # ---------- Autoupdate ----------
     def test_by_itself_and_at_the_next_opening(self):
-        p = self.start(); self.release("1.0.1", 101); self.looks("available"); self.do("auto", on=True); v = self.reaches("ready"); self.assertEqual((v["text"], v["auto"], v["can"]["install"]), ("Restart to update", True, True)); self.assertEqual([x for x in self.said() if "is ready" in x], ["RookTurn 1.0.1 is ready: Click Restart to update in the lower left corner when it suits you."])
+        p = self.start(); self.release("1.0.1", 101); self.looks("available"); self.do("auto", on=True); v = self.reaches("ready"); self.assertEqual((v["text"], v["auto"], v["can"]["install"]), ("Restart to update", True, True))
+        # The ready view is recorded before the alert, which follows a settings save.
+        self.assertTrue(until(lambda: any("is ready" in x for x in self.said()), 5), self.said())
+        self.assertEqual([x for x in self.said() if "is ready" in x], ["RookTurn 1.0.1 is ready: Click Restart to update in the lower left corner when it suits you."])
         self.assertEqual((self.here(), len(self.pids())), ("1.0.0", 1)); self.release("1.0.2", 102); self.looks("downloading", "ready"); self.assertEqual(self.reaches("ready")["new"], "1.0.2"); self.assertEqual([f.name for f in self.folder.glob("*.zip")], ["RookTurn-1.0.2.zip"])      # the newer one took its place
         # the board still runs, so somebody may be at work: it asks
         p.kill(); p.wait(); p = self.start(); self.reaches("ready"); self.assertEqual(self.here(), "1.0.0"); self.do("auto", on=False); self.assertEqual(self.reaches("available")["new"], "1.0.2"); self.do("auto", on=True); self.reaches("ready")
