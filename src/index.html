@@ -3740,12 +3740,12 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #phaseLine strong:last-child{flex:none;color:var(--accentUI)}
 #phaseLine .hold,.phaseTask [data-hold]{width:auto;padding:0 8px;white-space:nowrap;background:var(--cream);color:var(--amber)}
 .phaseMeter{display:flex;gap:4px;width:14%}
-.phaseMeter i{flex:1;height:7px;border-radius:4px;background:var(--line)}
+.phaseMeter i{flex:1;height:7px;border-radius:var(--radius-control);background:var(--line)}
 .phaseMeter .submitted{background:color-mix(in srgb,var(--accentUI) 55%,var(--surface))}
 .phaseMeter .accepted{background:var(--accentUI)}
 .parallel #clock{gap:8px}
 .parallel #clock .seat{flex:1 0 142px;min-width:0}
-.parallel #clock .face{min-height:0;gap:7px;padding:11px 12px;border-radius:13px;justify-content:center}
+.parallel #clock .face{min-height:0;gap:7px;padding:11px 12px;border-radius:var(--radius-card);justify-content:center}
 .parallel #clock .on .face{background:var(--tint);border-color:color-mix(in srgb,var(--accentUI) 34%,transparent)}
 .parallel #clock .face .row{gap:6px}
 .parallel #clock .face .avatar{width:23px;height:23px;margin:0}

@@ -38,7 +38,7 @@ If extra help would make a real difference, ask once with `ask_owner`. Say which
 - Only the director opens the board, and only when no work is left to give out.
 - Outside phases, if a member disappears, control returns to the director and that member's To Do is open again. It may be half done, so look before you go on.
 
-**Working side by side.** For independent work the director can use `start_phase`. Give each card its files, task and check. Combine work on the same file into one card. Only the director writes in the vault during a phase.
+**Working side by side.** For independent work the director can use `start_phase`. Give each card its files, task and check. Combine work on the same file into one card.
 
 Members work one card at a time. Use `start_todo`, change only the listed files and check your work. `finish_todo` submits the result and checks. Follow its instructions. If stuck, stop writing and use `done` with the reason. When a card needs the owner, finish your current card, then wait.
 
