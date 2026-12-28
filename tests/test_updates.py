@@ -273,7 +273,7 @@ def find(folder, project, procs=None):
 
     def test_a_slow_version_and_a_download_that_fails(self):
         # The clock is turned on by an hour below. Before midnight that would be the next day, with a look of its own first: for this app it is about noon.
-        self.env["TZ"] = "GMT%+03d00" % (12 - datetime.datetime.now(datetime.timezone.utc).hour)
+        self.env["TZ"] = "Etc/GMT%+d" % (datetime.datetime.now(datetime.timezone.utc).hour - 12)      # a zone that exists: Python stops at a made-up GMT-0100. In these names + is west
         # its board answers but its window has not said so: nothing is undone
         self.start(); self.release("1.0.1", 101, change=lambda a: (a / "Contents/Resources/mute").touch()); self.looks("available"); self.do("install"); self.assertTrue(self.runs(101)); time.sleep(8); self.assertEqual((self.here(), self.board()["build"], self.view()["state"], len(self.pids())), ("1.0.1", 101, "updated", 2)); self.do("dismiss")
         # with Autoupdate, one that cannot be loaded is tried again after an hour, and a bad one only a day later
