@@ -41,9 +41,9 @@ class Agent:
             assert self.cv.wait_for(lambda: i in self.got, timeout), "no answer"
             return self.got[i]
     def ask(self, method, params): return self.get(self.send(method, params))[1]
-    def start(self, name, **a): return self.send("tools/call", {"name": name, "arguments": a})
+    def start(self, name, /, **a): return self.send("tools/call", {"name": name, "arguments": a})
     def text(self, i, timeout=30): return self.get(i, timeout)[1]["result"]["content"][0]["text"]
-    def do(self, name, **a): return self.text(self.start(name, **a))
+    def do(self, name, /, **a): return self.text(self.start(name, **a))
     def pending(self, i): time.sleep(0.4); return i not in self.got
     def cancel(self, i):
         self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": i}}) + "\n"); self.p.stdin.flush()

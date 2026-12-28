@@ -15,7 +15,7 @@ if [[ -e .git && "$(git rev-parse --is-shallow-repository 2>/dev/null)" == false
 RELEASE=false; KINDS=($(uname -m)); [[ $1 == --release ]] && { RELEASE=true; KINDS=(arm64 x86_64) }
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist/.build
 sed -e "s|{{name}}|$NAME|g" -e "s|{{id}}|$ID|g" -e "s|{{version}}|$(about version)|g" -e "s|{{build}}|$BUILD|g" src/Info.plist > "$APP/Contents/Info.plist"
-cp src/{app.json,server.py,board_mcp.py,accounts.py,approvals.py,catalog.py,connections.py,grok_agent.py,hidden.py,keeper.py,local_agent.py,local_server.py,openrouter.py,permission_hook.py,screen.py,shell.py,terminals.py,updates.py,usage.py,vault.py,codex_notify.py,index.html,AGENTS.template.md,start.sh} "$APP/Contents/Resources/"
+cp src/{app.json,server.py,board_mcp.py,accounts.py,approvals.py,catalog.py,changes.py,claims.py,connections.py,grok_agent.py,hidden.py,keeper.py,local_agent.py,local_server.py,openrouter.py,permission_hook.py,phases.py,screen.py,shell.py,terminals.py,updates.py,usage.py,vault.py,codex_notify.py,index.html,AGENTS.template.md,start.sh} "$APP/Contents/Resources/"
 /usr/bin/plutil -replace build -integer $BUILD -r "$APP/Contents/Resources/app.json"
 $RELEASE && /usr/bin/plutil -replace release -bool true -r "$APP/Contents/Resources/app.json"
 [[ -f src/icon.icns ]] && cp src/icon.icns "$APP/Contents/Resources/"

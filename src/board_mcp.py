@@ -26,6 +26,7 @@ for handler in (urllib.request.HTTPHandler, urllib.request.HTTPDefaultErrorHandl
     web.add_handler(handler())
 
 NUM = {"type": "integer", "description": "The To Do number, without the #"}
+TEXT, NAMES = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
 WHO = {"type": "string", "description": "An agent id, as listed on the Team line, such as claude, codex-2 or local-1"}
 
 
@@ -66,6 +67,15 @@ TOOLS = [
          {"items": {"type": "array", "items": {"type": "string"}, "description": "Such as [\"Y1\", \"D2\"]"}}, ["items"]),
     tool("withdraw", "Take back a decision or To Do you gave the owner, or a report you asked for, that is no longer needed.",
          {"item": {"type": "string", "description": "Such as Y1, D2 or R3"}, "reason": {"type": "string"}}, ["item"]),
+    tool("start_phase", "Director only: several members work at once, on cards that don't depend on each other. No file on two cards. Then listens.",
+         {"name": TEXT, "cards": {"type": "array", "items": {"type": "object", "properties": {
+             "owner": TEXT, "title": TEXT, "number": {"type": "integer", "description": "An open To Do, instead of title"}, "task": TEXT,
+             "files": dict(NAMES, description="All it may change. Folders end with /. Empty: only read"),
+             "check": {"type": "string", "description": "What shows it is right"}}, "required": ["files", "check"]}}}, ["cards", "name"]),
+    tool("check_cards", "Director only: your verdict on cards you checked.",
+         {"cards": {"type": "array", "items": {"type": "object", "properties": {
+             "number": {"type": "integer"}, "verdict": {"enum": ["accept", "return", "drop"]}, "note": {"type": "string", "description": "What you checked, what to fix, or why dropped"},
+             "owner": {"type": "string", "description": "Return it to someone else"}, "files": NAMES}, "required": ["number", "verdict", "note"]}}}, ["cards"]),
 ]
 
 out_lock = threading.Lock()

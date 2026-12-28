@@ -2,6 +2,10 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.12.0
+
+- **Several agents can work at the same time.** In a team, the director hands out work in phases and checks all of it before the next phase begins.
+
 ## 0.11.0
 
 - **Start a project with one agent.** It can ask you for help if it needs another agent. You decide whether to add one.

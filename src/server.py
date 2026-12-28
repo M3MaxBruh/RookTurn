@@ -28,6 +28,7 @@ import accounts  # noqa: E402
 import approvals  # noqa: E402
 import catalog  # noqa: E402
 import openrouter  # noqa: E402
+import phases  # noqa: E402
 import usage  # noqa: E402
 import connections  # noqa: E402
 import hidden  # noqa: E402
@@ -102,7 +103,7 @@ NO_TOOLS = " If you don't have the board tools, say so and stop; don't reach the
 NOT_A_TOOL = "The board takes calls only from its own tools, not from a command. Don't try another way. If you don't have the board tools, say so in one sentence and stop; the owner sees it and can help."
 TOLD = "which you were told (status with show [\"%s\"] repeats it)"
 NEEDS = {"done": "message", "add_todos": "items", "start_todo": "number", "finish_todo": "number", "edit_todo": "number", "tell_owner": "message", "ask_owner": "question", "give_owner_todo": "title",
-         "acknowledge": "items", "ask_members": "tasks", "report": "report", "withdraw": "item"}      # what each board tool cannot do without
+         "acknowledge": "items", "ask_members": "tasks", "report": "report", "withdraw": "item", "start_phase": "cards", "check_cards": "cards"}      # what each board tool cannot do without
 LOADS_RULES = ("claude", "codex", "gemini", "openrouter")      # their tools put AGENTS.md into the conversation by themselves, as their makers' documents say
 VERSION_TEXT = "\n\nVersion of this file: %s"
 VERSION_LINE = re.compile(r"^Version of this file: ([0-9a-f]{8})$", re.M)
@@ -126,7 +127,7 @@ class BoardError(Exception):
 
 
 # The longest text the board takes, in characters. Longer text is refused, never cut, so nothing is lost without a word.
-LIMITS = {"message": 4000, "task": 4000, "report": 8000, "title": 300, "question": 600, "context": 2000, "details": 3000, "result": 2000}
+LIMITS = {"message": 4000, "task": 4000, "report": 8000, "title": 300, "question": 600, "context": 2000, "details": 3000, "result": 2000, "name": 60, "card's task": 1500, "check": 600, "note": 1000}
 
 
 def fits(text, what):
@@ -134,7 +135,7 @@ def fits(text, what):
     text = str(text or "").strip()
     if len(text) > LIMITS[what]:
         raise BoardError("That %s is too long: %s characters, and the limit is %s. Nothing was saved or sent. Shorten it and try again%s." % (
-            what, format(len(text), ","), format(LIMITS[what], ","), ", or put the details in a file in the project folder and name the file" if what in ("message", "task", "report", "context", "details") else ""))
+            what, format(len(text), ","), format(LIMITS[what], ","), ", or put the details in a file in the project folder and name the file" if what in ("message", "task", "report", "context", "details", "card's task") else ""))
     return text
 
 
@@ -188,7 +189,7 @@ CREATE TABLE IF NOT EXISTS looks(
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS connections(
   seq INTEGER PRIMARY KEY, id TEXT UNIQUE, type TEXT, name TEXT, url TEXT, key_source TEXT, key_origin TEXT, consent TEXT);
-"""
+""" + phases.SCHEMA
 
 
 class Board:
@@ -198,9 +199,11 @@ class Board:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self.add_columns()
+        self.phases = phases.Phases(self, BoardError, fits)
         for p in self.q("SELECT id FROM projects WHERE archived=0"):
             self.tidy_names(p["id"])
         self.db.execute("UPDATE projects SET since=NULL")
+        self.db.execute("UPDATE cards SET since=NULL")
         for p in self.q("SELECT id FROM projects WHERE refresh=1"):      # nothing opens by itself when the app starts
             self.db.execute("UPDATE projects SET refresh=0 WHERE id=?", (p["id"],))
             self.say(p["id"], "system", "The app was closed before all agents had started again, so work is paused. Resume work to open them.")
@@ -386,7 +389,7 @@ class Board:
             "reminded": {}, "told_of": set(), "typed": "", "typed_at": 0.0, "knocked": -1, "moves": (0.0, 0.0), "launched": 0.0, "met": False, "down": "", "lost": 0.0, "activity": "", "looks": {}, "collecting": 0,
             "closing": False, "now": False, "kept": "", "kept_at": 0.0, "kept_from": 0.0, "tries": 0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
             "failed": "", "reached": False, "tools": 0.0, "first": False, "again": 0.0, "blind": False, "told": False,      # tools: when its program fetched the board's tools. first: its first turn is still to come. again: since when it waits for a second one. blind: it works without the tools
-            "resuming": "", "pick_up": False,
+            "resuming": "", "pick_up": False, "stuck_told": set(), "gave_up": False,      # for one that directs a phase: the stuck cards it was told of, and a local model that could not check the cards
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
     def forget(self, pid, agent):
@@ -463,7 +466,7 @@ class Board:
 
     def start_clock(self, pid):
         p = self.project(pid)
-        if p["turn"] != "open" and not p["since"] and self.connected(pid, p["turn"]) and not self.is_stopped(p):
+        if p["turn"] != "open" and not p["since"] and self.connected(pid, p["turn"]) and not self.is_stopped(p) and not (self.facts(pid, p["turn"])["waiting"] and self.phases.on(pid)):
             self.run("UPDATE projects SET since=? WHERE id=?", time.time(), pid)
 
     def set_turn(self, p, turn, opened_by=None):
@@ -505,6 +508,8 @@ class Board:
             raise BoardError("STOP WORK is on. Do not start anything new.")
         if p["phase"] == "planning":
             raise BoardError("Wait until planning is finished.")
+        if self.phases.on(pid):
+            raise BoardError("Phase %d is running, and its members are at work. Call wait." % self.phases.on(pid)["num"])
         if d and d != agent:
             raise BoardError("Only the director asks members to look into things. Suggest it in your done message.")
         if not isinstance(tasks, list) or not tasks:
@@ -586,6 +591,9 @@ class Board:
         f = self.facts(p["id"], agent)
         if p["stop"]:
             return "stop" if self.unheard(p, agent) and self.todos(p["id"], agent, "doing") else None      # one with nothing in progress is closed without being woken, which would cost a whole request
+        batch = self.phases.on(p["id"])
+        if batch:
+            return self.phases.wakes(p, batch, agent)
         if p["turn"] == agent:
             return "turn"
         if self.look_for(p["id"], agent):
@@ -618,9 +626,9 @@ class Board:
             f["waiting"] += 1
             f["needs"] = ""
             f["nudges"] = 0
-            cancels = f["cancels"]
+            cancels, woke = f["cancels"], False
             p = self.project(pid)
-            if self.is_stopped(p):
+            if self.is_stopped(p) or p["turn"] == agent and self.phases.on(pid) and not self.wake_reason(p, agent):      # a director whose phase runs only listens
                 self.settle(p)
             self.changed()
             try:
@@ -642,6 +650,9 @@ class Board:
                                 self.close_look(look, "It gave no report.")
                                 continue
                             self.run("UPDATE looks SET started=COALESCE(started,?) WHERE id=?", time.time(), look["id"])
+                        if why == "card" and not self.phases.came_back(pid, agent):
+                            continue
+                        woke = True
                         if self.member(pid, agent)["kind"] == "local":      # it starts every turn without a memory
                             self.forget(pid, agent)
                         return self.brief(pid, agent, why)
@@ -653,7 +664,7 @@ class Board:
                 f["waiting"] -= 1
                 f["last_call"] = time.time()
                 p = self.one("SELECT * FROM projects WHERE id=? AND archived=0", pid)
-                if p and p["turn"] == agent:
+                if p and p["turn"] == agent and (woke or not self.phases.on(pid)):
                     self.start_clock(pid)
                 self.changed()
 
@@ -705,7 +716,10 @@ class Board:
         if es:
             out.append("The owner's To Dos: " + "; ".join("Y%d %s (from %s, %s)" % (x["num"], x["title"], self.name(pid, x["asker"]),
                        answered("Y%d" % x["num"], x, x["result"], "completed") if x["finished"] else "not done yet") for x in es))
-        # Answers that were acknowledged before this agent got the To Do that rests on them. It may have only the beginning, or nothing.
+        return out + self.rests_on(pid, agent, knows)
+
+    def rests_on(self, pid, agent, knows):
+        """Answers that were acknowledged before this agent got the To Do that rests on them. It may have only the beginning, or nothing."""
         jobs, rest = self.todos(pid, agent, "open", "doing", "blocked"), []
         for letter, table, what, res in (("D", "decisions", "question", "answer"), ("Y", "errands", "title", "result")):
             for x in self.q("SELECT * FROM %s WHERE project=? AND acked IS NOT NULL ORDER BY num" % table, pid):
@@ -713,7 +727,7 @@ class Board:
                 if x[res] and (key, x[res]) not in knows and any(t["id"] == x["todo"] or re.search(r"\b%s\b" % key, t["title"]) for t in jobs):
                     knows.add((key, x[res]))
                     rest.append("%s %s The owner's answer: %s" % (key, x[what], x[res]))
-        return out + (["Your To Dos rest on this: " + "; ".join(rest)] if rest else [])
+        return ["Your To Dos rest on this: " + "; ".join(rest)] if rest else []
 
     @staticmethod
     def as_message(key, row):
@@ -839,10 +853,14 @@ class Board:
         """What to do now. full: the whole board, for an agent that asked to see it. knows: the owner's answers that need no repeating."""
         p, d = self.project(pid), self.director(pid)
         knows = self.facts(pid, agent)["knows"] if knows is None else knows
-        lines = []
+        lines, batch = [], self.phases.on(pid)
         if p["stop"]:
             self.facts(pid, agent)["stop_seen"] = p["stop_epoch"]
             lines.append(self.stop_line(pid, agent))
+            if batch and self.phases.works(pid, agent):
+                lines.append(self.phases.head(p, batch, agent))
+        elif batch:
+            lines.append(self.phases.head(p, batch, agent))
         elif p["phase"] == "planning":
             pair = self.planners(p)
             if p["turn"] == agent:
@@ -881,9 +899,13 @@ class Board:
         mail = self.drain(pid, agent)
         self.learn(pid, agent, mail, knows)
         if self.owed(pid, agent):
-            lines.insert(0, self.owed_line(pid, agent) + ("" if p["turn"] == agent or self.look_for(pid, agent) else " Then call wait again.") + "\n")
+            lines.insert(0, self.owed_line(pid, agent) + ("" if self.at_work(p, agent) or self.look_for(pid, agent) else " Then call wait again.") + "\n")
         if mail:
             lines += ["", "New for you:"] + ["- " + m for m in mail]
+        if batch and not full:      # a worker hears of its own card only, and the director what it has to check
+            more = self.owner_lines(pid, agent, knows, full) if agent == d else self.rests_on(pid, agent, knows)
+            more = ([self.team_line(pid, agent)] if agent == d and self.phases.unsettled(batch) else []) + more + [x for x in (self.ack_line(pid, agent, knows),) if x]
+            return "\n".join(lines + ([""] + more if more else []))
         short = bool(d) and d != agent and not full      # the director hands out the work, so a member needs only its own
         lines += ["", self.team_line(pid, agent, short), "Your To Dos: " + self.listing(pid, agent)]
         if short:
@@ -914,6 +936,10 @@ class Board:
         return "\n\n".join(out)
 
     # ---------- agent tools ----------
+    def at_work(self, p, agent):
+        """Whether it may change something: it has control, or is on a card of a phase."""
+        return p["turn"] == agent or self.phases.works(p["id"], agent)
+
     def need_control(self, p, agent):
         if p["turn"] == agent:
             return
@@ -1046,7 +1072,7 @@ class Board:
                 out.append("What the owner decided and did:\n" + "\n".join("%s %s: %s" % (a, line(b), line(c)) for a, b, c in rows))
             elif re.fullmatch(r"#?\d+", k):
                 t = self.todo(pid, int(k.lstrip("#")))
-                out.append("#%d %s (%s, %s)%s" % (t["num"], t["title"], self.name(pid, t["owner"]), t["status"], ": " + t["note"] if t["note"] else ""))
+                out.append("#%d %s (%s, %s)%s" % (t["num"], t["title"], self.name(pid, t["owner"]), t["status"], ": " + t["note"] if t["note"] else "") + self.phases.in_full(t))
             elif re.fullmatch(r"D\d+", k):
                 x = self.item(pid, k)[2]
                 out.append("%s %s\n%sOptions: %s\nAnswer: %s" % (k, x["question"], x["context"] + "\n" if x["context"] else "", ", ".join(json.loads(x["options"] or "[]")) or "none", x["answer"] or "not decided yet"))
@@ -1114,7 +1140,7 @@ class Board:
         more = [m for m in rows if clip_line(m["body"]) != " ".join(m["body"].split())]
         return "ANSWER THE OWNER FIRST: They wait for your answer to %s. Give it with tell_owner now, before you go on, even if it is one line.%s%s" % (
             self.quoted(rows), " status with show %s repeats it in full." % json.dumps(["M%d" % m["id"] for m in more]) if more else "",
-            "" if self.project(pid)["turn"] == agent else " You do not have control: read what you need for it, but change no files and no To Dos.")
+            "" if self.at_work(self.project(pid), agent) else " You do not have control: read what you need for it, but change no files and no To Dos.")
 
     def take_notes(self, pid, agent):
         """What the owner wrote to an agent that is in the middle of its work, and that it has not been given yet. Empty: nothing."""
@@ -1126,7 +1152,7 @@ class Board:
         self.has_seen(r["message"] for r in rows)
         self.learn(pid, agent, [r["body"] for r in rows], self.facts(pid, agent)["knows"])
         self.changed()
-        return "\n\n".join(["New on the board, from the owner while you work:"] + [clip(r["body"], LIMITS["message"], "M%d" % r["message"]) for r in rows] + [self.owed_line(pid, agent) + " Then go on with what you were doing%s." % (", unless they ask for something else" if self.project(pid)["turn"] == agent else "")])
+        return "\n\n".join(["New on the board, from the owner while you work:"] + [clip(r["body"], LIMITS["message"], "M%d" % r["message"]) for r in rows] + [self.owed_line(pid, agent) + " Then go on with what you were doing%s." % (", unless they ask for something else" if self.at_work(self.project(pid), agent) else "")])
 
     def stop_line(self, pid, agent):
         """What an agent hears while work is paused."""
@@ -1225,6 +1251,8 @@ class Board:
             raise BoardError("STOP WORK is on. Do not start anything new. Call wait to stand by.")
         if p["phase"] == "planning":
             raise BoardError("Planning is not finished. Each of you sends %d planning messages before work starts." % PLAN_TURNS)
+        if self.phases.on(pid):
+            return self.phases.begin(pid, agent, self.phases.on(pid), num)
         self.need_control(p, agent)
         if t["owner"] != agent:
             raise BoardError("#%d is %s's To Do. If you agreed to take it, change its owner with edit_todo first." % (num, self.name(pid, t["owner"])))
@@ -1241,6 +1269,9 @@ class Board:
 
     def finish_todo(self, pid, agent, num, note=""):
         t = self.todo(pid, num)
+        batch, card = self.phases.card(pid, num)
+        if card:
+            return self.phases.submit(pid, agent, batch, card, note)
         if t["owner"] != agent:
             raise BoardError("#%d is %s's To Do." % (num, self.name(pid, t["owner"])))
         if t["status"] != "doing":
@@ -1255,6 +1286,9 @@ class Board:
         t = self.todo(pid, num)
         if by == "owner" and t["status"] not in ("open", "blocked"):      # their window may be a moment behind
             raise BoardError("#%d is %s now, so it was not changed." % (num, {"doing": "in progress", "done": "finished"}.get(t["status"], "off the board")))
+        batch, card = self.phases.card(pid, num)
+        if card and (owner or status):
+            raise BoardError("#%d is part of phase %d. %s" % (num, batch["num"], "Write to %s if it should change." % self.name(pid, self.director(pid)) if by == "owner" else "The director changes it with check_cards."))
         title = fits(title, "title")
         if title:
             self.run("UPDATE todos SET title=? WHERE id=?", title, t["id"])
@@ -1302,31 +1336,38 @@ class Board:
         options = [str(o).strip() for o in (options or []) if str(o).strip()][:6]
         tid = None
         if todo:
-            tid = self.block(pid, todo)
+            tid = self.block(pid, todo, agent)
         num = (self.one("SELECT MAX(num) n FROM decisions WHERE project=?", pid)["n"] or 0) + 1
         self.run("INSERT INTO decisions(project,num,asker,question,context,options,todo,created) VALUES(?,?,?,?,?,?,?,?)",
                  pid, num, agent, question, context, json.dumps(options), tid, time.time())
         self.changed()
         notify("%s needs a decision" % self.name(pid, agent), "%s: %s" % (p["name"], question), pid)
+        if self.phases.on(pid):
+            return "D%d is in the owner's Required Decision column. %s" % (num, "The phase waits for the answer. Stop work on #%s and call wait." % todo if todo else "Go on, and call wait when nothing is left; the answer reaches you through the board.")
         return "D%d is in the owner's Required Decision column. Carry on with other To Dos; their answer reaches you through the board. If nothing else is left, hand over with done or open_board." % num
 
-    def block(self, pid, num):
+    def block(self, pid, num, agent):
         t = self.todo(pid, num)
         if t["status"] in ("done", "dropped"):
             raise BoardError("#%d is already finished, so it cannot wait on the owner. Leave todo_number out." % num)
+        self.phases.asked(pid, agent, num)
         self.run("UPDATE todos SET status='blocked' WHERE id=?", t["id"])
+        if self.phases.on(pid):
+            self.phases.tick(self.phases.on(pid))
         return t["id"]
 
     def give_owner_todo(self, pid, agent, title, details="", todo=None):
         p, title, details = self.project(pid), fits(title, "title"), fits(details, "details")
         if not title:
             raise BoardError("Write what the owner needs to do.")
-        tid = self.block(pid, todo) if todo else None
+        tid = self.block(pid, todo, agent) if todo else None
         num = (self.one("SELECT MAX(num) n FROM errands WHERE project=?", pid)["n"] or 0) + 1
         self.run("INSERT INTO errands(project,num,asker,title,details,todo,created) VALUES(?,?,?,?,?,?,?)",
                  pid, num, agent, title, details, tid, time.time())
         self.changed()
         notify("%s has a To Do for you" % self.name(pid, agent), "%s: %s" % (p["name"], title), pid)
+        if self.phases.on(pid):
+            return "Y%d is in the owner's My To Do column. %s" % (num, "The phase waits until they have done it. Stop work on #%s and call wait." % todo if todo else "Go on, and call wait when nothing is left; you will hear when they complete it.")
         return "Y%d is in the owner's My To Do column. Carry on with other To Dos; you will see it here when they complete it." % num
 
     def ready_to_hand_over(self, pid, agent):
@@ -1345,6 +1386,8 @@ class Board:
 
     def done(self, pid, agent, message, first_control=None, to=None):
         p, d = self.project(pid), self.director(pid)
+        if self.phases.on(pid):
+            return self.phases.hand_back(pid, agent, self.phases.on(pid), message)
         self.need_control(p, agent)
         if self.solo(pid):
             raise BoardError("You work alone, so use tell_owner for news, continue with your next To Do or call open_board when finished.")
@@ -1414,6 +1457,8 @@ class Board:
             raise BoardError("The board cannot be opened during planning. Call done with your planning message.")
         if d and d != agent:
             raise BoardError("%s directs this team. Hand back with done, and say what you did." % self.name(pid, d))
+        if self.phases.on(pid):
+            raise BoardError("Phase %d is running, so the board stays closed. Call wait." % self.phases.on(pid)["num"])
         self.need_answers(pid, agent)
         self.need_acks(pid, agent)
         self.ready_to_hand_over(pid, agent)
@@ -1454,6 +1499,8 @@ class Board:
 
     def rescue(self):
         """Take control back from an agent that has been gone for a while, so the others are not stuck."""
+        for p in self.q("SELECT * FROM projects WHERE archived=0 AND id IN (SELECT project FROM batches WHERE finished IS NULL)"):
+            self.phases.watch(p, RETURN_AFTER)
         for p in self.q("SELECT * FROM projects WHERE archived=0 AND phase='working' AND stop=0"):
             pid, who = p["id"], p["turn"]
             for a in self.ids(pid):
@@ -1506,6 +1553,12 @@ class Board:
             text = self.acknowledge(pid, agent, a.get("items"))
         elif tool == "ask_members":
             text = self.ask_members(pid, agent, a.get("tasks"))
+        elif tool == "start_phase":
+            return {"text": self.phases.start(pid, agent, a.get("name"), a.get("cards")), "wait": True}
+        elif tool == "check_cards":
+            text, listens = self.phases.check(pid, agent, a.get("cards"))
+            if listens:
+                return {"text": text, "wait": True}
         elif tool == "report":
             return {"text": self.report(pid, agent, a.get("report")), "wait": True}
         elif tool == "withdraw":
@@ -1523,6 +1576,8 @@ class Board:
             raise BoardError("Control follows the planning order until planning is finished.")
         if p["turn"] == to:
             return
+        if self.phases.on(pid):
+            raise BoardError(self.in_phase(pid))
         if to != "open" and self.director(pid) and self.reachable(pid, to):
             raise BoardError(self.reachable(pid, to))
         if p["turn"] != "open":
@@ -1532,6 +1587,11 @@ class Board:
         self.set_turn(p, to, None)
         self.say(pid, "system", "The owner opened the board." if to == "open" else "The owner gave %s control." % self.name(pid, to))
         self.changed()
+
+    def in_phase(self, pid):
+        """Why control stays where it is, or None."""
+        batch = self.phases.on(pid)
+        return "Phase %d is running. %s has control until all its cards are checked." % (batch["num"], self.name(pid, self.director(pid))) if batch else None
 
     def stop_work(self, pid, on, said=None):
         p = self.project(pid)
@@ -1711,6 +1771,7 @@ class Board:
         num = self.say(pid, "owner", body, "all" if everyone else who, "note")
         self.run("UPDATE messages SET asks=? WHERE id=?", who, num)
         for t in targets:
+            self.facts(pid, t)["gave_up"] = False
             self.post(pid, t, "%s: %s" % (self.name(pid, "owner"), body) + ("" if t == who else " (To everyone. %s answers it.)" % self.name(pid, who)), message=num if t == who else None)
         if not everyone:
             self.tell_director(pid, who, "The owner to %s: %s" % (self.name(pid, who), body))
@@ -1762,6 +1823,7 @@ class Board:
         f["seen"], f["launched"], f["met"], f["reached"], f["failed"] = time.time(), 0.0, True, True, ""
         if not was:
             self.forget(pid, agent)
+            f["stuck_told"].clear()
             if self.director(pid) and self.todos(pid, agent, "open"):
                 self.ring_open_board(pid)       # its work can be given out again
             self.start_clock(pid)
@@ -1864,6 +1926,7 @@ class Board:
                 self.run("UPDATE inbox SET delivered=0 WHERE id=?", i)
                 self.run("UPDATE messages SET seen=NULL WHERE answered IS NULL AND id=(SELECT message FROM inbox WHERE id=?)", i)
             f["told_of"].clear()
+            f["stuck_told"].clear()
             f["epoch_seen"] = f["stop_seen"] = f["knocked"] = -1
             self.forget(pid, agent)
         self.changed()
@@ -1896,6 +1959,8 @@ class Board:
             return "The owner has paused this project. Finish #%d, call finish_todo, then call the board tool wait. %s" % (doing[0]["num"], self.closes(pid)) if doing else "Call the board tool wait now."
         if look:
             return "You were asked to look into something and have not reported yet. Finish looking, then call the board tool report."
+        if self.phases.on(pid):
+            return self.phases.reminder(p, self.phases.on(pid), agent)
         if p["turn"] == agent:
             if self.solo(pid):
                 return "You work alone. Continue your To Dos or call open_board when finished."
@@ -1976,10 +2041,12 @@ class Board:
             raise BoardError("That makes %d agents, so choose who directs them." % (len(team) + 1))
         if boss and boss != "new":
             boss = self.member(pid, boss)["id"]
+            self.phases.may_direct(pid, boss)
         aid = self.enroll(pid, c)
         if self.rules() and self.member(pid, aid)["kind"] != "local":      # AGENTS.md may be from before they were written
             self.post(pid, aid, self.rules_line().strip(), wakes=False)
         self.appoint(pid, aid if boss == "new" else boss or before)
+        self.phases.follow(pid)
         self.replan(p)
         text = "The owner added %s." % self.name(pid, aid)
         if len(team) == 1:
@@ -1994,7 +2061,9 @@ class Board:
         if not before:
             raise BoardError("Two agents work as a pair, without a director.")
         if agent != before:
+            self.phases.may_direct(pid, agent)
             self.appoint(pid, agent)
+            self.phases.follow(pid)
             self.replan(p)
             self.team_changed(pid, "The owner changed the director.", before)
 
@@ -2026,6 +2095,9 @@ class Board:
         busy = self.todos(pid, agent, "doing")
         if busy and self.connected(pid, agent):
             return "%s is on #%d. Wait for it to finish, or pause work." % (self.name(pid, agent), busy[0]["num"])
+        other = [a for a in self.ids(pid) if a != agent and self.connected(pid, a) and self.phases.works(pid, a)]
+        if other and len(self.ids(pid)) == 3:      # a pair has no phases, and two would be at work without one
+            return "%s is still on a card, and a phase needs three agents. Wait for it to finish, or pause work." % self.name(pid, other[0])
         return None
 
     def remove_agent(self, pid, agent, director=None):
@@ -2037,11 +2109,15 @@ class Board:
         boss = self.member(pid, director)["id"] if director else before if before != agent else None
         if len(left) > 2 and boss not in left:
             raise BoardError("%s directs this team. Choose who directs it next." % name)
+        if boss and len(left) > 2:
+            self.phases.may_direct(pid, boss)
         if p["turn"] == agent:
             self.settle(p)
         self.appoint(pid, boss if len(left) > 2 else None)
         self.run("UPDATE agents SET removed=?, conversation=NULL WHERE project=? AND id=?", time.time(), pid, agent)
-        to, moved = self.lead(pid), self.todos(pid, agent, "open", "doing", "blocked")
+        to, cards = self.lead(pid), self.phases.left(pid, agent, name)
+        moved = [t for t in self.todos(pid, agent, "open", "doing", "blocked") if t["num"] not in cards]
+        self.phases.follow(pid)
         self.run("UPDATE todos SET owner=?, status=CASE status WHEN 'doing' THEN 'open' ELSE status END WHERE project=? AND owner=? AND status IN ('open','doing','blocked')", to, pid, agent)
         self.run("UPDATE looks SET asker=? WHERE project=? AND asker=? AND finished IS NULL AND agent!=?", to, pid, agent, to)
         self.close_looks(pid, "It was removed.", agent)
@@ -2061,7 +2137,8 @@ class Board:
         elif p["turn"] == agent:
             self.set_turn(p, to)
         self.live.pop((pid, agent), None)
-        self.team_changed(pid, "The owner removed %s.%s" % (name, " Its unfinished To Dos went to %s: %s." % (self.name(pid, to), ", ".join("#%d" % t["num"] for t in moved)) if moved else "") + self.tidy_names(pid), before)
+        ended = self.phases.end(pid, to) if len(left) == 2 else " %s decides who gets %s." % (self.name(pid, to), ", ".join("#%d" % n for n in cards)) if cards else ""
+        self.team_changed(pid, "The owner removed %s.%s" % (name, ended + " Its unfinished To Dos went to %s: %s." % (self.name(pid, to), ", ".join("#%d" % t["num"] for t in moved)) if moved else ended) + self.tidy_names(pid), before)
 
     # ---------- what the window shows ----------
     def badge(self):
@@ -2153,15 +2230,18 @@ class Board:
     def runs_hidden(self, pid, agent):
         return bool(self.hidden and self.hidden.link(pid, agent))
 
-    def agent_view(self, p, a, d, now):
+    def agent_view(self, p, a, d, now, cards=()):
         pid, aid = p["id"], a["id"]
         f, (state, detail), doing = self.facts(pid, aid), self.mood(pid, a), self.todos(pid, aid, "doing")
         why = {}
         holder = self.todos(pid, p["turn"], "doing") if p["turn"] != "open" else []
+        card = next((c for c in cards if c["owner"] == aid and c["since"]), None)      # during a phase each worker has a clock of its own
         if p["phase"] == "planning":
             why["give_control"] = "Control follows the planning order until planning is finished."
         elif p["turn"] == aid:
             why["give_control"] = "%s already has control." % a["label"]
+        elif cards:
+            why["give_control"] = self.in_phase(pid)
         elif holder:
             why["give_control"] = "%s is in the middle of #%d." % (self.name(pid, p["turn"]), holder[0]["num"])
         elif d and self.reachable(pid, aid):
@@ -2187,13 +2267,15 @@ class Board:
             why["direct"] = "One agent works alone, without a director."
         elif not d or d == aid:
             why["direct"] = "%s already directs this team." % a["label"] if d else "Two agents work as a pair, without a director."
-        running = bool(p["since"] and p["turn"] == aid)
+        elif cards and self.phases.unfinished(pid, aid):
+            why["direct"] = "It still has a card in this phase."
+        running, since = bool(card or p["since"] and p["turn"] == aid), card["since"] if card else p["since"]
         return {"id": aid, "label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "model": a["model"],
                 "model_label": self.catalog.describe(a)["model"], "effort": a["effort"], "effort_label": catalog.effort_name(a["effort"]),
                 "role": "solo" if solo else "peer" if not d else "director" if d == aid else "member", "state": state, "detail": detail,
                 "activity": f["activity"] if state in ("working", "looking") else "", "attention": state in ("approve", "trust", "idle", "failed"), "hidden": a["kind"] != "local" and not self.window_of(a), "shown": bool(link and link.shown),
                 "pause": dict(zip(("state", "text"), self.pausing(p, a)[:2])) if p["stop"] else None,
-                "doing": doing[0]["num"] if doing else None, "owes": [m["id"] for m in self.owed(pid, aid)], "clock": a["clock"] + (now - p["since"] if running else 0), "running": running,
+                "doing": doing[0]["num"] if doing else None, "owes": [m["id"] for m in self.owed(pid, aid)], "clock": a["clock"] + (now - since if running else 0), "running": running,
                 "quiet": int(now - f["last_call"]) if state in ("approve", "idle", "working", "looking") and f["last_call"] else 0,
                 "plans": self.plan_count(pid, aid), "pick": a["pick"], "usage": self.usage_of(a),
                 "can": {k: k not in why for k in ("give_control", "remove", "reopen", "pick_up", "direct", "show", "use_window")}, "why": why}
@@ -2212,12 +2294,16 @@ class Board:
         for p in self.q("SELECT * FROM projects WHERE archived=0 ORDER BY id DESC"):
             pid, d = p["id"], self.director(p["id"])
             team = self.team(pid)
-            agents = {a["id"]: self.agent_view(p, a, d, now) for a in team}
+            batch = self.phases.on(pid)
+            batch = self.phases.view(p, batch) if batch else None
+            agents = {a["id"]: self.agent_view(p, a, d, now, batch["cards"] if batch else ()) for a in team}
             why = {}
             if p["phase"] == "planning":
                 why["open_board"] = "Control follows the planning order until planning is finished."
             elif p["turn"] == "open":
                 why["open_board"] = "The board is already open."
+            elif batch:
+                why["open_board"] = self.in_phase(pid)
             elif agents[p["turn"]]["doing"]:
                 why["open_board"] = "%s is in the middle of #%d." % (agents[p["turn"]]["label"], agents[p["turn"]]["doing"])
             if pid in self.closing:
@@ -2253,6 +2339,8 @@ class Board:
                         "looks": [{k: x[k] for k in ("num", "asker", "agent", "task", "created", "started")} for x in self.looks(pid)],
                         "todos": todos, "decisions": decisions, "errands": errands, "approvals": waiting, "settled": settled,
                         "messages": [self.message_view(m) for m in self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)]})
+            if batch:
+                out[-1]["batch"] = batch
         return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "update": self.updates.view(), "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
                 "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "openrouter": self.router.snapshot() if self.router else None, "usage": self.usage.snapshot() if self.usage else {"on": False, "sources": {}}, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
 

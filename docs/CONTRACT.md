@@ -553,6 +553,7 @@ director also gets the model, effort and size of every member, and the team's or
 - `looks[]`: questions that are out now: `num`, `asker`, `agent`, `task`, `created`, `started`. Show them as
   R1, R2 and so on. Each leaves the list when its report is in. Several agents can be `looking` at once,
   but still only `turn` has control. Only agents can ask; the owner has no action for it.
+- `batch`: only there while a phase runs. See Phases.
 - `decisions[]`, shown as D1, D2 and so on: `num`, `asker`, `question`, `context`, `options[]`, `todo`, `answer`, `answered`.
 - `errands[]`, shown as Y1, Y2 and so on: `num`, `asker`, `title`, `details`, `todo`, `result`, `finished`.
 - `messages[]`: `id`, `sender`, `recipient`, `body`, `kind` (`plan`, `work`, `note`, `system`, `ask`,
@@ -563,6 +564,36 @@ director also gets the model, effort and size of every member, and the team's or
 
   `by` is the agent that has to answer. `state` is `waiting` (it has not had it yet), `read`, `answered`, or `none`: it went on without an answer, after three reminders. `message` is the id of its answer, of kind `tell`.
   Older messages have no `reply`.
+
+### Phases
+
+In a team several members can work at the same time, in phases. The director hands out all cards of a phase at once with the board tool `start_phase` and gives its verdict on each with `check_cards`.
+A phase is over when every card is accepted or dropped. Only then can the next one begin. One agent and a pair have no phases. The code is in `src/phases.py`.
+
+    "batch": {"number": 2, "name": "Offline", "stage": "working", "waiting": ["D4"], "outside": [], "incomplete": false,
+              "cards": [{"number": 12, "owner": "codex", "state": "running", "seconds": 40, "since": 1782300000.0, "attempt": 1, "reason": ""}]}
+
+- `stage`: `working`, `revising` (at least one returned card is out again) or `review` (all cards are in or stuck, and the director decides).
+- `waiting`: the owner's items that hold the phase. Members finish the card they are on, then nothing new begins until all are answered.
+- `cards[]`: `number` is the To Do's `num`; its title and result are in `todos[]`. `state`:
+
+  | state | meaning | the To Do's `status` |
+  | --- | --- | --- |
+  | `queued` | not begun | `open` |
+  | `running` | its member is on it | `doing` |
+  | `blocked` | waits for the owner | `blocked` |
+  | `stuck` | its member said so, is gone, was removed or is at its limit. `reason` says which | `open` |
+  | `submitted` | handed in, not checked yet. The result is in the To Do's `note` | `open` |
+  | `returned` | to be done again. It goes out when the director has decided on every card | `open` |
+  | `accepted`, `dropped` | decided | `done`; dropped ones leave `todos[]` |
+
+- `reason`: why it is stuck, was returned or was dropped. `attempt`: 1, and one more each time it goes out again.
+- `seconds` is the time worked so far without the part that runs now. `since` is when that part began, or `null` while the clock stands. The clock on the page is `seconds` plus the time since `since`.
+- `outside`: up to 30 files that changed but are on no card, and then perhaps `and 12 more`. A deleted one ends with ` (deleted)`. Known once the director reviews. `incomplete`: the folder could not be compared. Neither says who changed a file.
+
+During a phase `turn` is the director. Several agents can have `running: true`, each with its own `clock` and `doing`. The director's clock runs only while it checks or answers.
+`can.give_control`, `can.open_board` and, for one with an unfinished card, `can.direct` are false, with the reason in `why`. The owner can rename a card's To Do, but not move or drop it. A To Do the owner adds waits for the next phase.
+Going back to a version without phases is possible: it shows a director in control and members with open To Dos. Do it between two phases, because that version lets no one check what was handed in.
 
 ## What the page can send
 
