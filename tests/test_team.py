@@ -62,6 +62,27 @@ class Team(B.Flow):
         self.assertEqual([a["label"] for a in s["agents"].values()], ["Example 35B", "Codex", "Example 35B 2"])
         s = self.new("claude", "codex", "omlx", connect=False, boss=2); self.assertEqual((s["director"], s["planners"], s["turn"]), ("local-1", ["local-1", "claude"], "local-1"))
 
+    def test_solo_withdraw_wakes_for_freed_todo(self):
+        self.new("claude")
+        c = self.agents["claude"]
+        c.do("wait")
+        c.do("add_todos", items=[{"title": "Map"}])
+        c.do("ask_owner", question="Color?", todo_number=1)
+        c.do("give_owner_todo", title="Check size", todo_number=1)
+        w = c.start("open_board")
+        self.assertTrue(c.pending(w))
+        r = post("/api/agent/withdraw", project=self.pid, agent="claude", args={"item": "D1"})
+        self.assertNotIn("error", r)
+        self.assertEqual(state()["todos"][0]["status"], "blocked")
+        self.assertTrue(c.pending(w))
+        r = post("/api/agent/withdraw", project=self.pid, agent="claude", args={"item": "Y1"})
+        self.assertNotIn("error", r)
+        self.assertEqual(state()["todos"][0]["status"], "open")
+        text = c.text(w, 4)
+        self.assertIn("Map", text)
+        c.do("take_control")
+        self.assertEqual(state()["turn"], "claude")
+
     def test_solo_work_and_owner(self):
         s = self.new("claude")
         self.assertEqual((s["mode"], s["director"], s["planners"], s["turn"], s["phase"]), ("solo", None, [], "claude", "working"))

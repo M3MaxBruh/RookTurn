@@ -106,6 +106,17 @@ class Local(unittest.TestCase):
             cw = c.start("done", message="c%d" % n); a.text(aw); aw = a.start("done", message="a%d" % n); c.text(cw)
         self.until(lambda s: s["agents"]["local-1"]["state"] == "listening"); return c
 
+    def test_solo_local_failure_with_open_work_rests(self):
+        self.begin("omlx")
+        self.m.script = [("add_todos", {"items": [{"title": "Map"}]})] + [("done", {"message": "No partner"})] * 12
+        self.go()
+        s = self.until(lambda s: s["turn"] == "open" and len(s["errands"]) == 1)
+        self.assertEqual(s["todos"][0]["status"], "open")
+        count = len(self.m.asked)
+        self.assertGreater(count, 1)
+        time.sleep(1.2)
+        self.assertEqual(len(self.m.asked), count)
+
     def test_solo_local_repeated_failure(self):
         self.begin("omlx")
         self.m.script = [("done", {"message": "No partner"})] * 12

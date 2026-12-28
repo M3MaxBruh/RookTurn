@@ -790,7 +790,8 @@ class Board:
             raise BoardError("The owner already finished %s. Read it and call acknowledge." % key)
         now = time.time()
         self.run("UPDATE %s SET %s=?, acked=?, %s=? WHERE id=?" % (table, done, text), now, now, "withdrawn", row["id"])
-        self.unblock(row["todo"])
+        if self.unblock(row["todo"]) and self.solo(pid):
+            self.ring_open_board(pid)
         self.say(pid, "system", "%s took back %s%s." % (self.name(pid, agent), key, ": " + str(reason).strip().rstrip(".")[:200] if reason else ""))
         self.changed()
         return "%s is off the owner's board." % key
@@ -798,7 +799,7 @@ class Board:
     def unblock(self, tid):
         if tid and not self.one("SELECT 1 x FROM decisions WHERE todo=? AND answered IS NULL", tid) \
                and not self.one("SELECT 1 x FROM errands WHERE todo=? AND finished IS NULL", tid):
-            self.run("UPDATE todos SET status='open' WHERE id=? AND status='blocked'", tid)
+            return self.db.execute("UPDATE todos SET status='open' WHERE id=? AND status='blocked'", (tid,)).rowcount == 1
 
     def need_acks(self, pid, agent):
         if self.pending(pid, agent):
