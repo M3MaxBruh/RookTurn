@@ -138,6 +138,27 @@ class Changes(unittest.TestCase):
             self.assertIsNone(changes.take(str(link) + '/', []))
             self.assertIsNone(changes.take(link, []))
 
+    def test_changes_dependency_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = ("node_modules", ".venv", "venv", "__pycache__")
+            for name in names:
+                pkg = root / name / "pkg"
+                pkg.mkdir(parents=True, exist_ok=True)
+                (pkg / "file.txt").write_bytes(b"x")
+                pkg2 = root / "sub" / name / "pkg"
+                pkg2.mkdir(parents=True, exist_ok=True)
+                (pkg2 / "file.txt").write_bytes(b"x")
+                (root / "files" / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / "files" / name).write_bytes(b"x")
+            (root / "sub" / "venv2").mkdir(parents=True, exist_ok=True)
+            (root / "sub" / "venv2" / "keep").write_bytes(b"x")
+            expected = sorted(
+                ["files/" + name for name in names] + ["sub/venv2/keep"]
+            )
+            self.assertEqual(sorted(changes.take(root, [], most=5)), expected)
+            self.assertIsNone(changes.take(root, [], most=4))
+
 
 if __name__ == "__main__":
     unittest.main()

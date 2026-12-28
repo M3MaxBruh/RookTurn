@@ -32,6 +32,8 @@ def take(folder, skip, most=20000):
                         if name == ".git" or name == ".DS_Store":
                             continue
                         if entry.is_dir(follow_symlinks=False):
+                            if name in ("node_modules", ".venv", "venv", "__pycache__"):
+                                continue
                             child_abs = os.path.abspath(os.path.join(dir_abs, name))
                             if child_abs in skip_abs:
                                 continue
