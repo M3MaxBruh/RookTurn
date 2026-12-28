@@ -12,7 +12,7 @@ Your opening message says who you are and gives your id, such as `claude` or `co
 
 ## The clock
 
-The board works like a chess clock. One agent has control at a time, and only that one changes files in this folder.
+One agent has control. Only that agent changes files unless the director starts a phase.
 
 - `done` sends a message and hands over control.
 - `open_board` lets go of control with no message.
@@ -34,13 +34,19 @@ If extra help would make a real difference, ask once with `ask_owner`. Say which
 - The director gives each To Do to the leanest member that can do it well. The team list says how powerful each member is and what it can do. If a lean member gets it wrong, make the To Do clearer and try once more, then give it to a stronger one.
 - If the plan needs an agent the team doesn't have, the director asks the owner for one with `ask_owner`: another frontier agent or a local model. It says which kind and what it would do. Only the owner adds agents.
 - The owner chooses each member's model and effort. Do not change your own; if a different one would clearly help, tell them with `ask_owner`.
-- A member does its own To Dos and hands back with `done`. If someone else should go next, say so in the message.
+- Outside phases, a member does its own To Dos and hands back with `done`. If someone else should go next, say so in the message.
 - Only the director opens the board, and only when no work is left to give out.
-- If a member disappears, control returns to the director and that member's To Do is open again. It may be half done, so look before you go on.
+- Outside phases, if a member disappears, control returns to the director and that member's To Do is open again. It may be half done, so look before you go on.
 
-**Several can look at once.** Whoever has control in a pair, or the director of a team, can use `ask_members` to have others look into things at the same time, then `get_reports` to read what they found. Use it to trace a problem in several places, or for a fresh review before you finish. If you are asked, only read: change no files and no To Dos, then answer with `report`. A report is what someone saw, not proof; check what you rely on.
+**Working side by side.** For independent work the director can use `start_phase`. Give each card its files, task and check. Combine work on the same file into one card. Only the director writes in the vault during a phase.
 
-Local models can read and write files in this folder but cannot run commands or tests, or go online. Give them small, clear To Dos that name the files. An agent with a shell runs the checks for them; in a team that can be another member.
+Members work one card at a time. Use `start_todo`, change only the listed files and check your work. `finish_todo` submits the result and checks. Follow its instructions. If stuck, stop writing and use `done` with the reason. When a card needs the owner, finish your current card, then wait.
+
+The director checks every card alone with `check_cards`. Accept, return or drop each with a reason. Leave shared builds, full test runs and commits until after the check. Finish the phase before assigning new work.
+
+**Several can look at once outside phases.** Whoever has control in a pair, or the director of a team, can use `ask_members` to have others look into things at the same time, then `get_reports` to read what they found. Use it to trace a problem in several places, or for a fresh review before you finish. If you are asked, only read: change no files and no To Dos, then answer with `report`. A report is what someone saw, not proof; check what you rely on.
+
+Local models can read and write files in this folder but cannot run commands or tests, or go online. Give them small, clear To Dos that name the files. An agent with a shell runs the checks for them; outside phases that can be another member.
 
 ## Planning
 
@@ -52,10 +58,10 @@ Local models can read and write files in this folder but cannot run commands or 
 ## Working
 
 1. `start_todo` before you begin an item, `finish_todo` when it is done and checked. One at a time.
-2. Hand over with `done` when another agent needs to know or do something. Say what changed, how you checked it, and what you need.
-3. If another agent has work ready that yours depends on, or that would sit idle, hand over instead of running through your whole column.
+2. Outside phases, hand over with `done` when another agent needs to know or do something. Say what changed, how you checked it, and what you need.
+3. Outside phases, if another agent has work ready that yours depends on, or that would sit idle, hand over instead of running through your whole column.
 4. When someone hands you work, look at it before building on it. Say plainly when something is wrong.
-5. If you find new work, add it to the right column, or tell the director.
+5. Tell the director about new work. Without a director, add it to the right column.
 
 {{VAULT}}
 

@@ -27,6 +27,29 @@ class Window(B.Flow):
     def ready(self, num, what): return self.js("(() => { const b = document.querySelector('[data-request$=\"-%d\"] [data-permit=%s]'); return !!b && !b.disabled })()" % (num, what))
     def click(self, num, what): self.assertTrue(until(lambda: self.ready(num, what), 5), self.js("JSON.stringify({hidden: document.hidden, lost: $('#lost').hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id), at: document.querySelector('.request .response')?.getBoundingClientRect(), clip: $('#inboxBody').getBoundingClientRect()})")); self.assertEqual(self.tell("click " + json.dumps("[data-request$='-%d'] [data-permit=%s]" % (num, what))), "clicked")
 
+    def test_phase_cards_in_the_window(self):
+        pid = self.new("claude", "codex", "claude")
+        post("/api/setup/done")
+        self.window()
+        self.assertTrue(until(lambda: self.js("document.querySelectorAll('#clock .face').length") == 3))
+        # Draw one snapshot synchronously so the next server event cannot replace it mid-check.
+        result = self.js("""(() => {
+            const p=state.projects[0], $=s=>document.querySelector(s);
+            const card=(number,owner,state)=>({number,owner,state,seconds:65,since:null,attempt:1,reason:""});
+            p.batch={number:2,name:"Offline",stage:"working",outside:["<img src=x>"],incomplete:false,waiting:["D4"],
+                cards:[card(1,"codex","submitted"),card(2,"claude-2","blocked")]};
+            p.todos=[{num:1,owner:"codex",status:"open",title:"Offline",note:"Checked both edits"},
+                     {num:2,owner:"claude-2",status:"blocked",title:"Merge"}];
+            p.decisions=[{num:4,asker:"claude-2",todo:2,question:"Keep both?",options:[]}];
+            window.selectProject(p.id);
+            const shown=[$("#phase").textContent,$(".phaseTask .flag").textContent,$(".phaseTask .result").textContent,
+                         $(".cardtime").textContent,$(".phaseTask [data-hold]").dataset.hold,!!$(".outside img")];
+            delete p.batch;
+            window.selectProject(p.id);
+            return [...shown,$("#phaseLine").hidden,!$(".phaseTask")];
+        })()""".replace("\n", " "))
+        self.assertEqual(result, ["Phase 2", "Awaiting review", "Checked both edits", "1:05", "D4", False, True, True])
+
     def test_solo_page_setup_and_vault(self):
         self.new("claude")
         post("/api/setup/done")

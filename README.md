@@ -1,6 +1,6 @@
 # RookTurn
 
-RookTurn is a Mac app that lets you work with one to eight AI coding agents on a project. It works like a chess clock: one agent has control at a time, and only that agent is meant to change files. You watch the board, write notes, and answer what the agents ask you.
+RookTurn is a Mac app that lets you work with one to eight AI coding agents on a project. Agents can take turns or work side by side on separate files. You watch the board, write notes, and answer what the agents ask you.
 
 ![The board: five agents and their clocks, the To Dos, the conversation with an answered, a read and a waiting message, and what waits for you](docs/images/board.png)
 
@@ -179,6 +179,14 @@ With `http`, others on the network could read what is sent, so use it only on a 
 3. Say what they should work on.
 
 RookTurn adds its rules to a marked part of `AGENTS.md` in that folder, and leaves the rest of the file alone. A single agent starts work right away. It creates its own To Dos and checks its work. A local model can edit files but cannot run commands or tests. With two or more agents, the project starts with a short planning discussion.
+
+In a team, the director can start a **phase** when several jobs can proceed independently. Each agent works on one card at a time. The clocks show who is working. A submitted card waits for the director to check it. The director can send it back with a reason. If a card needs your answer, other agents finish their current cards and then wait. New To Dos you add wait for the next phase.
+
+Work on the same file belongs on one card. RookTurn limits local agents to the files on their cards. Agents with shell access can write elsewhere. At review, RookTurn lists changes outside the cards that it found in the project folder. It cannot say who made them. It compares file sizes and modification times, so an edit that preserves both can go unnoticed.
+
+The comparison leaves out the vault, symbolic links, `.git`, `.DS_Store` and folders named `node_modules`, `.venv`, `venv` or `__pycache__`. More than 20,000 included files or an unreadable folder can prevent a comparison. Files outside the project folder are not compared.
+
+Go back to an older version only **between phases**. An older version can show submitted cards as open work.
 
 Use **Add agent** to bring in help. Adding a second agent keeps work in progress. When a pair becomes one agent, unfinished To Dos and pending requests pass to the remaining agent. If your draft was addressed to someone who left, choose a recipient before sending.
 

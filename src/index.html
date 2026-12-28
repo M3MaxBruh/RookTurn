@@ -949,6 +949,7 @@ function agentControls(p) {
     <p class="sub">${esc(g.why[key])}</p></div>`;
   put(el,`<div class="row agent-info ${who}">${avatar(who)}<div><strong>${esc(statusText(p,g))}${g.role==="director"?" · Director":""}</strong>
     <p>${esc(description(p,g))}</p><p class="sub">${esc(agentDescription(g))}</p>${g.provider?`<p class="sub">${esc(server?sourceName(server):providerName(g.provider))} · ${esc(g.model)}</p>`:""}</div></div>
+    ${p.batch&&planFor(g)?`<button data-plan="${id}">Plan details</button>`:""}
     ${g.role==="director"?guide:""}
     ${review?`<div class="reviewQuestion"><strong>R${review.num} · Read-only review for ${esc(label(p,review.asker))}</strong><p class="preserve">${esc(review.task)}</p></div>`:""}
     ${!p.closing&&!p.refresh&&g.can.reopen?(p.stop?openForReply(g):`<button data-reopen="${id}">${icon("restore")} Reconnect agent</button>`):""}
@@ -1267,6 +1268,7 @@ function summary(p) {
   if(p.stop) return "Pausing";
   const g=active(p);
   if(!g) return p.todos.length&&p.todos.every(t=>t.status==="done") ? "All To Dos finished" : "Board open";
+  if(p.batch)return "Phase "+p.batch.number+" · "+(p.batch.waiting.length?"Waiting for you":p.batch.stage==="review"?"Review":p.batch.cards.filter(c=>c.state==="running").length+" working");
   if(g.doing)return g.label+" on #"+g.doing;
   if(p.phase==="planning")return g.state==="offline"?"Waiting for "+g.label:"Planning · "+g.label;
   return g.label+" has control";
@@ -1533,10 +1535,12 @@ function statusText(p,g) {
   if(g.state==="offline")return "Offline";
   if(g.state==="starting")return "Starting";
   if(p.stopped)return p.refresh?"Refreshing":"Paused";
+  if(p.batch&&!p.stop&&["working","listening"].includes(g.state))return g.running?"Working":"Listening";
   return p.turn===g.id?"In control":g.state==="listening"?"Listening":"Working";
 }
 function description(p,g) {
   if(p.stop&&g.pause&&g.state!=="failed")return g.pause.text;
+  if(p.batch&&!p.stop&&["working","listening"].includes(g.state))return g.detail||phaseStatus(p,g);
   if(g.state==="looking"){
     const review=p.looks.find(r=>r.agent===g.id);
     if(review)return "R"+review.num+" · "+(g.activity||review.task);
@@ -1614,6 +1618,7 @@ function clockText(seconds) {
 function tick() {
   const p=cur();if(!p)return;
   if(p.stop)grace(p);
+  if(p.batch)cardClocks(p);
   for(const face of $$(".face")){
     const g=p.agents[face.dataset.agent];
     if(!g)continue;
@@ -1698,6 +1703,61 @@ function showPlan(p,g){
   planDetails(p);
 }
 
+function phaseStatus(p,g){
+  const b=p.batch, mine=b.cards.filter(c=>c.owner===g.id);
+  if(p.stop||!["working","listening"].includes(g.state))return statusText(p,g);
+  if(g.id===p.director)return b.stage==="review"?"Director · Review":"Director";
+  const current=mine.find(c=>c.state==="running"), next=mine.find(c=>c.state==="queued");
+  if(current)return (current.attempt>1?"Revising":"On")+" #"+current.number+(next?" · #"+next.number+" next":"");
+  const card=["blocked","stuck","returned","queued","submitted","accepted"].map(s=>mine.find(c=>c.state===s)).find(Boolean);
+  if(!card)return statusText(p,g);
+  return ({blocked:"Waiting for you",stuck:"Stuck",returned:"Returned",queued:"Queued",submitted:"Submitted",accepted:"Accepted"})[card.state]+" #"+card.number;
+}
+function phaseLine(p){
+  const el=$("#phaseLine"), b=p.batch;
+  el.hidden=!b;
+  $("#team").classList.toggle("parallel",!!b&&!p.stop);
+  if(!b)return put(el,"");
+  const count=s=>b.cards.filter(c=>c.state===s).length;
+  const total=b.cards.length-count("dropped"), accepted=count("accepted"), submitted=count("submitted");
+  const review=b.stage==="review", verdict=review||accepted||b.stage==="revising";
+  const activity=[["running",b.stage==="revising"?"revising":"working"],["queued","queued"],["stuck","stuck"],["returned","returned"],["submitted","awaiting review"]]
+    .filter(([s])=>count(s)&&(s!=="submitted"||verdict)).map(([s,name])=>count(s)+" "+name).join(" · ");
+  const status=p.stop?"":review&&!count("stuck")?"Review by "+label(p,p.director):activity;
+  const wait=b.waiting[0];
+  const meter=total>12?"":'<span aria-hidden="true" class="phaseMeter">'+Array.from({length:total},(_,i)=>'<i class="'+(i<accepted?"accepted":i<accepted+submitted?"submitted":"")+'"></i>').join("")+'</span>';
+  put(el,`<strong class="cut" title="${esc(b.name)}">${esc(b.name)}</strong>
+    ${wait?`<button class="mini hold" data-hold="${esc(wait)}">Waiting for you · ${esc(wait)}${b.waiting.length>1?" +"+(b.waiting.length-1):""}</button>`:""}
+    <span class="sub grow cut" title="${esc(status)}">${esc(status)}</span>
+    ${meter}<strong>${verdict?accepted:submitted} of ${total} ${verdict?"accepted":"submitted"}</strong>`);
+}
+function phaseRows(p,rows){
+  const b=p.batch, byNumber=new Map(b.cards.map(c=>[c.number,c]));
+  const cards=rows.filter(t=>byNumber.has(t.num));
+  const later=rows.filter(t=>!byNumber.has(t.num)&&t.status!=="done");
+  const done=rows.filter(t=>!byNumber.has(t.num)&&t.status==="done").reverse();
+  const dropped=b.cards.filter(c=>c.state==="dropped"&&(!filter||filter===c.owner));
+  const audit=(b.incomplete?'<p class="phaseReason">Comparison incomplete. Some files could not be checked.</p>':"")
+    +(b.outside.length?`<details class="outside"><summary>Changed, but on no card</summary><p class="sub">These changes do not identify who made them.</p>${b.outside.map(f=>`<p class="preserve">${esc(f)}</p>`).join("")}</details>`:"");
+  const list=items=>items.map(t=>taskRow(p,t)).join("");
+  const el=$("#tasks"), expanded=[...el.querySelectorAll("details[open]")].map(e=>e.className);
+  $("#total").textContent=cards.length+later.length;
+  const html=(filter?`<button id="clearFilter" class="ghost">${esc(label(p,filter))} ${icon("x")}</button>`:"")+audit+list(cards)
+    +dropped.map(c=>`<p class="sub preserve">#${c.number} Dropped · ${esc(c.reason)}</p>`).join("")
+    +(later.length?'<h3 class="later">Next phase</h3>'+list(later):"")
+    +(done.length?`<details class="finished"><summary>Finished (${done.length})</summary>${list(done)}</details>`:"");
+  if(put(el,html))for(const e of el.querySelectorAll("details"))e.open=expanded.includes(e.className);
+  cardClocks(p);
+}
+function cardClocks(p){
+  const cards=new Map(p.batch.cards.map(c=>[c.number,c]));
+  for(const el of $$("#tasks [data-timer]")){
+    const c=cards.get(+el.dataset.timer);
+    if(!c)continue;
+    const text=clockText(c.seconds+(c.since==null?0:Math.max(0,Date.now()/1000-c.since)));
+    if(el.textContent!==text)el.textContent=text;
+  }
+}
 function faces(p) {
   const c=$("#clock");
   const focus=c.contains(document.activeElement)?document.activeElement:null;
@@ -1711,6 +1771,12 @@ function faces(p) {
     const server=connection(g.provider), config=agentDescription(g);
     const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
+    if(p.batch&&!p.stop){
+      const text=phaseStatus(p,g);
+      return `<div class="seat ${g.running?"on":""}"><button class="face ${who}" data-agent="${esc(g.id)}" title="${esc([g.label,text,detailLine,desc].filter(Boolean).join(" · "))}">
+        <span class="row">${avatar(who)}<strong class="cut">${esc(g.label)}</strong><span class="time"></span></span>
+        <span class="sub cut">${esc(text)}</span></button></div>`;
+    }
     const show=g.can.show?showAgent(p.id,g.id,g.shown):"";
     const close=pause&&!updating()&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
     const answer=pause&&!updating()&&!p.refresh&&!p.closing&&g.can.reopen?openForReply(g):"";
@@ -1752,6 +1818,23 @@ function faces(p) {
 function taskRow(p,t) {
   const who=kind(p,t.owner);
   const blockers=[...p.decisions.filter(d=>d.todo===t.num&&!d.answered).map(d=>"D"+d.num), ...p.errands.filter(d=>d.todo===t.num&&!d.finished).map(d=>"Y"+d.num)];
+  const card=p.batch?.cards.find(c=>c.number===t.num);
+  if(card){
+    let cardLabel;
+    if(card.state==="queued")cardLabel=card.attempt>1?"Returned · Queued":"Queued";
+    else if(card.state==="running")cardLabel=p.stopped?"Paused":card.attempt>1?"Returned · Revising":"In progress";
+    else if(card.state==="submitted")cardLabel="Awaiting review";
+    else if(card.state==="accepted")cardLabel="Accepted";
+    else if(card.state==="blocked")cardLabel="Waiting for you";
+    else if(card.state==="returned")cardLabel="Returned";
+    else if(card.state==="stuck")cardLabel="Stuck";
+    else if(card.state==="dropped")cardLabel="Dropped";
+    else cardLabel=card.state;
+    const holds=card.state==="blocked"?blockers.map(b=>`<button class="mini ghost" data-hold="${esc(b)}">${esc(b)}</button>`).join(""):"";
+    return `<div class="todo ${t.status} ${who} phaseTask" data-card-state="${esc(card.state)}"><div class="row"><span>#${t.num}</span><span class="flag grow">${esc(cardLabel)}</span>${holds}${t.status==="open"?`<button class="mini ghost" aria-label="Edit To Do #${t.num}" data-edit="${t.num}">${icon("more")}</button>`:""}</div>
+      <p class="preserve">${esc(t.title)}</p>${card.reason?`<p class="phaseReason preserve">${esc(card.reason)}</p>`:""}<div class="row">${avatar(who)}<span class="badge cut">${esc(label(p,t.owner))}</span><span class="cardtime" data-timer="${t.num}"></span></div>
+      ${t.note?`<p class="sub result preserve">${esc(t.note)}</p>`:""}</div>`;
+  }
   const state=t.status==="doing"?"In progress":t.status==="blocked"?"Waiting for you · "+blockers.join(", "):t.status==="done"?"Finished":"Open";
   return `<div class="todo ${t.status} ${who}"><div class="row"><span>#${t.num}</span><span class="flag grow">${state}</span>
     ${t.status==="open"?`<button class="mini ghost" aria-label="Edit To Do #${t.num}" data-edit="${t.num}">${icon("more")}</button>`:""}</div>
@@ -1774,6 +1857,7 @@ function tasks(p) {
   const el=$("#tasks"), order={doing:0,blocked:1,open:2};
   if(!p.agents[filter])filter="";
   const rows=p.todos.filter(t=>!filter||filter===t.owner);
+  if(p.batch)return phaseRows(p,rows);
   const live=rows.filter(t=>t.status!=="done").sort((a,b)=>order[a.status]-order[b.status]||a.num-b.num);
   const done=rows.filter(t=>t.status==="done").reverse();
   $("#total").textContent=live.length;
@@ -1784,12 +1868,15 @@ function tasks(p) {
   if(put(el,html)&&expanded)el.querySelector("details")?.setAttribute("open","");
 }
 function editTask(p,t) {
+  const assigned=t&&p.batch?.cards.some(c=>c.number===t.num);
   sheet(t?"Edit To Do #"+t.num:"Add a To Do",`<form id="taskForm" class="stack" data-num="${t?.num||""}">
     <label>What needs doing?<textarea id="taskTitle" maxlength="300" required rows="3">${esc(t?.title)}</textarea></label>
-    <label>Assigned to<select id="owner">${options(p,t?.owner||filter)}</select></label>
-    <div class="actions">${t?`<button type="button" data-drop="${t.num}" class="danger">Remove</button><div class="grow"></div>`:""}
+    ${p.batch&&!t?'<p class="sub">This To Do waits for the next phase.</p>':""}
+    <label>Assigned to<select id="owner" ${assigned?"disabled":""}>${options(p,t?.owner||filter)}</select></label>
+    <div class="actions">${t&&!assigned?`<button type="button" data-drop="${t.num}" class="danger">Remove</button><div class="grow"></div>`:""}
     <button type="button" data-close>Cancel</button><button class="primary">${t?"Save changes":"Add To Do"}</button></div></form>`);
   $("#taskForm")._original=t;
+  $("#taskForm")._assigned=!!assigned;
   $("#taskTitle").focus();
 }
 const drafts=new Map();
@@ -2212,7 +2299,7 @@ function render(){
     const form=$("#taskForm");
     if(form){
       const t=p.todos.find(t=>t.num===+form.dataset.num);
-      const stale=(form.dataset.num && (!t || t.status!=="open" || t.title!==form._original.title || t.owner!==form._original.owner)) || !p.agents[$("#owner").value];
+      const stale=(form.dataset.num && (!t || form._assigned!==!!p.batch?.cards.some(c=>c.number===t.num) || t.status!=="open" || t.title!==form._original.title || t.owner!==form._original.owner)) || !p.agents[$("#owner").value];
       if(stale){
         form.querySelectorAll("button:not([data-close])").forEach(b=>b.disabled=true);
         toast("This To Do or its owner changed. Close and reopen the editor to use the latest details.");
@@ -2224,12 +2311,13 @@ function render(){
   const phase=$("#phase");
   phase.textContent=p.refresh?"Refreshing":p.stopped?"Paused":p.stop?"Pausing":p.phase==="planning"?"Planning":p.turn==="open"?"Board open":"Working";
   if(p.phase!=="planning"&&!p.stop&&active(p))phase.textContent=label(p,p.turn)+" in control";
+  if(p.batch&&!p.stop&&!p.refresh)phase.textContent="Phase "+p.batch.number;
   if(p.closing)phase.textContent="Ending sessions…";
   phase.title=phase.textContent;
   phase.classList.toggle("paused",p.stop);
   phase.classList.toggle("refreshing",!!p.refresh);
   if(changed){$("#search").value="";$("#searchBar").hidden=true;$("#find").setAttribute("aria-expanded","false")}
-  pauseSummary(p);faces(p);reviews(p);tasks(p);recipients(p,changed);conversation(p);inbox();
+  phaseLine(p);pauseSummary(p);faces(p);reviews(p);tasks(p);recipients(p,changed);conversation(p);inbox();
   if(changed){fitNote();jump();$("#inboxBody").scrollTop=0;$("#inboxBody .error").hidden=true}
 }
 async function sheetAction(name,data){
@@ -2262,6 +2350,14 @@ document.addEventListener("click",async e=>{
     b.innerHTML=icon(wide?"shrink":"expand");
     b.title=wide?"Restore board":"Expand conversation";
     b.setAttribute("aria-label",b.title); fitNote();if(low)jump();
+  }
+  else if(d.hold){
+    const scope=d.hold.startsWith("D")?"#decisions":"#errands";
+    const input=$(scope+` [data-draft="${p.id}-${Number(d.hold.slice(1))}"]`);
+    if(!input)return toast("This request is no longer waiting.");
+    if(!$("#inbox").offsetWidth)drawer("#inboxSheet","#inbox");
+    input.focus({preventScroll:true});
+    input.closest(".card").scrollIntoView({block:"nearest"});
   }
   else if(b.id==="showInbox")drawer("#inboxSheet","#inbox");
   else if(d.p){$("#sidebar").close();selectProject(+d.p)}
@@ -3639,6 +3735,39 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #planSwitch:checked,#autoUpdate:checked{background:#087567}
 #planSwitch::before,#autoUpdate::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
 #planSwitch:checked::before,#autoUpdate:checked::before{margin-left:14px}
+#phaseLine{gap:12px;font-size:var(--type-label);margin:0 2px 10px}
+#phaseLine strong:first-child{max-width:34%}
+#phaseLine strong:last-child{flex:none;color:var(--accentUI)}
+#phaseLine .hold,.phaseTask [data-hold]{width:auto;padding:0 8px;white-space:nowrap;background:var(--cream);color:var(--amber)}
+.phaseMeter{display:flex;gap:4px;width:14%}
+.phaseMeter i{flex:1;height:7px;border-radius:4px;background:var(--line)}
+.phaseMeter .submitted{background:color-mix(in srgb,var(--accentUI) 55%,var(--surface))}
+.phaseMeter .accepted{background:var(--accentUI)}
+.parallel #clock{gap:8px}
+.parallel #clock .seat{flex:1 0 142px;min-width:0}
+.parallel #clock .face{min-height:0;gap:7px;padding:11px 12px;border-radius:13px;justify-content:center}
+.parallel #clock .on .face{background:var(--tint);border-color:color-mix(in srgb,var(--accentUI) 34%,transparent)}
+.parallel #clock .face .row{gap:6px}
+.parallel #clock .face .avatar{width:23px;height:23px;margin:0}
+.parallel #clock .face strong{font-size:var(--type-label);min-width:0}
+.parallel #clock .face .time{font-size:var(--type-label);letter-spacing:0;margin-left:auto}
+.parallel #clock .face .sub{font-size:var(--type-caption);text-align:left}
+.parallel #clock .on :is(.sub,.time){color:var(--accentUI)}
+#tasks .phaseTask{padding:10px 4px;margin:0;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.phaseTask .cardtime{margin-left:auto;font-variant-numeric:tabular-nums}
+.phaseTask[data-card-state="accepted"] .flag{color:var(--accentUI)}
+#tasks .phaseTask:is([data-card-state="stuck"],[data-card-state="returned"]) .flag,.outside summary{color:var(--amber)}
+#tasks .phaseReason{border-left:2px solid var(--amber);padding-left:9px;font-size:var(--type-label);font-weight:400;color:var(--muted);margin:8px 0}
+#tasks .outside{overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+.outside p{margin-top:5px;font-size:var(--type-label)}
+#tasks .later{margin:14px 0 0;color:var(--muted)}
+@media(max-width:1020px){
+ .parallel #clock{gap:5px}
+ .parallel #clock .seat{flex-basis:140px}
+ .parallel #clock .face{padding:8px}
+ .parallel #clock .face .avatar{width:18px;height:18px}
+ .parallel #clock .face :is(strong,.time){font-size:var(--type-caption)}
+}
 /* One seat spans the board. Keep its plan and Show controls outside the card button. */
 #clock .solo .face{display:grid;grid-template-columns:minmax(0,31%) minmax(0,1fr) auto;gap:22px;align-items:center;min-height:90px;padding:15px 20px}
 #clock .solo .face>.row:first-child{gap:12px;min-height:0}
@@ -3749,6 +3878,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
       <span id="grace" hidden></span>
       <button id="closeAll" aria-haspopup="dialog" hidden>Close all now</button>
     </div>
+    <div id="phaseLine" class="row" hidden></div>
     <div class="clocks">
       <div id="clock"></div>
       <button id="prev" class="step" aria-label="Previous agents" data-icon="left" hidden></button>
