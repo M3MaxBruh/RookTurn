@@ -1,6 +1,6 @@
 # RookTurn
 
-RookTurn is a Mac app that lets you work with one to eight AI coding agents on a project. Agents can take turns or work side by side on separate files. You watch the board, write notes, and answer what the agents ask you.
+RookTurn is a Mac app that lets you work with one to eight AI coding agents on a project. Agents can collaborate one after another or side by side on separate files. You watch the board, write notes, and answer what the agents ask you.
 
 ![The board: five agents and their clocks, the To Dos, the conversation with an answered, a read and a waiting message, and what waits for you](docs/images/board.png)
 
