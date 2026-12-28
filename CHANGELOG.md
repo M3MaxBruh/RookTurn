@@ -4,7 +4,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 
 ## 0.12.0
 
-- **Several agents can work at the same time.** In a team, the director hands out work in phases and checks all of it before the next phase begins.
+- **Several agents can work at the same time.** In a team, the director hands out work cards in phases and checks every card before the next phase begins.
 - Each card has its own clock. You can see which cards are waiting for review and why a card came back.
 - During review, RookTurn shows any changes it found outside the assigned files.
 
