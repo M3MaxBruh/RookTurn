@@ -7,25 +7,40 @@ Mac goes down in between.
 import json
 import os
 import sqlite3
+import sys
 import threading
 import time
 
 KEEP = float(os.environ.get("BOARD_UPDATE_KEEP", "3600"))      # seconds after the last sign of the update in which the agents still come back by themselves
+TRIES = 40        # seconds in which one project's return is tried again after an error
 STOPS = "An update is stopping the agents. Click Not now in the corner to call it off."
 SAID = "The owner installs an update of the app. Each agent finishes its current To Do, then closes, and comes back afterwards."
 OVER = "Work goes on. The app was updating itself."
 OFF = "Work goes on. The update was called off."
 LATE = "The app was not back within an hour after an update stopped the agents, so work is paused. Resume work to open them."
+FAILED = "The agents could not be opened again after the update, so work is paused. %s"
+REFRESHED, REMOVED = "The agents in %s are being refreshed.", "%s is being removed from the board."      # why an update has to wait, for the owner
+RETURNING = "The agents in %s are coming back after an update."
+ASKS = "%s is waiting for its folder: if macOS asks on your screen whether the app may use it, click Allow."
+
+
+def log(what, e):
+    print("%s: %s: %s" % (what, type(e).__name__, e), file=sys.stderr, flush=True)
 
 
 class Updates:
     """resume and end_all are server.py's, set by its main."""
     def __init__(self, board, error):
         self.board, self.error, self.resume, self.end_all = board, error, None, None
+        self.coming = set()      # projects whose agents this process is bringing back right now, each in a thread of its own
+        self.ours = False        # this process has brought agents back, so a marker that says "back" is its own
+        self.told = set()        # projects that were told that it did not work
+        self.trouble = ""        # the last error of tick, so that the log gets it once
 
     # ---------- what is written down ----------
     def marker(self):
-        """{"projects": those to bring back, "with": pick_up or fresh, "at": last sign of the update, "back": they are coming back}, or None."""
+        """{"projects": those to bring back, "with": pick_up or fresh, "at": last sign of the update, "back": they are coming back,
+        "epochs": with back, each project's stop_epoch when that began}, or None."""
         try:
             m = json.loads(self.board.setting("update") or "null")
             return m if m and isinstance(m["projects"], list) and m["with"] in ("pick_up", "fresh") and m["at"] >= 0 and "back" in m else None
@@ -60,16 +75,39 @@ class Updates:
     def projects(self):
         return self.board.q("SELECT * FROM projects WHERE archived=0 ORDER BY id")
 
+    def living(self):
+        """The projects whose agents are really coming back now. One that was taken off the board meanwhile does not count."""
+        return self.coming & {p["id"] for p in self.projects()}
+
+    def busy(self):
+        """Which project an update has to wait for, and why, or None. One that waits for the owner comes first."""
+        b, living, why = self.board, self.living(), []
+        for p in self.projects():
+            look = b.folders.get(p["path"])
+            if p["id"] in b.closing:
+                why.append(REMOVED % p["name"])
+            elif p["refresh"]:
+                why.append(REFRESHED % p["name"])
+            elif p["id"] in living:
+                if look and not look["done"].is_set() and time.time() - look["since"] > 3:
+                    return ASKS % p["name"]
+                why.append(RETURNING % p["name"])
+        return why[0] if why else None
+
     def begin(self, d):
         b = self.board
         with b.cond:
             if self.stopping():
                 return self.status(d)
-            for p in self.projects():
-                if p["refresh"] or p["id"] in b.closing or self.marker():
-                    return {"ok": False, "wait": True, "error": "%s is busy: its agents are being refreshed, removed or brought back." % p["name"]}
+            m = self.marker()
+            if m and not self.living():      # nobody works on it any more, and tick has not seen it yet
+                self.clear(m, FAILED % "Resume work to open them.")
+            why = self.busy()
+            if why:
+                return {"ok": False, "wait": True, "error": why}
             if b.quitting:
                 raise self.error("The app is quitting.")
+            self.told = set()
             runs = lambda p: any(b.settling(p["id"], a["id"]) or b.mood(p["id"], a)[0] not in ("offline", "failed", "paused") for a in b.team(p["id"]))
             on = [p["id"] for p in self.projects() if not p["stop"] and runs(p)]
             b.db.execute("BEGIN")      # written down and paused in one step
@@ -145,65 +183,106 @@ class Updates:
         """The window is open and shows the board, after an update or in any other case."""
         with self.board.cond:
             m = self.marker()
-            if m and not self.late(m):
+            if m and not (m["back"] and self.living()) and not self.late(m):
                 self.go_on(m)
         return {}
 
     # ---------- the way back ----------
+    def paused(self, m):
+        """Those of its projects that are still paused by the update. One that the owner has resumed or paused since then is theirs."""
+        then = m.get("epochs") or {}
+        return [p["id"] for p in self.projects() if p["stop"] and p["id"] in m["projects"] and then.get(str(p["id"]), p["stop_epoch"]) == p["stop_epoch"]]
+
+    def clear(self, m, text):
+        """Nobody will bring these back any more. They are told so, and the marker goes, in one step. Under the board's lock."""
+        with self.board.together():
+            for pid in self.paused(m):
+                if pid not in self.told:
+                    try:
+                        self.board.say(pid, "system", text)
+                    except sqlite3.Error as e:
+                        log("Project %s could not be told that work stays paused after an update" % pid, e)
+            self.write(None)
+        self.board.changed()
+
     def late(self, m):
         """Nothing starts by itself long after. Under the board's lock."""
         if abs(time.time() - m["at"]) <= KEEP:
             return False
-        for pid in m["projects"]:
-            if self.board.one("SELECT 1 x FROM projects WHERE id=? AND archived=0 AND stop=1", pid):
-                self.board.say(pid, "system", LATE)
-        self.write(None)
-        self.board.changed()
+        self.clear(m, LATE)
         return True
 
     def tick(self):
-        """The window never came back, for example because the board is only used in a browser now."""
+        """The window never came back, for example because the board is only used in a browser now. Or a return ended without clearing its marker.
+        One that an earlier run of the app left behind waits for the window, which brings those agents back when it opens."""
         with self.board.cond:
-            m = self.marker()
-            if m and not m["back"]:
-                self.late(m)
+            try:
+                m = self.marker()
+                if m and m["back"] and self.ours:
+                    if not self.living():
+                        self.clear(m, FAILED % "Resume work to open them.")
+                elif m:
+                    self.late(m)
+                self.trouble = ""
+            except sqlite3.Error as e:      # the next look tries again
+                if str(e) != self.trouble:
+                    self.trouble = str(e)
+                    log("What an update left behind could not be cleared", e)
 
     def go_on(self, m, said=OVER):
+        """Each project comes back in a thread of its own, so one that waits or fails does not hold up the others."""
         m = dict(m, back=True, at=time.time())
-        self.write(m)
+        m.setdefault("epochs", {str(p["id"]): p["stop_epoch"] for p in self.projects() if p["id"] in m["projects"]})
+        self.write(m if m["projects"] else None)
+        self.ours, self.told, self.coming = True, set(), set(m["projects"])
         self.board.changed()
-        threading.Thread(target=self.bring_back, args=(m, said), daemon=True).start()
+        for pid in m["projects"]:
+            try:
+                threading.Thread(target=self.bring_back, args=(pid, m, said), daemon=True).start()
+            except RuntimeError as e:      # no room for another thread
+                self.arrived(pid, e)
 
-    def bring_back(self, m, said):
-        b, left = self.board, list(m["projects"])
-
-        def one(pid):
-            with b.cond:
-                p = b.one("SELECT path FROM projects WHERE id=? AND archived=0", pid)
-                if p:
-                    b.folder_opens(p["path"], pid, None)      # macOS asks again after an update, and nobody may be there to answer
-            end = time.time() + 40
+    def bring_back(self, pid, m, said):
+        b, opens, end, seen, why = self.board, False, None, "", None
+        try:
             while True:
                 try:
                     with b.cond:
-                        if b.one("SELECT 1 x FROM projects WHERE id=? AND archived=0 AND stop=1", pid):
+                        if not opens and pid in self.paused(m):
+                            b.folder_opens(b.project(pid)["path"], pid, None)      # macOS asks again after an update, and nobody may be there to answer
+                            opens, end = True, time.time() + TRIES
+                        if pid in self.paused(m):      # looked at again: the owner may have been faster
                             self.resume(b, pid, m["with"], said=said)
-                    break
-                except (self.error, OSError) as e:      # one that is still closing, or was just found again
+                    return
+                except Exception as e:      # one that is still closing, or was just found again. Whatever it is, it must not stay without an end
+                    if not isinstance(e, self.error) and str(e) != seen:
+                        seen = str(e)
+                        log("Project %s could not be brought back after an update, and is tried again" % pid, e)
+                    end = end or time.time() + TRIES
                     if time.time() > end:
-                        with b.cond:
-                            b.say(pid, "system", "The agents could not be opened again after the update, so work is paused. %s" % e)
-                            b.changed()
-                        break
+                        why = e
+                        return
                 time.sleep(1)
-            with b.cond:
-                left.remove(pid)
-                self.write(dict(m, projects=left) if left else None)
-        each = [threading.Thread(target=one, args=(pid,), daemon=True) for pid in m["projects"]]      # one that waits does not hold up the others
-        for t in each:
-            t.start()
-        for t in each:
-            t.join()
+        finally:
+            self.arrived(pid, why)
+
+    def arrived(self, pid, why=None):
+        """This project is back, or stays paused because of why. The last one takes the marker away. If that fails, tick does it."""
+        b = self.board
         with b.cond:
-            self.write(None)
+            try:
+                if why:
+                    b.say(pid, "system", FAILED % (why if isinstance(why, self.error) else "Resume work to open them."))
+                    self.told.add(pid)
+            except Exception as e:      # nothing here may keep the project in coming
+                log("Project %s could not be told that work stays paused after an update" % pid, e)
+            self.coming.discard(pid)
+            try:
+                m = self.marker()
+                if m and m["back"]:      # else it is another update's
+                    living = self.living()
+                    left = [x for x in m["projects"] if x in living]
+                    self.write(dict(m, projects=left) if left else None)
+            except Exception as e:
+                log("The end of an update could not be written down", e)
             b.changed()
