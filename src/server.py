@@ -6,6 +6,7 @@ the agents' board tools talk to. Everything stays on 127.0.0.1.
 """
 import base64
 import collections
+import contextlib
 import hashlib
 import json
 import os
@@ -269,6 +270,21 @@ class Board:
 
     def run(self, sql, *a):
         return self.db.execute(sql, a).lastrowid
+
+    @contextlib.contextmanager
+    def together(self):
+        """What is written inside is kept as a whole or not at all. Inside another such step it belongs to that one. Nothing in it may let go of the lock."""
+        if self.db.in_transaction:
+            yield
+            return
+        self.run("BEGIN")
+        try:
+            yield
+            self.run("COMMIT")
+        except BaseException:
+            if self.db.in_transaction:
+                self.run("ROLLBACK")
+            raise
 
     def setting(self, key):
         r = self.one("SELECT value FROM settings WHERE key=?", key)
@@ -1665,18 +1681,19 @@ class Board:
                 self.say(pid, "system", "The owner paused work. The agents stay closed until it goes on.")
                 self.changed()
             return
-        self.run("UPDATE projects SET stop=?, stop_epoch=stop_epoch+1, refresh=0 WHERE id=?", int(on), pid)
-        self.say(pid, "system", said or ("The owner paused work. Each agent finishes its current To Do, then closes." if on else "The owner resumed work."))
-        for a in self.ids(pid):
-            self.facts(pid, a).update(now=False, kept="", kept_at=0.0, lost=0.0)
-            self.facts(pid, a)["alive"] = time.monotonic()
-        self.paused_at[pid] = time.time()
-        if on:
-            if self.is_stopped(self.project(pid)):
-                self.settle(p)
-        else:
-            self.ring_open_board(pid)
-            self.start_clock(pid)
+        with self.together():      # half of it, and a second try would find nothing left to do
+            self.run("UPDATE projects SET stop=?, stop_epoch=stop_epoch+1, refresh=0 WHERE id=?", int(on), pid)
+            self.say(pid, "system", said or ("The owner paused work. Each agent finishes its current To Do, then closes." if on else "The owner resumed work."))
+            for a in self.ids(pid):
+                self.facts(pid, a).update(now=False, kept="", kept_at=0.0, lost=0.0)
+                self.facts(pid, a)["alive"] = time.monotonic()
+            self.paused_at[pid] = time.time()
+            if on:
+                if self.is_stopped(self.project(pid)):
+                    self.settle(p)
+            else:
+                self.ring_open_board(pid)
+                self.start_clock(pid)
         self.changed()
 
     # ---------- an agent at its usage limit ----------
