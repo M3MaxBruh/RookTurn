@@ -23,6 +23,8 @@ import threading
 import time
 import unicodedata
 
+import limits
+
 DAY = 86400              # seconds an ordinary request waits
 HOOK_LIMIT = DAY + 60    # what the tools are told, so that the app's own no always comes first
 LONGEST = 200_000        # characters of a request the page can show whole; a longer one is left to the agent's own window
@@ -235,6 +237,7 @@ class Approvals:
         self.waiting, self.settled = collections.defaultdict(list), collections.defaultdict(lambda: collections.deque(maxlen=10))
         self.screens = {}      # (project, agent) -> [menu, since when]
         self.refused = {}      # (project, agent) -> [what OpenRouter answered or None, since when]
+        self.hits = {}         # (project, agent) -> [what limits.py found on its screen, since when]
         self.tries = collections.Counter()      # (project, agent) -> how often it was let try again
 
     # ---------- keeping the list ----------
@@ -286,6 +289,7 @@ class Approvals:
             self.settle(pid, r, "gone" if r.source in ("hook", "screen") else None)
         self.screens.pop((pid, agent), None)
         self.refused.pop((pid, agent), None)
+        self.hits.pop((pid, agent), None)
 
     # ---------- from the tools ----------
     def ask(self, pid, agent, d, hung_up):
@@ -339,6 +343,13 @@ class Approvals:
                     if no:
                         self.board.asks_openrouter()
                     self.board.changed()
+            if agent in self.board.ids(pid) and self.board.member(pid, agent)["kind"] in ("claude", "codex"):
+                kind = self.board.member(pid, agent)["kind"]
+                hit, had = limits.screen(kind, last_words(kind, lines, m), int(time.time())), self.hits.get((pid, agent))
+                if not hit:
+                    self.hits.pop((pid, agent), None)
+                elif not had:
+                    self.hits[(pid, agent)] = [hit, time.time()]
             if agent in self.board.ids(pid) and self.board.member(pid, agent)["kind"] == "grok":      # it asks through grok_agent.py. A menu on its screen is only something it wrote
                 m, page = None, False
             had = self.screens.get((pid, agent))
@@ -353,6 +364,8 @@ class Approvals:
         b, now = self.board, time.time()
         if agent not in b.ids(pid):
             return self.ended(pid, agent)
+        if self.at_limit(pid, agent, now):
+            return
         m, since, review = self.screens.get((pid, agent), (None, now, 0.0))
         kind, asked = b.member(pid, agent)["kind"], self.of(pid, agent, "hook")
         mine = next((r for r in asked if self.belongs(r, m)), None)
@@ -378,6 +391,20 @@ class Approvals:
             self.review(pid, agent, review, now)
         else:
             self.question(pid, agent, None if mine else m, since, now)
+
+    def at_limit(self, pid, agent, now):
+        """Whether its screen says that its plan is used up, or this is known already. Then there is nothing to ask the owner."""
+        b, (hit, since), (no, refused) = self.board, self.hits.get((pid, agent), (None, now)), self.refused.get((pid, agent), (None, now))
+        trying = (b.limit(pid, agent) or {}).get("trying")
+        steady = AFTER_A_TRY if trying else GONE      # one that was just opened again shows its earlier conversation first, with the old limit in it
+        if hit and now - since >= steady:
+            b.reached_limit(pid, agent, hit["until"])
+        elif no and now - refused >= steady:
+            spent = b.spent(pid, agent, no)
+            if spent:
+                b.reached_limit(pid, agent, **spent)
+        limit = b.limit(pid, agent)
+        return bool(limit and not limit["trying"])
 
     def stuck(self, pid, agent, now):
         """OpenRouter refused, so Codex stopped and waits. The card goes when its window goes on."""
@@ -468,6 +495,7 @@ class Approvals:
                 else:
                     self.screens.pop((pid, agent), None)
                     self.refused.pop((pid, agent), None)
+                    self.hits.pop((pid, agent), None)
 
     # ---------- the owner's answer ----------
     def answer(self, pid, num, choice, mark):
@@ -547,6 +575,7 @@ ROUTER = {
     "day": ("Your free requests for today are used up", "They start again at midnight UTC. Until then, use a model that is paid for, or another agent."),
     "": ("Could not go on", "Its window says why. The company behind the model may have a problem, or this Mac is offline."),
 }
+SAID = "■•◦›✗⚠"      # what stands before each thing that is said on Codex's screen
 BUSY = re.compile("429|408|5..")      # what often passes by itself
 AGAIN = tuple(float(x) for x in os.environ.get("BOARD_AGAIN", "20,60,120,300").split(","))      # seconds before each new try, with no call to the board in between
 TRY_AGAIN = "The model could not answer for a moment. Go on where you stopped."
@@ -558,13 +587,33 @@ GO_ON = "To go on, type continue in its window and press Return."
 def refusal(lines):
     """The number OpenRouter answered with, if that is the last thing on this Codex screen above the place to type."""
     rules = [i for i, x in enumerate(lines) if ruled(x)]
-    said = [x for x in (lines[:rules[-2]] if len(rules) > 1 else []) if x[:1] in "■•◦›✗⚠" and x.strip()]
+    said = [x for x in (lines[:rules[-2]] if len(rules) > 1 else []) if x[:1] in SAID and x.strip()]
     m = REFUSED.match(said[-1]) if said else None
     if not m:
         return None
     if "provider auth command" in said[-1]:      # its command for the key found none
         return "401"
     return m[1] or ("500" if re.search("disconnected|sending request|timed out", said[-1]) else "0")
+
+
+AFTER_A_TRY = float(os.environ.get("BOARD_AFTER_A_TRY", "20"))      # seconds an old limit may still stand on the screen of an agent that was opened again
+
+
+def last_words(kind, lines, m):
+    """What limits.py looks at: Claude's limit with the choices of its menu, or the two lines that say it waits by itself, or the last thing Codex wrote, each without its frame and in one line."""
+    if kind == "claude":
+        bare = lambda x: x.strip(" │|⎿╭╮╰╯")
+        if m and any(re.search("wait for limit to reset|wait here, then continue", x, re.I) for x in m.options):
+            said = [bare(x) for x in m.above if limits.HIT.match(bare(x).replace("’", "'"))]
+            return said[-1:] + m.options if said else []
+        rules, text = [i for i, x in enumerate(lines) if ruled(x)], lambda part: [bare(x) for x in part if bare(x)]      # two lines around the place to type
+        below, above = (text(lines[rules[-1] + 1:]), text(lines[:rules[-2]])) if len(rules) > 1 else ([], text(lines))
+        pairs = list(zip(below, below[1:])) + [tuple(above[-2:])]      # what it says about itself is below, or right above. Further up it can be a quote
+        return next((list(p) for p in pairs if len(p) == 2 and p[1].startswith("Continuing automatically")), [])
+    rules = [i for i, x in enumerate(lines) if ruled(x)]
+    above = lines[:rules[-2]] if len(rules) > 1 else []
+    at = max((i for i, x in enumerate(above) if x[:1] in SAID and x.strip()), default=None)
+    return [" ".join(x.strip() for x in above[at:] if x.strip())] if at is not None else []
 
 
 def only_window(text):

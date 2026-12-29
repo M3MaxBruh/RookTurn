@@ -27,7 +27,6 @@ COMES_BACK = 4       # times a card is given to a worker that listens again with
 LISTED = 30          # file names in one list
 OVER = ("accepted", "dropped")
 BUSY = ("queued", "running", "blocked")      # the phase waits for these
-LIMIT = "It has reached its limit, or needs to sign in"
 
 
 def state(c):
@@ -248,10 +247,20 @@ class Phases:
         """Why this member cannot get a card now, or None."""
         if who not in self.b.ids(pid) or who == self.b.director(pid):
             return "The members are %s." % ", ".join(a for a in self.b.ids(pid) if a != self.b.director(pid))
-        return self.b.reachable(pid, who) or (self.b.name(pid, who) + ": " + LIMIT + "." if self.limited(pid, who) else None)
+        return self.b.reachable(pid, who) or (self.held_up(pid, who) + "." if self.held_up(pid, who) else None)
 
-    def limited(self, pid, agent):
-        return any(r.why == approvals.GO_ON for r in self.b.approvals.of(pid, agent))
+    def held_up(self, pid, agent):
+        """Why this agent stopped and does not go on by itself, such as that it has to sign in again, or ""."""
+        return next((r.title for r in self.b.approvals.of(pid, agent) if r.why == approvals.GO_ON), "")
+
+    def at_limit(self, pid, agent):
+        """This worker has reached its usage limit: its cards are stuck at once. Returns their numbers."""
+        cards, d = some([c for c in self.cards(self.on(pid)) if c["agent"] == agent], "queued", "running"), self.b.director(pid)
+        why = "I" + self.b.limit_text(pid, agent)[1:] + "."
+        for c in cards:
+            self.b.facts(pid, d)["stuck_told"].discard((c["id"], c["attempt"], why))      # the same words as last time are news all the same
+            self.get_stuck(c, why, 1)
+        return [c["num"] for c in cards]
 
     def number(self, value):
         text = str(value).strip().lstrip("#")
@@ -522,10 +531,15 @@ class Phases:
             return self.tick(batch)
         for agent in {c["agent"] for c in self.cards(batch)} & set(self.b.ids(pid)):
             f, key, here = self.b.facts(pid, agent), (pid, agent), self.b.connected(pid, agent)
-            why = LIMIT if here and self.limited(pid, agent) else "" if here or self.b.settling(pid, agent) or self.b.mood(pid, self.b.member(pid, agent))[0] in ("starting", "trust", "approve") else f["down"] or "It is not connected"
+            limit = self.b.limit(pid, agent)
+            why = "It is at its limit" if limit else self.held_up(pid, agent) if here and self.held_up(pid, agent) else "" if here or self.b.settling(pid, agent) or self.b.mood(pid, self.b.member(pid, agent))[0] in ("starting", "trust", "approve") else f["down"] or "It is not connected"
             self.gone_since[key] = why and (self.gone_since.get(key) or time.time())
             mine = [c for c in self.cards(batch) if c["agent"] == agent]
-            if why and time.time() - self.gone_since[key] >= wait:
+            if limit:
+                if some(mine, "queued", "running"):
+                    self.at_limit(pid, agent)
+                    self.b.changed()
+            elif why and time.time() - self.gone_since[key] >= wait:
                 for c in some(mine, "queued", "running"):
                     self.get_stuck(c, why + ".", 1)
                     self.b.changed()

@@ -75,6 +75,7 @@ Repeats on the team get a number, such as Example 35B 2, and lose it when no one
 | `offline` | terminal closed, or never connected | no |
 | `paused` | closed because work is paused. See Pausing work | no |
 | `unavailable` | local agents only: its model or its app has gone away | no |
+| `limit` | its plan is used up. See Usage limits | no, but the Dock badge counts it |
 
 A local agent is never `approve`. It goes `unavailable` when its app stops or its model is
 unloaded, and `detail` says which. It comes back by itself when the model does. If it had
@@ -165,7 +166,18 @@ every agent the project ever had, so always look names up there:
 For the first 10 seconds after the board opens, an agent it has not heard from is `offline` but cannot be reopened yet: its
 Terminal window may still be open, and then it reconnects by itself. Show that as checking, not as a missing button.
 
-Any agent can be removed, as long as at least one remains and it is not in the middle of a To Do.
+Any agent can be removed, as long as at least one remains. One in the middle of a To Do is closed first, so the answer can take some seconds. If it cannot be closed, it stays, and the error says why.
+
+## Usage limits
+
+A limit is a pause for one agent. It is closed, keeps its conversation, and is opened again a minute after the limit ends. Without a known end that is after 5 minutes, then every hour. Its To Do is open again at once, and control goes to the director or the other of a pair. Nothing opens while work is paused.
+
+These fields are only there when they say something. Without a limit, and with nothing in progress, the state looks as before:
+
+- `agent.limit`: `{until, again, todo, to}`. When it ends, when the app tries again (seconds since 1970, or `null`), the To Do it stopped on, and who has that now if it is someone else. `again` is `null` while it is being tried, while work is paused, and when only the owner can start the next try; `why.try_again` tells the first two apart.
+- `agent.can.try_again`, `why.try_again`: only beside `limit`. `POST /api/try-again` with `project` and `agent` tries now.
+- `agent.leaves`: `{todos, to, phase}`. What it is in the middle of, and who takes over if it is removed. `to` is `null` if a director has to be chosen first.
+- `agent.leaving`: `true` for one that was removed from a team of three during a phase. It is closed, and leaves the list when the other's card is in.
 
 ## What a local model can do
 

@@ -95,11 +95,11 @@ class Phase(unittest.TestCase):
         self.lose("codex"); self.assertEqual(self.states()[1], "stuck"); self.assertIn("stuck", self.hear("claude")); self.go("claude", "check_cards", cards=[back(1, owner="gemini"), drop(3, "The print can wait")]); self.assertEqual(self.states(), {1: "queued", 2: "queued", 3: "dropped"}); self.assertIn("Claude dropped #3 three: The print can wait", self.said())
         self.work("gemini", 1); self.work("gemini", 2); self.assertIn("All 3 cards", self.hear("claude")); self.assertIn("dropped #3", (self.go("claude", "check_cards", cards=yes(1, 2)), self.said()[-1])[1])
 
-    def test_a_worker_at_its_limit(self):
+    def test_a_worker_that_has_to_sign_in_again(self):
         """It is still open and may go on by itself, so nobody else gets its card before it is closed."""
-        b = self.board("claude", "codex", "gemini"); self.begin(card("codex", "one", "a"), card("gemini", "two", "b")); self.go("codex", "start_todo", number=1); ask = b.approvals.add(self.pid, "codex", source="notice", kind="window", text="", title="Codex has reached its limit", why=S.approvals.GO_ON)
-        self.watch(); self.assertEqual(self.states()[1], "running"); b.phases.gone_since[(self.pid, "codex")] -= GONE; self.watch(); self.assertIn("reached its limit", self.hear("claude")); self.no("Wait for Codex to stop before reassigning #1", "claude", "check_cards", cards=[back(1, owner="gemini")]); self.no("reached its limit", "claude", "check_cards", cards=[back(1)])
-        self.assertIsNone(self.hear("claude")); b.approvals.settle(self.pid, ask); self.watch(); self.assertEqual(self.states()[1], "queued"); self.go("codex", "start_todo", number=1); ask = b.approvals.add(self.pid, "codex", source="notice", kind="window", text="", title="Codex has reached its limit", why=S.approvals.GO_ON); self.watch(); b.phases.gone_since[(self.pid, "codex")] -= GONE; self.watch(); self.hear("claude")
+        b = self.board("claude", "codex", "gemini"); self.begin(card("codex", "one", "a"), card("gemini", "two", "b")); self.go("codex", "start_todo", number=1); ask = b.approvals.add(self.pid, "codex", source="notice", kind="window", text="", title="Codex needs you to sign in again", why=S.approvals.GO_ON)
+        self.watch(); self.assertEqual(self.states()[1], "running"); b.phases.gone_since[(self.pid, "codex")] -= GONE; self.watch(); self.assertIn("sign in again", self.hear("claude")); self.no("Wait for Codex to stop before reassigning #1", "claude", "check_cards", cards=[back(1, owner="gemini")]); self.no("sign in again", "claude", "check_cards", cards=[back(1)])
+        self.assertIsNone(self.hear("claude")); b.approvals.settle(self.pid, ask); self.watch(); self.assertEqual(self.states()[1], "queued"); self.go("codex", "start_todo", number=1); ask = b.approvals.add(self.pid, "codex", source="notice", kind="window", text="", title="Codex needs you to sign in again", why=S.approvals.GO_ON); self.watch(); b.phases.gone_since[(self.pid, "codex")] -= GONE; self.watch(); self.hear("claude")
         b.facts(self.pid, "codex").update(seen=0); self.go("claude", "check_cards", cards=[back(1, owner="gemini")]); self.assertIn("#1 one", self.hear("gemini"))
 
     def test_no_file_on_two_cards(self):
@@ -163,8 +163,9 @@ class Phase(unittest.TestCase):
         b = self.board("claude", "codex", "gemini", "claude"); self.begin(card("codex", "one", "a"), card("gemini", "two", "b")); self.go("codex", "start_todo", number=1); self.go("codex", "ask_owner", question="Blue?", todo_number=1); b.remove_agent(self.pid, "codex"); self.assertEqual(self.states()[1], "blocked"); self.assertIsNone(self.hear("claude")); b.decide(self.pid, 1, "Yes"); text = self.hear("claude"); self.assertIn("was removed", text); self.assertIn("Blue?", text)
 
     def test_down_to_two(self):
-        b = self.board("claude", "codex", "gemini"); self.begin(card("codex", "one", "a"), card("gemini", "two", "b"), card("codex", "three", "c"), card("gemini", "four", "d")); self.work("codex", 1); self.go("codex", "start_todo", number=3); self.assertIn("still on a card", b.snapshot()["projects"][0]["agents"]["gemini"]["why"]["remove"]); self.assertRaises(S.BoardError, b.remove_agent, self.pid, "gemini"); self.go("codex", "done", message="Stuck")
-        b.remove_agent(self.pid, "gemini"); self.assertIsNone(b.phases.on(self.pid)); self.assertEqual({t["num"]: (t["owner"], t["status"]) for t in b.todos(self.pid)}, {1: ("codex", "open"), 2: ("claude", "open"), 3: ("codex", "open"), 4: ("claude", "open")}); text = " ".join(self.said()); self.assertIn("Phase 1 ended with them. Now ordinary To Dos: #1, #2, #3, #4. Handed in, but not checked: #1.", text); self.assertIn("they work as a pair again", text)
+        b = self.board("claude", "codex", "gemini"); self.begin(card("codex", "one", "a"), card("gemini", "two", "b"), card("codex", "three", "c"), card("gemini", "four", "d")); self.work("codex", 1); self.go("codex", "start_todo", number=3); a = b.snapshot()["projects"][0]["agents"]["gemini"]; self.assertEqual((a["can"]["remove"], a["leaves"]), (True, {"todos": [2, 4], "to": "claude", "phase": True}))
+        b.remove_agent(self.pid, "gemini"); self.assertEqual((b.ids(self.pid), self.states()), (["claude", "codex", "gemini"], {1: "submitted", 2: "stuck", 3: "running", 4: "stuck"})); a = b.snapshot()["projects"][0]["agents"]["gemini"]; self.assertEqual((a["leaving"], set(a["can"].values())), (True, {False})); b.leavers(); self.assertEqual(len(b.ids(self.pid)), 3)      # two would have no phase, so it stays on the list while the other is on a card
+        self.assertRaises(S.BoardError, b.set_director, self.pid, "gemini"); self.no("leaving", "claude", "check_cards", cards=[back(2, owner="gemini")]); self.go("codex", "done", message="Stuck"); b.leavers(); self.assertEqual(b.ids(self.pid), ["claude", "codex"]); self.assertIsNone(b.phases.on(self.pid)); self.assertEqual({t["num"]: (t["owner"], t["status"]) for t in b.todos(self.pid)}, {1: ("codex", "open"), 2: ("claude", "open"), 3: ("codex", "open"), 4: ("claude", "open")}); text = " ".join(self.said()); self.assertIn("Phase 1 ended with them. Now ordinary To Dos: #1, #2, #3, #4. Handed in, but not checked: #1.", text); self.assertIn("they work as a pair again", text)
         self.assertIn("YOU HAVE CONTROL", self.hear("claude")); self.assertIn("Do two.", self.go("claude", "status", show=["#2"])); self.go("claude", "start_todo", number=2); self.go("claude", "finish_todo", number=2, result="ok"); self.go("claude", "done", message="Yours"); self.assertIn("YOU HAVE CONTROL", self.hear("codex"))
 
     def test_the_director_goes_and_two_are_left(self):
@@ -210,9 +211,17 @@ class Phase(unittest.TestCase):
         def do(who, tool, **a):
             try: self.b.use(tool, pid, who, a); trail.append((who, tool, a)); return True
             except S.BoardError as e: trail.append((who, tool, a, str(e)[:60])); return False
-        def new(): d = b.director(pid); team = [a for a in b.ids(pid) if a != d and a not in away]; num[0] += 1; return do(d, "start_phase", name="n", cards=[card(r.choice(team), "c", "f%d-%d" % (num[0], i)) for i in range(r.randint(1, 7))]) if team and not b.project(pid)["stop"] else None
+        def close(why=""): [b.limit_closed(pid, a, why) for a in b.limits_due()[0].get(pid, [])]      # what the app does twice a second
+        def limit(who, until=None):
+            """It reaches its usage limit and is closed, or sometimes cannot be."""
+            b.reached_limit(pid, who, until); kept = "It hangs" if r.random() < .2 else ""; close(kept); away.add(who); trail.append(who + " at its limit"); cards = b.phases.cards(b.phases.on(pid)) if b.phases.on(pid) else []
+            self.assertFalse([c for c in cards if c["agent"] == who and c["state"] in ("queued", "running")], (seed, trail[-8:])); self.assertFalse(b.todos(pid, who, "doing"), (seed, trail[-8:]))
+        def comes(who):
+            away.discard(who); b.beat(pid, who); trail.append(who + " is back")
+            if b.limit(pid, who): b.facts(pid, who).update(closing=False, kept=""); b.answered(pid, who); self.assertIsNone(b.limit(pid, who))
+        def new(): d = b.director(pid); team = [a for a in b.ids(pid) if a != d and a not in away]; num[0] += 1; return do(d, "start_phase", name="n", cards=[card(r.choice(team), "c", "f%d-%d" % (num[0], i)) for i in range(r.randint(1, 7))]) if team and d not in away and not b.project(pid)["stop"] else None
         def check(kind=None):
-            on = b.phases.on(pid)
+            on = b.phases.on(pid) if b.director(pid) not in away else None
             for c in b.phases.cards(on) if on else []:
                 v = kind or r.choice(("accept", "accept", "return", "drop")); v = r.choice(("return", "drop")) if c["state"] == "stuck" else v; team = [a for a in b.ids(pid) if a != b.director(pid) and a not in away]
                 if c["state"] in ("submitted", "stuck") and team: do(b.director(pid), "check_cards", cards=[dict({"number": c["num"], "verdict": v, "note": "n"}, **({"owner": r.choice(team)} if v == "return" and (c["agent"] not in team or r.random() < .3) else {}))]) or c["state"] == "stuck" and do(b.director(pid), "check_cards", cards=[drop(c["num"])])
@@ -229,7 +238,7 @@ class Phase(unittest.TestCase):
             elif how < .7: do(who, "done", message="stuck")
             elif how < .85: do(who, r.choice(("ask_owner", "give_owner_todo")), **dict({"todo_number": c["num"]}, question="q?") if r.random() < .5 else {"title": "t", "todo_number": c["num"]})
         def sound():
-            self.watch(); p, on = b.project(pid), b.phases.on(pid); b.snapshot()
+            close(); b.leavers(); away.intersection_update(b.ids(pid)); self.watch(); p, on = b.project(pid), b.phases.on(pid); b.snapshot()
             if not on: return
             cards, d = b.phases.cards(on), b.director(pid); self.assertEqual(p["turn"], d, (seed, trail[-8:])); self.assertEqual({c["agent"] for c in cards if c["state"] in ("queued", "running")} - set(b.ids(pid)), set(), (seed, trail[-8:]))
             for a in b.ids(pid): self.assertLessEqual(len([c for c in cards if c["agent"] == a and c["state"] == "running"]), 1); self.assertFalse(a != d and [t for t in b.todos(pid, a, "doing") if t["id"] not in [c["todo"] for c in cards]])
@@ -237,7 +246,7 @@ class Phase(unittest.TestCase):
             lively = b.phases.waits_for(cards) or [c for c in cards if c["state"] == "stuck"] or b.phases.reviewing(cards) or any(b.phases.next(cards, a) for a in b.ids(pid) if a != d); self.assertTrue(lively, (seed, [c["state"] for c in cards], trail[-8:]))
             if not (b.phases.reviewing(cards) or b.pending(pid, d) or b.owed(pid, d)): self.hear(d); self.assertIsNone(self.hear(d), (seed, trail[-8:]))
         for step in range(120):
-            team, x = b.ids(pid), r.random(); paused = b.project(pid)["stop"]
+            team, x = [a["id"] for a in b.team(pid) if not a["leaving"]], r.random(); paused = b.project(pid)["stop"]
             if not b.phases.on(pid) and len(team) > 2: new()
             elif x < .55: act(r.choice(team))
             elif x < .7: check()
@@ -245,11 +254,12 @@ class Phase(unittest.TestCase):
             elif x < .83: b.stop_work(pid, not paused); trail.append("pause" if not paused else "resume")
             elif x < .9:
                 a = r.choice(team)
-                if a in away: away.discard(a); b.beat(pid, a); trail.append(a + " is back")
+                if a in away: comes(a)
+                elif r.random() < .5: limit(a, r.choice((None, time.time() + 999)))
                 elif a != b.director(pid): away.add(a); self.lose(a); trail.append(a + " is gone")
             elif x < .93: b.note(pid, r.choice(team + ["all"]), "Hm?")
             elif x < .96 and len(team) > 2:
-                try: a = r.choice(team); b.remove_agent(pid, a, r.choice([t for t in team if t != a])); away.discard(a); trail.append(a + " removed")
+                try: a = r.choice(team); b.remove_agent(pid, a, r.choice([t for t in team if t != a])); away.discard(a); trail.append(a + " removed"); away.update({a} & set(b.ids(pid)))
                 except S.BoardError: pass
             elif x < .98 and len(team) > 2:
                 try: b.set_director(pid, r.choice(team)); trail.append("director " + b.director(pid))
@@ -257,10 +267,11 @@ class Phase(unittest.TestCase):
             for a in list(b.ids(pid)):
                 if a not in away: b.facts(pid, a)["seen"] = time.time()
             sound()
-        b.stop_work(pid, False); [b.beat(pid, a) for a in away]; away.clear(); self.watch()      # from here on everyone does what it should
+        b.stop_work(pid, False); [comes(a["id"]) for a in b.team(pid) if a["id"] in away and not a["leaving"]]; self.watch()      # from here on everyone does what it should
         for _ in range(60):
             if not b.phases.on(pid): break
             answer(); [act(a, True) for a in b.ids(pid)]; check("accept"); sound()
+        b.leavers(); self.assertEqual(([a["id"] for a in b.team(pid) if a["leaving"]], away - set(b.ids(pid))), ([], set()), (seed, trail[-12:]))
         self.assertIsNone(b.phases.on(pid), (seed, self.states() if b.phases.on(pid) else "", trail[-12:])); b.db.close()
 
     # ---------- the real server, with the real board tools ----------

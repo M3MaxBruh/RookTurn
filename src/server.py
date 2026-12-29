@@ -32,6 +32,7 @@ import phases  # noqa: E402
 import usage  # noqa: E402
 import connections  # noqa: E402
 import hidden  # noqa: E402
+import limits  # noqa: E402
 import local_server  # noqa: E402
 import shell  # noqa: E402
 import terminals  # noqa: E402
@@ -66,6 +67,7 @@ FILL = ("How to fill it: look through the board (status with show and \"messages
         "Write what a fresh agent needs, not a history. That is what the project is and how it is built, how things are done here, what the owner wants, decisions and why, what didn't work. Check it against the files, and leave out what is no longer true.")
 NO_VAULT = "The folder %s is no longer in the project's folder. Put it back under that name, or create a new vault."
 QUITTING = "The app is quitting and ending its agents."
+LEAVING = "It is leaving the team, as soon as the other card is in."
 RESERVED = {"owner", "board", "you", "everyone"}      # names the page and the messages already use
 STARTING = 90        # seconds a new terminal gets to connect before it counts as offline
 RETURN_AFTER = float(os.environ.get("BOARD_RETURN_AFTER", "60"))      # seconds before a lost agent's control goes back
@@ -76,6 +78,12 @@ SILENT = 300         # the same for one that nobody saw stop, for example becaus
 SETTLE = float(os.environ.get("BOARD_SETTLE", "10"))      # seconds after opening in which terminals left open reconnect by themselves
 CONVERSATION = re.compile("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")      # how all four tools name one. It goes into a command, so nothing else will do
 STAYS = 5            # seconds in which one that could not be closed still counts as closing: often it ends a moment later
+A_LITTLE = 60        # seconds after the end of a usage limit until the agent is opened again
+SOON, HOURLY = (float(x) for x in os.environ.get("BOARD_LIMIT_TRIES", "300,3600").split(","))      # the same when the end is not known: the first try, and every one after it
+TRYING = 300         # seconds after which one that was opened again counts like any other, whatever it does
+LASTS = 600          # seconds it has to go on after a limit before the next one is news for the owner
+DOUBTS = 600         # seconds after an error in which a plan that turns out to be used up explains it
+FARTHEST = 40 * 86400      # no limit ends later than this. A time beyond it was misread
 LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not connected"
 SHORT = 300          # characters an older message between agents keeps in a status that is not full
 SHORT_NOTE = 160     # the same for how a finished To Do went
@@ -139,6 +147,12 @@ def fits(text, what):
     return text
 
 
+def when(t):
+    """A moment in this Mac's own time, such as 3:00 PM, with the day if that is not today."""
+    text = time.strftime("%I:%M %p", time.localtime(t)).lstrip("0")
+    return text if time.strftime("%j", time.localtime(t)) == time.strftime("%j", time.localtime(time.time())) else text + time.strftime(" on %B ", time.localtime(t)) + str(time.localtime(t).tm_mday)
+
+
 def clip_line(text, most=100):
     """The beginning of a text in one line, to say which one is meant."""
     text = " ".join(text.split())
@@ -182,7 +196,7 @@ CREATE TABLE IF NOT EXISTS inbox(
   delivered INTEGER DEFAULT 0, wakes INTEGER DEFAULT 1, message INTEGER);
 CREATE TABLE IF NOT EXISTS agents(
   seq INTEGER PRIMARY KEY, project INTEGER, id TEXT, kind TEXT, provider TEXT, model TEXT,
-  label TEXT, clock REAL DEFAULT 0, pick TEXT, added REAL, removed REAL, effort TEXT, base TEXT, provider_type TEXT, own_window INTEGER DEFAULT 0, away INTEGER DEFAULT 0, conversation TEXT, UNIQUE(project, id));
+  label TEXT, clock REAL DEFAULT 0, pick TEXT, added REAL, removed REAL, effort TEXT, base TEXT, provider_type TEXT, own_window INTEGER DEFAULT 0, away INTEGER DEFAULT 0, conversation TEXT, at_limit TEXT, leaving INTEGER DEFAULT 0, UNIQUE(project, id));
 CREATE TABLE IF NOT EXISTS looks(
   id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, asker TEXT, agent TEXT, task TEXT,
   report TEXT, created REAL, started REAL, finished REAL);
@@ -224,6 +238,7 @@ class Board:
         self.usage = None     # usage.py, set by main
         self.updates = updates.Updates(self, BoardError)
         self.paused_at, self.resuming = {}, set()
+        self.limits = {(a["project"], a["id"]): json.loads(a["at_limit"]) for a in self.q("SELECT project, id, at_limit FROM agents WHERE at_limit IS NOT NULL AND removed IS NULL")}      # see reached_limit
         self.on_team = lambda: None      # called when a team changes, so local agents start and stop
 
     # ---------- small helpers ----------
@@ -390,6 +405,7 @@ class Board:
             "closing": False, "now": False, "kept": "", "kept_at": 0.0, "kept_from": 0.0, "tries": 0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
             "failed": "", "reached": False, "tools": 0.0, "first": False, "again": 0.0, "blind": False, "told": False,      # tools: when its program fetched the board's tools. first: its first turn is still to come. again: since when it waits for a second one. blind: it works without the tools
             "resuming": "", "pick_up": False, "stuck_told": set(), "gave_up": False,      # for one that directs a phase: the stuck cards it was told of, and a local model that could not check the cards
+            "doubt": 0.0,      # since when a turn that ended with an error may have been the end of its plan
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
     def forget(self, pid, agent):
@@ -412,7 +428,7 @@ class Board:
 
     def gone(self, pid):
         """The same, also while work is paused."""
-        gone = [a["id"] for a in self.team(pid) if self.mood(pid, a)[0] in ("offline", "failed", "paused")]
+        gone = [a["id"] for a in self.team(pid) if self.mood(pid, a)[0] in ("offline", "failed", "paused") and not a["leaving"]]
         if not gone:
             return [], "Nothing to reconnect. Every agent is connected or starting."
         if any(self.settling(pid, a) for a in gone):
@@ -422,6 +438,10 @@ class Board:
     def connected(self, pid, agent):
         f = self.facts(pid, agent)
         return time.time() - f["seen"] < LOST_AFTER and not f["down"]
+
+    def able(self, pid, agent):
+        """Whether it is here and can be given something."""
+        return self.connected(pid, agent) and not self.limit(pid, agent) and not self.member(pid, agent)["leaving"]
 
     def say(self, pid, sender, body, recipient="", kind="system", rnd=None, pick=None):
         num = self.run("INSERT INTO messages(project,sender,recipient,body,kind,round,pick,created) VALUES(?,?,?,?,?,?,?,?)",
@@ -466,7 +486,7 @@ class Board:
 
     def start_clock(self, pid):
         p = self.project(pid)
-        if p["turn"] != "open" and not p["since"] and self.connected(pid, p["turn"]) and not self.is_stopped(p) and not (self.facts(pid, p["turn"])["waiting"] and self.phases.on(pid)):
+        if p["turn"] != "open" and not p["since"] and self.connected(pid, p["turn"]) and not self.limit(pid, p["turn"]) and not self.is_stopped(p) and not (self.facts(pid, p["turn"])["waiting"] and self.phases.on(pid)):
             self.run("UPDATE projects SET since=? WHERE id=?", time.time(), pid)
 
     def set_turn(self, p, turn, opened_by=None):
@@ -611,7 +631,7 @@ class Board:
             if o is None:
                 return "open" if self.has_mail(p["id"], agent) else None
             of = self.facts(p["id"], o)
-            other_may_take = (self.connected(p["id"], o) and not (of["epoch_seen"] == p["epoch"] and of["waiting"]) and
+            other_may_take = (self.able(p["id"], o) and not (of["epoch_seen"] == p["epoch"] and of["waiting"]) and
                               (self.todos(p["id"], o, "open", "doing") or self.has_mail(p["id"], o)))
             if not other_may_take or time.time() - p["opened_at"] > OPEN_GRACE:
                 return "open"
@@ -834,7 +854,7 @@ class Board:
         d, out = self.director(pid), []
         for a in self.team(pid):
             f, on = self.facts(pid, a["id"]), self.connected(pid, a["id"])
-            is_ = ["you"] if a["id"] == agent else [] if on else [f["down"] or "not connected"]
+            is_ = ["you"] if a["id"] == agent else ["leaving the team"] if a["leaving"] else [self.limit_text(pid, a["id"])] if self.limit(pid, a["id"]) else [] if on else [f["down"] or "not connected"]
             if a["id"] == d:
                 is_.insert(0, "director")
             if short:
@@ -1120,7 +1140,7 @@ class Board:
     def answers_for(self, pid):
         """Who answers what the owner writes to everyone: the director, or in a pair whoever has control, else the first that is there."""
         turn, team = self.project(pid)["turn"], self.ids(pid)
-        return self.director(pid) or (turn if turn in team else next((a for a in team if self.connected(pid, a)), team[0]))
+        return self.director(pid) or (turn if turn in team else next((a for a in team if self.able(pid, a)), team[0]))
 
     def owed(self, pid, agent, seen=None):
         """The owner's messages that this agent has not answered. seen: only those it was given, or only those it was not."""
@@ -1204,7 +1224,7 @@ class Board:
             for (pid, agent), f in list(self.live.items()):
                 if agent not in self.ids(pid) or not self.connected(pid, agent) or not self.runs_hidden(pid, agent):
                     continue
-                if catalog.TOOL.get(self.member(pid, agent)["kind"], self.member(pid, agent)["kind"]) != "codex" or f["needs"] or self.approvals.of(pid, agent):
+                if catalog.TOOL.get(self.member(pid, agent)["kind"], self.member(pid, agent)["kind"]) != "codex" or f["needs"] or self.approvals.of(pid, agent) or self.limit(pid, agent):
                     continue
                 new = [] if f["waiting"] or f["collecting"] else [m["id"] for m in self.owed(pid, agent, False) if m["id"] not in f["told_of"] and m["created"] < time.time() - 0.3]      # it may be just calling the board
                 p, (began, last), now = self.one("SELECT * FROM projects WHERE id=? AND archived=0", pid), f["moves"], time.monotonic()
@@ -1382,6 +1402,10 @@ class Board:
     def reachable(self, pid, agent):
         """Why this agent cannot take control now, or None."""
         f = self.facts(pid, agent)
+        if self.member(pid, agent)["leaving"]:
+            return "%s is leaving the team." % self.name(pid, agent)
+        if self.limit(pid, agent):
+            return "%s is not available: %s." % (self.name(pid, agent), self.limit_text(pid, agent))
         return None if self.connected(pid, agent) or self.mood(pid, self.member(pid, agent))[0] == "paused" else "%s is not available: %s." % (self.name(pid, agent), f["down"] or "it is not connected")
 
     def done(self, pid, agent, message, first_control=None, to=None):
@@ -1411,6 +1435,8 @@ class Board:
         elif to and self.member(pid, to)["id"] != o:
             raise BoardError("You hand back to %s, who directs this team. Say in your message who should go next." % self.name(pid, o) if d else "The other agent here is %s." % self.name(pid, o))
         self.ready_to_hand_over(pid, agent)
+        if not d and self.limit(pid, o):      # in a team this was said above
+            raise BoardError("%s Nothing was sent. Go on with what you can do yourself, or call open_board: it looks at the board when it is back." % self.reachable(pid, o))
         self.say(pid, agent, message, o, "work")
         self.post(pid, o, "%s: %s" % (self.name(pid, agent), message))
         self.set_turn(p, o)
@@ -1464,7 +1490,7 @@ class Board:
         self.ready_to_hand_over(pid, agent)
         if self.solo(pid) and self.todos(pid, agent, "open"):
             raise BoardError("You still have open To Dos. Finish them or link work that needs the owner to ask_owner or give_owner_todo.")
-        left = [t for t in self.todos(pid, None, "open") if self.connected(pid, t["owner"])] if d else []
+        left = [t for t in self.todos(pid, None, "open") if self.able(pid, t["owner"])] if d else []
         if left:        # nobody else may pick these up, so the team would stall
             raise BoardError("There is still work to give out: %s. Do it, hand control to its owner with done, or drop it." % "; ".join("#%d %s (%s)" % (t["num"], t["title"], self.name(pid, t["owner"])) for t in left))
         self.set_turn(p, "open", agent)
@@ -1511,11 +1537,12 @@ class Board:
             if who == "open":
                 continue
             f, to = self.facts(pid, who), self.partner(pid, who)
-            if not to or not f["lost"] or time.time() - f["lost"] < RETURN_AFTER or not self.connected(pid, to):
+            limit = self.limit(pid, who)
+            if not to or not limit and (not f["lost"] or time.time() - f["lost"] < RETURN_AFTER) or not self.able(pid, to):
                 continue
-            if not self.director(pid) and not f["down"]:
+            if not limit and not self.director(pid) and not f["down"]:
                 continue        # a pair waits for a closed terminal
-            why = f["down"] or "it is not connected"
+            why = self.limit_text(pid, who) if limit else f["down"] or "it is not connected"
             text = "%s cannot continue (%s), so control went to %s.%s" % (self.name(pid, who), why, self.name(pid, to), self.reopen_work(pid, who))
             self.say(pid, "system", text)
             self.post(pid, to, text)
@@ -1556,6 +1583,7 @@ class Board:
         elif tool == "start_phase":
             return {"text": self.phases.start(pid, agent, a.get("name"), a.get("cards")), "wait": True}
         elif tool == "check_cards":
+            self.until_stopped(pid)
             text, listens = self.phases.check(pid, agent, a.get("cards"))
             if listens:
                 return {"text": text, "wait": True}
@@ -1578,7 +1606,7 @@ class Board:
             return
         if self.phases.on(pid):
             raise BoardError(self.in_phase(pid))
-        if to != "open" and self.director(pid) and self.reachable(pid, to):
+        if to != "open" and (self.director(pid) or self.limit(pid, to)) and self.reachable(pid, to):
             raise BoardError(self.reachable(pid, to))
         if p["turn"] != "open":
             busy = self.todos(pid, p["turn"], "doing")
@@ -1615,6 +1643,175 @@ class Board:
             self.start_clock(pid)
         self.changed()
 
+    # ---------- an agent at its usage limit ----------
+    # A limit is a pause for one agent: it is closed, keeps its conversation, and is opened again when the limit is over.
+    def limit(self, pid, agent):
+        """What is known of the limit this agent is at now, or None: since, until (or None), again (when it is opened again, or None: when the owner says so), todo, why, tries, trying (since when it is being tried), closed."""
+        r = self.limits.get((pid, agent))
+        return r if r and r["on"] else None
+
+    def save_limit(self, pid, agent, **what):
+        """Kept in the file, so that a restart of the app forgets neither the agent nor what the owner was told."""
+        r = self.limits.setdefault((pid, agent), {"on": False, "since": 0.0, "until": None, "again": None, "todo": None, "why": "", "tries": 0, "trying": 0.0, "closed": False, "back": 0.0, "quit": False, "said": False})
+        r.update(what)
+        self.run("UPDATE agents SET at_limit=? WHERE project=? AND id=? AND removed IS NULL", json.dumps(r), pid, agent)
+        self.changed()
+        return r
+
+    def limit_text(self, pid, agent):
+        until = self.limit(pid, agent)["until"]
+        return "it has reached its limit" + (", until " + when(until) if until else "")
+
+    def reached_limit(self, pid, agent, until=None, why="", by_itself=True):
+        """Its own tool says that its plan is used up. Only ever called when that is certain: its work goes back at once, and it is closed. by_itself: it may be opened again without the owner."""
+        a = next((a for a in self.team(pid) if a["id"] == agent), None)
+        r = self.limit(pid, agent)
+        if not a or a["kind"] == "local" or a["leaving"] or r and not r["trying"]:
+            return
+        now, f, p, d, name, old = time.time(), self.facts(pid, agent), self.project(pid), self.director(pid), self.name(pid, agent), self.limits.get((pid, agent))
+        given, plan = until if until and now < until < now + FARTHEST else None, self.usage.used_up(a["kind"])[1] if self.usage and by_itself else None
+        until = plan or given if a["kind"] == "claude" else given or plan      # Claude's own words can lack the day or the zone
+        # The owner reads of a limit once, not at each new try.
+        told = bool(old) and (old["on"] or now - old["back"] < LASTS or old["quit"] and (old["until"] or 0) > now)
+        doing = self.todos(pid, agent, "doing")
+        r = self.save_limit(pid, agent, on=True, since=now, until=until, why=why, trying=0.0, closed=False, quit=False, said=bool(a["kind"] == "claude" and until and not plan), tries=old["tries"] if told else 0, todo=doing[0]["num"] if doing else old["todo"] if told else None)
+        r = self.save_limit(pid, agent, again=self.next_try(a, r) if by_itself else None)
+        f.update(needs="", idle=False, doubt=0.0, kept="", kept_at=0.0, tries=0)
+        self.approvals.ended(pid, agent)
+        self.close_looks(pid, "It has reached its usage limit.", agent)
+        text, batch, to = "%s reached its usage limit%s." % (name, ", until " + when(until) if until else ""), self.phases.on(pid), self.partner(pid, agent)
+        again = self.reopen_work(pid, agent) if not batch else ""
+        stuck = self.phases.at_limit(pid, agent) if batch else []
+        if p["turn"] == agent:
+            self.settle(p)
+            if to and not batch and p["phase"] == "working" and not p["stop"] and self.able(pid, to):
+                self.set_turn(p, to)
+                again += " %s has control now." % self.name(pid, to)
+        text += again + (" %s decides who gets %s." % (self.name(pid, d), ", ".join("#%d" % n for n in stuck)) if stuck else "")
+        if not told:
+            self.say(pid, "system", text)
+            notify("%s reached its usage limit" % name, "%s: %s" % (p["name"], "It ends at %s." % when(until) if until else "%s tries again by itself." % APP_NAME if r["again"] else "Open %s to have it try again." % APP_NAME), pid)
+        if to and not batch and (again or not told):      # in a phase the stuck card tells the director
+            self.post(pid, to, text + " %s is closed, %s. It goes by the board then, so its work can go to someone else." % (name, "and opened again when the limit is over" if r["again"] else "until the owner has it try again"))
+        if again or stuck:
+            self.post(pid, agent, "You reached your usage limit in the middle of your work and were closed.%s Someone else may have it by now, so do only what the board gives you." % (again.split(".")[0] + "." if doing and not batch else ""), wakes=False)
+        if by_itself and self.usage and (not until or r["said"]):
+            self.usage.ask(a["kind"])
+        self.changed()
+
+    def in_doubt(self, pid, agent):
+        """Its turn ended with an error that can be a limit, but the words were not clear. So look at how much is left of its plan, and until then it stays as it is."""
+        f = self.facts(pid, agent)
+        f["doubt"] = f["doubt"] or time.time()
+        if self.usage:
+            self.usage.ask(self.member(pid, agent)["kind"])
+
+    def next_try(self, a, r):
+        """When an agent at its limit is opened again, or None: only when the owner says so. An ordinary window would come up in front of them again and again, so there only a known time counts."""
+        return r["until"] + A_LITTLE if r["until"] else None if self.window_of(a) else time.time() + (HOURLY if r["tries"] else SOON)
+
+    def limit_over(self, pid, agent, **what):
+        """It works again, or nothing more can be said about it."""
+        self.save_limit(pid, agent, **dict({"on": False, "trying": 0.0, "tries": 0, "back": time.time()}, **what))
+        self.start_clock(pid)
+
+    def answered(self, pid, agent):
+        """Its model has just used a board tool, so it is not at its limit."""
+        r, f = self.limit(pid, agent), self.facts(pid, agent)
+        f["doubt"] = 0.0
+        if not r:
+            return
+        if f["closing"]:      # it is on its way out, so it is opened again at once
+            self.save_limit(pid, agent, again=time.time())
+            return
+        self.limit_over(pid, agent)
+        to = self.partner(pid, agent)
+        if to:
+            self.post(pid, to, "%s is back after its usage limit." % self.name(pid, agent), wakes=False)
+            if self.todos(pid, agent, "open"):
+                self.ring_open_board(pid)      # its work can be given out again
+
+    def try_now(self, pid, agent):
+        """The owner does not want to wait for the end of the limit."""
+        a = self.member(pid, agent)
+        why = self.cannot_try(self.project(pid), a)
+        if why:
+            raise BoardError(why)
+        self.save_limit(pid, a["id"], again=time.time(), since=time.time())
+        self.facts(pid, a["id"]).update(kept="", kept_at=0.0)
+
+    def cannot_try(self, p, a):
+        r = self.limit(p["id"], a["id"])
+        if not r:
+            return "It is not at its limit."
+        if r["trying"]:
+            return "It is being tried now."
+        return "Work is paused." if p["stop"] else CLOSING if p["id"] in self.closing else None
+
+    def limits_due(self):
+        """(the agents at their limit to close now, by project, and those to open again). Looked at twice a second."""
+        out, back, now = {}, [], time.time()
+        for (pid, agent), f in list(self.live.items()):      # a turn that ended with an error, and now the plan turns out to be used up
+            if f["doubt"] and not 0 <= now - f["doubt"] < DOUBTS:
+                f["doubt"] = 0.0
+            if f["doubt"] and self.usage and agent in self.ids(pid) and not self.limit(pid, agent) and self.usage.used_up(self.member(pid, agent)["kind"])[0]:
+                self.reached_limit(pid, agent)
+        for (pid, agent), r in list(self.limits.items()):
+            p, a = self.one("SELECT * FROM projects WHERE id=? AND archived=0", pid), next((a for a in self.team(pid) if a["id"] == agent), None)
+            if not p or not a:
+                del self.limits[(pid, agent)]
+                continue
+            if not r["on"]:
+                continue
+            f = self.facts(pid, agent)
+            if r["trying"]:
+                if f["failed"] or not 0 <= now - r["trying"] < TRYING:
+                    self.limit_over(pid, agent)
+                continue
+            if (not r["until"] or r.get("said")) and r["again"] and self.usage:
+                until = self.usage.used_up(a["kind"])[1]
+                if until and until > now:
+                    r = self.save_limit(pid, agent, until=until, again=until + A_LITTLE, said=False)
+            if p["stop"] or self.quitting or pid in self.closing | self.resuming or self.updates.stopping() or f["closing"]:      # a pause closes it itself, and nothing opens meanwhile
+                continue
+            due = r["again"] is not None and now >= r["again"]
+            if not r["closed"]:
+                if not self.connected(pid, agent) and not self.runs_hidden(pid, agent):
+                    r["closed"] = not self.settling(pid, agent)
+                elif f["kept"] and due:      # it could not be closed, and the limit is over: it waits in its window
+                    self.limit_over(pid, agent)
+                    f["idle"] = True
+                elif not f["kept"] or now - f["kept_at"] >= (15 if f["tries"] < 2 else 60):
+                    f["closing"] = True
+                    out.setdefault(pid, []).append(agent)
+            elif due:
+                here = any(o["id"] != agent and (self.connected(pid, o["id"]) or self.mood(pid, o)[0] == "starting") for o in self.team(pid))
+                if r["since"] < self.opened and not here:      # the app was restarted and nobody of this project is open, so this one waits for Reconnect like the others
+                    self.limit_over(pid, agent, quit=True)
+                elif time.time() - self.opened > SETTLE or r["since"] >= self.opened:
+                    back.append((pid, agent))
+        if out:
+            self.changed()
+        return out, back
+
+    def limit_closed(self, pid, agent, kept=""):
+        """An agent at its limit was closed, or could not be."""
+        f = self.facts(pid, agent)
+        f.update(closing=False, kept=kept, kept_at=0.0 if not kept else time.time() if self.runs_hidden(pid, agent) else float("inf"), tries=f["tries"] + 1 if kept else 0)
+        if not kept and agent in self.ids(pid):
+            self.bye(pid, agent)
+            self.run("UPDATE agents SET away=1 WHERE project=? AND id=?", pid, agent)
+            if self.limit(pid, agent):
+                self.save_limit(pid, agent, closed=True)
+        self.changed()
+
+    def until_stopped(self, pid):
+        """One at its limit is closed in a moment, and only then can its work go to someone else."""
+        end = time.time() + 20
+        there = lambda a: self.limit(pid, a) and not self.limit(pid, a)["trying"] and not self.facts(pid, a)["kept"] and (self.connected(pid, a) or self.runs_hidden(pid, a))
+        while any(there(a) for a in self.ids(pid)) and not self.project(pid)["stop"] and time.time() < end:
+            self.cond.wait(0.5)
+
     # ---------- while work is paused, nobody stays open ----------
     def on_screen(self, pid, agent, lines):
         """What a hidden agent shows has changed: a sign of life, and perhaps a question."""
@@ -1645,7 +1842,7 @@ class Board:
         f, on, busy, asks = self.facts(pid, aid), self.connected(pid, aid), self.at_hand(pid, aid), self.approvals.of(pid, aid)
         news = p["stop_epoch"] != f["stop_seen"] and not f["idle"] and not self.owed(pid, aid, None if f["waiting"] else True)      # one that listens gets a message at once
         at = UNHEARD if news else busy or "Finishing what it is on"
-        stuck = any(r.why == approvals.GO_ON for r in asks)      # a limit, or signed out: that is no question, and it does not go on by itself
+        stuck = bool(self.limit(pid, aid)) or any(r.why == approvals.GO_ON for r in asks)      # a limit, or signed out: that is no question, and it does not go on by itself
         if a["kind"] == "local":
             return ("finishing", at, False) if on and not f["idle"] and (busy or not f["waiting"]) else ("here", "Stands by", False)
         if f["closing"] and not f["kept"]:      # one that could not be closed is tried again now and then, without a word
@@ -1725,6 +1922,8 @@ class Board:
                 self.say(pid, "system", said)
                 self.post(pid, agent, said)
             self.run("UPDATE agents SET away=1 WHERE project=? AND id=?", pid, agent)
+            if self.limit(pid, agent):
+                self.save_limit(pid, agent, closed=True, trying=0.0)
         self.changed()
 
     def cannot_refresh(self, p):
@@ -1824,7 +2023,7 @@ class Board:
         if not was:
             self.forget(pid, agent)
             f["stuck_told"].clear()
-            if self.director(pid) and self.todos(pid, agent, "open"):
+            if self.director(pid) and self.todos(pid, agent, "open") and not self.limit(pid, agent):
                 self.ring_open_board(pid)       # its work can be given out again
             self.start_clock(pid)
             self.changed()
@@ -1937,7 +2136,7 @@ class Board:
         f = self.facts(pid, agent)
         f["needs"] = ""
         self.changed()
-        if not p or f["waiting"] or agent not in self.ids(pid):
+        if not p or f["waiting"] or agent not in self.ids(pid) or self.limit(pid, agent) and not self.limit(pid, agent)["trying"]:
             return None
         new = "" if brief or not f["last_call"] else self.take_notes(pid, agent)
         if new:      # it is told of a new message however often it was reminded before
@@ -2040,7 +2239,7 @@ class Board:
         elif not boss and not before:
             raise BoardError("That makes %d agents, so choose who directs them." % (len(team) + 1))
         if boss and boss != "new":
-            boss = self.member(pid, boss)["id"]
+            boss = self.may_lead(pid, boss) if boss != before else before
             self.phases.may_direct(pid, boss)
         aid = self.enroll(pid, c)
         if self.rules() and self.member(pid, aid)["kind"] != "local":      # AGENTS.md may be from before they were written
@@ -2061,6 +2260,7 @@ class Board:
         if not before:
             raise BoardError("Two agents work as a pair, without a director.")
         if agent != before:
+            self.may_lead(pid, agent)
             self.phases.may_direct(pid, agent)
             self.appoint(pid, agent)
             self.phases.follow(pid)
@@ -2092,13 +2292,56 @@ class Board:
     def cannot_remove(self, pid, agent):
         if self.solo(pid):
             return "A project needs one agent. To take it off the board, remove the project."
-        busy = self.todos(pid, agent, "doing")
-        if busy and self.connected(pid, agent):
-            return "%s is on #%d. Wait for it to finish, or pause work." % (self.name(pid, agent), busy[0]["num"])
-        other = [a for a in self.ids(pid) if a != agent and self.connected(pid, a) and self.phases.works(pid, a)]
-        if other and len(self.ids(pid)) == 3:      # a pair has no phases, and two would be at work without one
-            return "%s is still on a card, and a phase needs three agents. Wait for it to finish, or pause work." % self.name(pid, other[0])
+        if self.member(pid, agent)["leaving"]:
+            return LEAVING
+        if all(a["leaving"] for a in self.team(pid) if a["id"] != agent):
+            return "The others are leaving, and a project needs one agent."
         return None
+
+    def holds(self, pid, agent):
+        """The To Dos it is in the middle of, or stopped on at its limit. During a phase all its cards that are not in yet."""
+        if self.phases.on(pid):
+            return [c["num"] for c in self.phases.unfinished(pid, agent) if c["state"] != "submitted"]
+        r = self.limit(pid, agent)
+        return [t["num"] for t in self.todos(pid, agent, "doing", "open") if t["status"] == "doing" or r and r["todo"] == t["num"]]
+
+    def takes_over(self, pid, agent):
+        """Who gets the work of this one if it is removed, or None: the owner has to choose a director first."""
+        left, d = [a for a in self.ids(pid) if a != agent], self.director(pid)
+        return left[0] if len(left) < 3 else d if d != agent else None
+
+    def stays_for(self, pid, agent):
+        """Whose card has to be in before this one can leave the list: a phase needs three agents, and two would be at work without one."""
+        return next((a for a in self.ids(pid) if a != agent and self.connected(pid, a) and self.phases.works(pid, a)), None) if len(self.ids(pid)) == 3 else None
+
+    def leave_later(self, pid, agent, other):
+        """The owner removed it, but the list still needs it for a moment. It is closed, and nothing can be given to it any more."""
+        name = self.name(pid, agent)
+        self.run("UPDATE agents SET leaving=1, away=1 WHERE project=? AND id=?", pid, agent)
+        cards = self.phases.left(pid, agent, name)
+        self.approvals.ended(pid, agent)
+        self.limits.pop((pid, agent), None)
+        self.run("UPDATE agents SET at_limit=NULL WHERE project=? AND id=?", pid, agent)
+        self.say(pid, "system", "The owner removed %s. It leaves the list when %s's card is in.%s" % (name, self.name(pid, other), " Its unfinished cards: %s." % ", ".join("#%d" % n for n in cards) if cards else ""))
+        self.changed()
+        self.on_team()
+
+    def leavers(self):
+        """Those whose place in the list nobody needs any more."""
+        for a in self.q("SELECT a.project, a.id FROM agents a JOIN projects p ON p.id=a.project WHERE a.leaving=1 AND a.removed IS NULL AND p.archived=0"):
+            if self.solo(a["project"]):      # the others went first
+                self.run("UPDATE agents SET leaving=0 WHERE project=? AND id=?", a["project"], a["id"])
+            elif not self.stays_for(a["project"], a["id"]) and a["project"] not in self.closing:
+                self.run("UPDATE agents SET leaving=0 WHERE project=? AND id=?", a["project"], a["id"])
+                left = [x for x in self.team(a["project"]) if x["id"] != a["id"]]
+                self.remove_agent(a["project"], a["id"], next(x["id"] for x in left if not x["leaving"]) if len(left) > 2 and self.director(a["project"]) == a["id"] else None)
+
+    def may_lead(self, pid, agent):
+        """The owner picks this one as the director."""
+        a = self.member(pid, agent)
+        if a["leaving"] or self.limit(pid, a["id"]):
+            raise BoardError(self.reachable(pid, a["id"]) + " Choose someone else.")
+        return a["id"]
 
     def remove_agent(self, pid, agent, director=None):
         p, agent, before = self.project(pid), self.member(pid, agent)["id"], self.director(pid)
@@ -2106,7 +2349,10 @@ class Board:
         if why:
             raise BoardError(why)
         name, left = self.name(pid, agent), [a for a in self.ids(pid) if a != agent]
-        boss = self.member(pid, director)["id"] if director else before if before != agent else None
+        other = self.stays_for(pid, agent)
+        if other:
+            return self.leave_later(pid, agent, other)
+        boss = self.may_lead(pid, director) if director and director != before else before if before != agent else None
         if len(left) > 2 and boss not in left:
             raise BoardError("%s directs this team. Choose who directs it next." % name)
         if boss and len(left) > 2:
@@ -2114,7 +2360,9 @@ class Board:
         if p["turn"] == agent:
             self.settle(p)
         self.appoint(pid, boss if len(left) > 2 else None)
-        self.run("UPDATE agents SET removed=?, conversation=NULL WHERE project=? AND id=?", time.time(), pid, agent)
+        self.approvals.ended(pid, agent)
+        self.limits.pop((pid, agent), None)
+        self.run("UPDATE agents SET removed=?, conversation=NULL, at_limit=NULL WHERE project=? AND id=?", time.time(), pid, agent)
         to, cards = self.lead(pid), self.phases.left(pid, agent, name)
         moved = [t for t in self.todos(pid, agent, "open", "doing", "blocked") if t["num"] not in cards]
         self.phases.follow(pid)
@@ -2147,7 +2395,7 @@ class Board:
                     for pair in (("decisions", "answered"), ("errands", "finished")))
         team = [(pid, a) for pid in live for a in self.team(pid)]
         count += sum(len(self.approvals.waiting[pid]) for pid in live)
-        count += sum(self.mood(pid, a)[0] in ("approve", "idle", "failed") and not self.approvals.of(pid, a["id"]) for pid, a in team)
+        count += sum(self.mood(pid, a)[0] in ("approve", "idle", "failed", "limit") and not self.approvals.of(pid, a["id"]) for pid, a in team)
         # local agents are left out: they have no program of their own
         names = {a["label"]: 1 for pid, a in team if a["kind"] != "local" and self.connected(pid, a["id"])}
         with NOTICE_LOCK:
@@ -2158,7 +2406,9 @@ class Board:
         f, on = self.facts(pid, a["id"]), self.connected(pid, a["id"])
         if f["down"]:
             return "unavailable", f["down"]
-        near, asks = self.window_of(a), self.approvals.mood(pid, a["id"])
+        near, asks, limit = self.window_of(a), self.approvals.mood(pid, a["id"]), self.limit(pid, a["id"])
+        if limit and not (limit["trying"] and asks):
+            return "limit", "Trying again" if limit["trying"] else f["kept"] or limit["why"] or "Reached its usage limit" + (". It ends at " + when(limit["until"]) if limit["until"] else "")
         if asks:
             return asks
         if not on:
@@ -2214,6 +2464,16 @@ class Board:
             return "openrouter_free" if (m["free"] if m else str(a["model"]).endswith(":free")) else "openrouter"
         return None if a["kind"] == "local" else a["kind"]
 
+    def spent(self, pid, agent, no):
+        """OpenRouter refused with this number. What reached_limit needs if that is surely the end of the money or of today's free requests, else None."""
+        money, a = self.router.money if self.router else {}, self.member(pid, agent)
+        left = money.get("left")
+        if no == "429" and self.usage_of(a) == "openrouter_free" and self.no_free_requests():
+            return {"until": (int(time.time()) // 86400 + 1) * 86400}      # midnight UTC
+        if no == "402" and not (left or 0) > 0 or no == "403" and left is not None and left <= 0:      # with money left it was only too much for this one request, or something else
+            return {"by_itself": False, "why": "%s. %s" % approvals.ROUTER[no]}
+        return None
+
     def no_free_requests(self):
         return bool(self.router and (self.router.money.get("free") or {}).get("left") == 0)
 
@@ -2244,7 +2504,7 @@ class Board:
             why["give_control"] = self.in_phase(pid)
         elif holder:
             why["give_control"] = "%s is in the middle of #%d." % (self.name(pid, p["turn"]), holder[0]["num"])
-        elif d and self.reachable(pid, aid):
+        elif (d or self.limit(pid, aid)) and self.reachable(pid, aid):
             why["give_control"] = self.reachable(pid, aid)
         if self.cannot_remove(pid, aid):
             why["remove"] = self.cannot_remove(pid, aid)
@@ -2269,6 +2529,21 @@ class Board:
             why["direct"] = "%s already directs this team." % a["label"] if d else "Two agents work as a pair, without a director."
         elif cards and self.phases.unfinished(pid, aid):
             why["direct"] = "It still has a card in this phase."
+        elif self.limit(pid, aid):
+            why["direct"] = "It is at its usage limit."
+        limit, holds, can = self.limit(pid, aid), [] if solo else self.holds(pid, aid), ["give_control", "remove", "reopen", "pick_up", "direct", "show", "use_window"]
+        more = {}      # only there when there is something to say, so that everything else looks as it always did
+        if limit:
+            can.append("try_again")
+            if self.cannot_try(p, a):
+                why["try_again"] = self.cannot_try(p, a)
+            t = self.one("SELECT * FROM todos WHERE project=? AND num=? AND status NOT IN ('done','dropped')", pid, limit["todo"] or 0)
+            more["limit"] = {"until": limit["until"], "again": None if limit["trying"] or p["stop"] else limit["again"], "todo": t["num"] if t else None, "to": t["owner"] if t and t["owner"] != aid else None}
+        if a["leaving"]:
+            more["leaving"] = True
+            why.update({k: LEAVING for k in can if k not in why})
+        elif holds:
+            more["leaves"] = {"todos": holds, "to": self.takes_over(pid, aid), "phase": bool(self.phases.on(pid))}
         running, since = bool(card or p["since"] and p["turn"] == aid), card["since"] if card else p["since"]
         return {"id": aid, "label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "model": a["model"],
                 "model_label": self.catalog.describe(a)["model"], "effort": a["effort"], "effort_label": catalog.effort_name(a["effort"]),
@@ -2278,7 +2553,7 @@ class Board:
                 "doing": doing[0]["num"] if doing else None, "owes": [m["id"] for m in self.owed(pid, aid)], "clock": a["clock"] + (now - since if running else 0), "running": running,
                 "quiet": int(now - f["last_call"]) if state in ("approve", "idle", "working", "looking") and f["last_call"] else 0,
                 "plans": self.plan_count(pid, aid), "pick": a["pick"], "usage": self.usage_of(a),
-                "can": {k: k not in why for k in ("give_control", "remove", "reopen", "pick_up", "direct", "show", "use_window")}, "why": why}
+                "can": {k: k not in why for k in can}, "why": why, **more}
 
     @staticmethod
     def message_view(m):
@@ -2512,6 +2787,7 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
         mcp = folder / ("%d-%s-mcp.json" % (pid, agent))
         env = {"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", "MCP_TOOL_TIMEOUT": "2000000000"}
         hooks = {"Stop": [{"hooks": [hook("stop")]}],
+                 "StopFailure": [{"hooks": [hook("failed", " >/dev/null")]}],      # instead of Stop, when a turn ends with an error
                  "Notification": [{"matcher": "permission_prompt", "hooks": [hook("needs")]}],
                  "UserPromptSubmit": [{"hooks": [hook("seen")]}],      # which conversation it is in, also after /clear
                  "SessionStart": [{"hooks": [hook("start", " >/dev/null")]}],      # also after its conversation was compacted. What such a hook prints would go into the conversation
@@ -2659,6 +2935,8 @@ def restore(board, pid, agent=None, pick_up=False, seen=None, paused=False):
         a = board.member(pid, agent)["id"]
         if p["stop"] and not paused and (p["refresh"] or not board.owed(pid, a)):
             raise BoardError(REFRESHING if p["refresh"] else PAUSED)
+        if board.member(pid, a)["leaving"] or board.limit(pid, a):
+            raise BoardError(board.reachable(pid, a))
         gone = [a] if board.mood(pid, board.member(pid, a))[0] in ("offline", "failed", "paused") and not board.settling(pid, a) else []
         why = "" if p["stop"] else why
     if not gone:
@@ -2684,6 +2962,11 @@ def resume(board, pid, choice=None, seen=None, said=None):
         board.until_closed(pid)
         opens = board.project(pid)["stop"] and any(board.mood(pid, a)[0] in ("offline", "failed", "paused") for a in board.team(pid))
         count = restore(board, pid, None, pick_up, seen, paused=True) if opens else 0
+        for a in board.team(pid):      # one at its limit stays closed until that is over, and starts then as the owner chose now
+            if board.limit(pid, a["id"]):
+                board.save_limit(pid, a["id"], since=time.time())
+                if not pick_up:
+                    board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
         board.stop_work(pid, False, said)
         return count
     finally:
@@ -2717,14 +3000,18 @@ def sessions(board, pid, agents, seconds):
         time.sleep(0.2)
 
 
-def close_paused(board, pid, agents):
-    """Close these agents, whose work is paused, the same way as at quitting. Not under the board's lock: it takes a moment. Never forces one."""
-    kept, folder = {}, DATA / "launch"
+def close_paused(board, pid, agents, closed=None):
+    """Close these agents, whose work is paused, the same way as at quitting. Not under the board's lock: it takes a moment. Never forces one.
+
+    closed(project, agent, why it is still there or ""): who hears how it went, if not the pause.
+    """
+    kept, folder, unknown = {}, DATA / "launch", set()
     try:
         if board.hidden:
             board.hidden.expect(pid, agents)
         mine = [s for s in sessions(board, pid, agents, STAYS)[1] if s["agent"] in agents and s["use"] != "other"]
         kept = {a: "It is connected, but not from a terminal %s can recognise. It stands by, or close it yourself" % APP_NAME for a in agents if not any(s["agent"] == a and s["use"] == "agent" for s in mine)}
+        unknown = set(kept)
         for hidden_ones in (True, False):      # a window that cannot be closed does not hold up the others
             group = [s for s in mine if s["hidden"] == hidden_ones and s["agent"] not in kept]
             try:
@@ -2745,7 +3032,61 @@ def close_paused(board, pid, agents):
         with board.cond:
             for a in agents:
                 gone = a in kept and not board.connected(pid, a)      # it left by itself in the meantime
-                board.closed(pid, a, "" if gone else kept.get(a, ""))
+                if closed and gone:      # someone else may get its work, so a lost connection alone does not prove it: its program can have lived on
+                    gone = a in unknown and not board.runs_hidden(pid, a)
+                (closed or board.closed)(pid, a, "" if gone else kept.get(a, ""))
+
+
+def open_again(board, pid, agent):
+    """The limit of this agent is over, or may be. It goes on with its conversation, listens, and does what the board gives it then."""
+    r, p = board.limit(pid, agent), board.project(pid)
+    if not r or p["stop"]:
+        return
+    board.save_limit(pid, agent, trying=time.time(), tries=r["tries"] + 1, closed=False)
+    try:
+        launch(board, p, [agent], load_config(), True)
+    except (BoardError, OSError) as e:
+        board.facts(pid, agent).update(launched=0.0, failed=str(e))
+        board.limit_over(pid, agent)
+
+
+def take_out(board, pid, agent, director=None):
+    """The owner removes an agent. One that is in the middle of something is closed first, so that it cannot go on writing. If it cannot be closed, it stays. Not under the board's lock."""
+    end = time.time() + 20
+    with board.cond:
+        a = board.member(pid, agent)
+        aid, why, f = a["id"], board.cannot_remove(pid, a["id"]), board.facts(pid, a["id"])
+        left = [x for x in board.ids(pid) if x != aid]
+        if why:
+            raise BoardError(why)
+        if board.director(pid) == aid and len(left) > 2 and director not in left:
+            raise BoardError("%s directs this team. Choose who directs it next." % a["label"])
+        if director and len(left) > 2 and director != board.director(pid):      # everything that can be wrong is said before anything is closed
+            board.may_lead(pid, director)
+            board.phases.may_direct(pid, director)
+        while f["closing"]:      # for its limit, or for a pause
+            if time.time() > end:
+                raise BoardError("%s is still closing. Try again in a moment." % a["label"])
+            board.cond.wait(0.5)
+        ends = a["kind"] != "local" and (board.connected(pid, aid) or board.runs_hidden(pid, aid)) and bool(board.todos(pid, aid, "doing") or board.phases.works(pid, aid) or board.limit(pid, aid) or board.stays_for(pid, aid))
+        f["closing"] = ends
+        board.changed()
+    if ends:
+        kept = {}
+        try:
+            close_paused(board, pid, [aid], lambda _, who, why: kept.update({who: why}))
+        finally:
+            with board.cond:
+                f["closing"] = False
+                board.changed()
+        if kept.get(aid, "It did not end"):
+            raise BoardError("%s could not be closed, so it stays on the team. %s." % (a["label"], kept.get(aid, "It did not end")))
+    with board.cond:
+        if ends:
+            board.bye(pid, aid)
+        board.remove_agent(pid, aid, director)
+    if board.hidden and not ends:      # nobody could see it any more, so it does not stay behind
+        threading.Thread(target=board.hidden.finish, args=(pid, aid), daemon=True).start()
 
 
 def restore_all(board, pick_up=False, seen=None):
@@ -3061,6 +3402,8 @@ def end_all(board):
                         board.say(pid, "system", said)
                         board.post(pid, aid, said)
                     board.run("UPDATE agents SET away=1 WHERE seq=?", a["seq"])
+                    if board.limit(pid, aid):      # next time it is opened with the others. While work is paused it keeps its time
+                        board.save_limit(pid, aid, closed=True, trying=0.0) if p["stop"] else board.limit_over(pid, aid, quit=True)
             board.on_team()
         return {"stuck": stuck}
     finally:
@@ -3387,6 +3730,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/act/vault":
             with b.cond:
                 return add_vault(b, pid)
+        if path == "/api/act/remove-agent":
+            with b.cond:
+                b.project(pid)
+            return take_out(b, pid, d["agent"], d.get("director"))
+        if path == "/api/try-again":
+            with b.cond:
+                return b.try_now(pid, d.get("agent"))
         if path == "/api/act/add-agent":
             self.look_again([d])
         with b.cond:
@@ -3416,6 +3766,8 @@ class Handler(BaseHTTPRequestHandler):
                     b.note(pid, d["to"], d["body"])
                     return {"opened": 0, "why": str(e)}
                 b.note(pid, d["to"], d["body"])
+                if b.limit(pid, who):
+                    return {"opened": 0, "why": b.reachable(pid, who)}
                 if b.mood(pid, b.member(pid, who))[0] not in ("paused", "failed"):
                     return {"opened": 0}      # it is there, and gets the message
                 try:
@@ -3442,10 +3794,6 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     b.run("UPDATE agents SET away=1 WHERE project=? AND id=?", pid, aid)      # nothing of it can be running
                 return {"id": aid}
-            elif act == "remove-agent":
-                b.remove_agent(pid, d["agent"], d.get("director"))
-                if b.hidden:      # nobody could see it any more, so it does not stay behind
-                    threading.Thread(target=b.hidden.finish, args=(pid, d["agent"]), daemon=True).start()
             elif act == "use-window":
                 a = b.member(pid, d.get("agent"))
                 if b.mood(pid, a)[0] != "failed":
@@ -3479,6 +3827,17 @@ class Handler(BaseHTTPRequestHandler):
             b.heard(pid, agent, d.get("rootConversationId") or d.get("conversationId") or d.get("session_id"), d.get("transcript_path"))
         if kind == "start" and not d.get("agent_id"):
             b.forget(pid, agent)
+        if f["kept"] and b.limit(pid, agent) and kind in ("seen", "clear") and not d.get("agent_id"):      # it could not be closed, and the owner got it going in its window
+            b.limit_over(pid, agent)
+        if kind == "failed" or kind == "needs" and d.get("paused") == "limit":
+            found = limits.claude(d, time.time()) if kind == "failed" else {"until": None}
+            if not d.get("agent_id"):
+                note_limit(b.member(pid, agent)["kind"], d.get("error") or "limit", found)
+                if found:
+                    b.reached_limit(pid, agent, found["until"])
+                elif d.get("error") == "rate_limit":      # often only a busy server
+                    b.in_doubt(pid, agent)
+            return {}
         if kind == "needs" and not b.window_of(b.member(pid, agent)):
             b.approvals.noticed(pid, agent, str(d.get("message") or "It is waiting for an answer.")[:400], str(d.get("paused")))
         elif kind == "needs":
@@ -3487,6 +3846,7 @@ class Handler(BaseHTTPRequestHandler):
             p = b.one("SELECT name FROM projects WHERE id=?", pid)
             notify("%s needs your approval" % b.name(pid, agent), "%s: answer it in the terminal window" % (p["name"] if p else ""), pid)
         elif kind == "clear":
+            f["doubt"] = 0.0 if d.get("hook_event_name") in ("PostToolUse", "PostToolUseFailure") and not d.get("agent_id") else f["doubt"]      # its model has answered since
             b.approvals.went_ahead(pid, agent, d)
             if f["needs"]:
                 f["needs"] = ""
@@ -3512,6 +3872,15 @@ class Handler(BaseHTTPRequestHandler):
                 return {}
             if d.get("terminationReason") == "USER_CANCELED":      # the owner pressed Escape in a Gemini window, so leave it to them
                 return {}
+            if d.get("terminationReason") == "ERROR":
+                found = limits.gemini(d, time.time())
+                note_limit("gemini", "ERROR", found)
+                if found:
+                    b.reached_limit(pid, agent, found["until"])
+                    return {}
+                b.in_doubt(pid, agent)
+            else:
+                f["doubt"] = 0.0
             why = b.left_early(pid, agent)
             return {"decision": "continue" if "terminationReason" in d else "block", "reason": why} if why else {}
         elif kind == "turn-ended":
@@ -3522,7 +3891,7 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=nudge_codex, args=(pid, str(d.get("thread-id") or ""), why), daemon=True).start()
         return {}
 
-    def agent(self, tool, pid, agent, a, conversation=None):
+    def agent(self, tool, pid, agent, a, conversation=None):      # one of the board's tools
         b = self.board
         with b.cond:
             if str(self.headers.get("User-Agent")).lower().startswith(("curl/", "wget/")):      # it has no board tools and goes around them, which its own program asks the owner about each time
@@ -3546,6 +3915,7 @@ class Handler(BaseHTTPRequestHandler):
                 f["told"] = True
                 b.heard(pid, agent, conversation)
             f["resuming"] = ""      # it came back
+            b.answered(pid, agent)
             if tool == "wait":
                 late = [k for k in b.pending(pid, agent, True) if (k[0], k[2]) not in f["nagged"]]
                 if late:        # it read these but did not acknowledge them; remind it once
@@ -3555,6 +3925,11 @@ class Handler(BaseHTTPRequestHandler):
             if tool == "get_reports":
                 return {"text": b.get_reports(pid, agent, 20, lambda: not self.hung_up())}
             return b.use(tool, pid, agent, a)
+
+
+def note_limit(kind, reason, found):
+    """One line in the log for each turn that ended with an error, so that a limit nobody has seen yet can be recognized next time. Never what the tool wrote."""
+    print("A %s ended its turn with an error (%s). %s as a usage limit." % (kind, reason if re.fullmatch("[A-Za-z_]{1,40}", str(reason)) else "unknown", "Recognized" if found else "Not recognized"), file=sys.stderr, flush=True)
 
 
 def keychain_name():
@@ -3663,12 +4038,19 @@ def main():
             try:
                 with b.cond:
                     now, again = b.to_close(), b.to_reopen()
+                    full, back = b.limits_due()
+                    b.leavers()
                     b.updates.tick()
             except Exception as e:      # the others get their own try
                 print("Paused agents could not be looked at: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
                 continue
             for pid, agents in now.items():
                 threading.Thread(target=close_paused, args=(b, pid, agents), daemon=True).start()
+            for pid, agents in full.items():
+                threading.Thread(target=close_paused, args=(b, pid, agents, b.limit_closed), daemon=True).start()
+            for pid, who in back:
+                with b.cond:
+                    open_again(b, pid, who)
             for pid in again:
                 with b.cond:
                     if pid in b.to_reopen():      # the owner may have stopped it in this moment

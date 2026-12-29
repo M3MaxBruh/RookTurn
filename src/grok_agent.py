@@ -30,10 +30,12 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import approvals  # noqa: E402
+import limits  # noqa: E402
 import permission_hook  # noqa: E402
 
 START = 60               # seconds Grok gets for each step before its first turn
 AGAIN = float(os.environ.get("BOARD_GROK_AGAIN", "3"))      # seconds between two tries to reach the app
+BUSY = float(os.environ.get("BOARD_GROK_BUSY", "60"))      # seconds before one more try after an answer that can mean a short wait or a limit
 SIGNED_OUT, FAILED = 121, 122      # how it ends when it never got as far as the conversation, which may be fine
 WAYS = ("cached_token", "xai.api_key")      # how Grok says that it can start. The person's own sign-in comes first: a key can cost extra
 BOARD_TOOL = re.compile(r"board__[a-z]+(_[a-z]+)*")      # how Grok names the board's own tools
@@ -208,6 +210,7 @@ class Agent:
         self.asks = os.environ.get("BOARD_HOOK_URL") or ""      # set for an agent without a window: the app asks
         self.printing, self.asking, self.fresh, self.shown, self.calls = threading.Lock(), threading.Lock(), True, set(), {}
         self.typed, self.answer, self.busy = queue.Queue(), None, False
+        self.did = self.over_limit = False      # whether this turn got as far as a first step, and whether its last error was one of a limit
         self.running, self.broke_off = set(), False      # the steps it is on, and whether its turn was ended for a message from the owner
 
     # ---------- the window ----------
@@ -261,6 +264,7 @@ class Agent:
             self.stream((u.get("content") or {}).get("text") or "")
         elif kind in ("tool_call", "tool_call_update"):
             self.running.add(u.get("toolCallId"))
+            self.did = True
             call, name = u.get("toolCallId"), str((u.get("rawInput") or {}).get("tool_name") or "") if isinstance(u.get("rawInput"), dict) else ""
             if kind == "tool_call_update" and u.get("title") and call not in self.shown:      # the first word has only the tool's own name
                 self.shown.add(call)
@@ -362,14 +366,16 @@ class Agent:
 
     def turn(self, text):
         """One turn. Returns None when it ended by itself, or (a reason in approvals.PAUSED, what else the owner should know)."""
-        self.refused, self.busy, self.broke_off = "", True, False
+        self.refused, self.busy, self.broke_off, self.did = "", True, False, False
         self.running.clear()
         try:
             why = self.grok.ask("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}).get("stopReason")
         except Said as e:
             if e.code == -32000 or e.status == 401:
                 return "sign_in", "Sign in to it again in the app's settings."
-            return "limit" if e.code == -32003 or e.status in (402, 429) else "error", "It says: " + clean(e)[:300]
+            said = limits.grok(e.code, e.status, clean(e))
+            self.over_limit = said == "wait"
+            return said or ("wait" if e.status == 429 else "error"), "It says: " + clean(e)[:300]
         finally:
             self.busy = False
             self.say("")
@@ -395,6 +401,15 @@ class Agent:
             if new:
                 return new
 
+    def typed_within(self, seconds):
+        """What the owner types in this time, or None."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            try:
+                return self.typed.get(timeout=min(1, max(0.05, end - time.monotonic())))
+            except queue.Empty:
+                self.still()
+
     def next(self):
         """What Grok gets after a turn: what the owner typed, why something was refused, or the board's reminder. None: nothing yet."""
         if not self.typed.empty():
@@ -414,10 +429,18 @@ class Agent:
     def work(self):
         threading.Thread(target=self.keys, daemon=True).start()
         self.start()
-        text = self.cli.prompt
+        text, again = self.cli.prompt, False
         while True:
             problem = self.turn(text)
             self.still()
+            if problem and problem[0] == "wait":      # too busy for a moment, or a limit that it does not call one. The second time in a row it counts
+                if not again:
+                    again = True
+                    self.say("Grok is too busy. %s It is asked again in a moment." % problem[1])
+                    text = self.typed_within(BUSY) or (approvals.TRY_AGAIN if self.did else text)
+                    continue
+                problem = "limit" if self.over_limit else "error", problem[1]
+            again = False
             if problem:
                 self.say("%s. %s\n%s" % (approvals.PAUSED[problem[0]], problem[1], approvals.GO_ON))
                 self.hook("needs", {"paused": problem[0], "message": problem[1]})
