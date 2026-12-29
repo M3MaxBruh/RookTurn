@@ -19,6 +19,7 @@ The app's name is in `src/app.json` and nowhere else. The page writes `{{name}}`
 - `GET /api/state` is the same thing once.
 - Every change is a `POST` with JSON and the header `X-Board: 1`. Success is 200. A refusal is
   400 with `{"error": "..."}`, written for the owner, so show it as it is.
+- A request whose sender has gone is dropped if the board was not free for it yet. Only `/api/quit` and `/api/end-all` count anyway.
 - Inside the Mac app, `window.webkit.messageHandlers.dashboard.postMessage("choose-folder")`
   opens the folder picker, which calls the global `folderChosen(path)`. `path` is `""` on cancel.
 - Text for the board has a limit: 4,000 characters for a message or task, 8,000 for a report, 300 for a title, 600 for a question, 2,000 for its context or for a
@@ -899,6 +900,9 @@ without a question: nobody is at work then. If agents are still running, as afte
 | Permissions | macOS cannot tell that a new build of an ad hoc signed app is the same app. So it may ask again for folders, Terminal and the local network, as after each update by hand. An agent may wait for that | Apple's developer forum, 795739 |
 | Secure Enclave without a certificate | CryptoKit needs no entitlement for it, and a public tool, age-plugin-se, works that way. **Tried:** an ad hoc signed app signed after a touch. A second program with the same key file, told to ask nobody, was refused at once, before and right after the touch, while it could use a key that needs no one | age-plugin-se, forum 786171; our own trial, December 2026 |
 | A certificate made by ourselves | It would give all builds one identity, and Apple's older documents say that this works on Macs that do not know the certificate, because only "the designated requirement" is checked. Whether folder permissions then last is written nowhere, and the same page says "Do not ship apps signed by self-signed certificates". `codesign` wants the key in a keychain on the person's search list, so it cannot be done without touching that. **Not used** | Apple: Code Signing Guide, TN2206, TN3127, `man codesign` |
+
+**macOS holds whoever opens a folder until its question is answered,** and at night nobody answers. So a project's folder is first opened by a thread of its own, without the board's lock (`folder_opens` in `server.py`).
+Only that project waits, however long it takes, and after three seconds a message in its conversation says why. Then its agents come back by themselves. What the owner does in such a project meanwhile is refused after 20 seconds, with the reason in `error`.
 
 **If App Management refuses the exchange**, nothing has changed: the old app opens the board again, the agents come back, and the page says `macOS did not let RookTurn replace itself`, with **Show in Finder** for the new app, to drag it by hand. Allowing it in System Settings is not suggested as a cure: that permission would probably be gone with the next build.
 

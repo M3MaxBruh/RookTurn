@@ -176,7 +176,12 @@ class Updates:
 
     def bring_back(self, m, said):
         b, left = self.board, list(m["projects"])
-        for pid in m["projects"]:
+
+        def one(pid):
+            with b.cond:
+                p = b.one("SELECT path FROM projects WHERE id=? AND archived=0", pid)
+                if p:
+                    b.folder_opens(p["path"], pid, None)      # macOS asks again after an update, and nobody may be there to answer
             end = time.time() + 40
             while True:
                 try:
@@ -194,6 +199,11 @@ class Updates:
             with b.cond:
                 left.remove(pid)
                 self.write(dict(m, projects=left) if left else None)
+        each = [threading.Thread(target=one, args=(pid,), daemon=True) for pid in m["projects"]]      # one that waits does not hold up the others
+        for t in each:
+            t.start()
+        for t in each:
+            t.join()
         with b.cond:
             self.write(None)
             b.changed()

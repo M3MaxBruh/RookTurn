@@ -8,7 +8,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 - When a limit is nearly used up, the agents on that plan are told in time, so they can bring their work to a good stopping point.
 - **Closing a Terminal window no longer ends an agent.** If you close an agent's own window, it continues in the background with its conversation. If you've set RookTurn to open a window for every agent, it stays closed, and its card says why.
 - An agent you started in Terminal once goes back to running without a window at its next start.
-- Fixed: with a very large number of open connections, agents could lose contact with the board.
+- **A question from macOS no longer stops everything.** After an update, macOS may ask whether RookTurn may use a project's folder. Until you answer, only that project waits, and it says so. Then its agents continue by themselves.
 
 ## 0.12.1
 

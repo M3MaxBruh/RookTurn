@@ -84,6 +84,7 @@ SOON, HOURLY = (float(x) for x in os.environ.get("BOARD_LIMIT_TRIES", "300,3600"
 TRYING = 300         # seconds after which one that was opened again counts like any other, whatever it does
 LASTS = 600          # seconds it has to go on after a limit before the next one is news for the owner
 DOUBTS = 600         # seconds after an error in which a plan that turns out to be used up explains it
+FOLDER_WAITS = "This project's folder does not open yet. macOS may be asking on your screen whether %s may use it." % APP_NAME
 FARTHEST = 40 * 86400      # no limit ends later than this. A time beyond it was misread
 ENDS_AGAIN = 60      # seconds in which an agent that was opened again after its window was closed counts as not staying
 OUTLIVES = 10        # seconds a program gets to end after its window. One that is still connected then is waited for
@@ -228,6 +229,7 @@ class Board:
         self.version = 1
         self.opened = time.time()      # main sets it again once agents can really connect
         self.live = {}        # (project, agent) -> live connection facts, not saved
+        self.folders = {}     # path -> whether it has opened since the app started, see folder_opens
         self.closing = set()  # projects whose Terminal windows are being closed
         self.quitting = False # every agent is being ended, because the app quits
         self.models = None    # the local model connections, set by main
@@ -1985,6 +1987,34 @@ class Board:
                 if self.in_force(p) and not self.quitting and p["id"] not in self.closing | self.resuming and all(
                     self.pausing(p, a)[0] in ("closed", "here") and not self.leaving(p, a) and not self.settling(p["id"], a["id"]) for a in self.team(p["id"]))]
 
+    def folder_opens(self, path, pid=None, limit=20):
+        """Before a project's folder is used under the lock. After an update, for example, macOS asks the owner whether this app may open it, and holds the
+        thread that wanted to until there is an answer. So a thread without the lock opens it first, and this lets go of the lock while it waits. limit None: however long it takes."""
+        look, end = self.folders.get(path), time.time() + (limit or 0)
+        if not look:
+            look = self.folders[path] = {"done": threading.Event(), "since": time.time(), "told": False}
+            threading.Thread(target=self.look_into, args=(path, look), daemon=True).start()
+        if look["done"].wait(0.2):      # nearly always
+            return
+        while not look["done"].is_set():
+            if limit is not None and time.time() > end:
+                raise BoardError(FOLDER_WAITS + " Answer it, then try again.")
+            if pid and not look["told"] and time.time() - look["since"] > 3:
+                look["told"] = True
+                self.say(pid, "system", FOLDER_WAITS + " Answer it, and work goes on.")
+                self.changed()
+            self.cond.wait(0.5)
+
+    def look_into(self, path, look):
+        try:
+            with os.scandir(path) as d:
+                next(d, None)
+        except OSError:      # whoever needs it says what is wrong. The next one tries again
+            self.folders.pop(path, None)
+        look["done"].set()
+        with self.cond:
+            self.cond.notify_all()
+
     def until_closed(self, pid):
         """One that is just being closed cannot be opened again before that is over."""
         end = time.time() + 20
@@ -2915,6 +2945,7 @@ def launch(board, p, ids, cfg, pick_up=False, window=False):
 
     pick_up: each goes on with its earlier conversation, if it has one. window: this one time in an ordinary Terminal window.
     """
+    board.folder_opens(p["path"], p["id"])
     team = board.team(p["id"])
     if board.quitting:
         raise BoardError(QUITTING)
@@ -3034,6 +3065,7 @@ def same_as_seen(board, back, seen):
 def restore(board, pid, agent=None, pick_up=False, seen=None, paused=False):
     """Bring back the agents this project had: all that are offline, or just one. paused: also those the owner's pause closed, since it ends now."""
     board.updates.refuse()
+    board.folder_opens(board.project(pid)["path"], pid)
     cfg, p = load_config(), board.project(pid)
     board.until_closed(pid)
     gone, why = (board.gone if paused else board.restorable)(pid) if pid not in board.closing else ([], CLOSING)
@@ -3060,6 +3092,7 @@ def restore(board, pid, agent=None, pick_up=False, seen=None, paused=False):
 def resume(board, pid, choice=None, seen=None, said=None):
     """Work goes on, and the agents that are closed are opened. choice: with their earlier conversations (pick_up, also if nothing is said) or fresh. If they cannot be opened, work stays paused."""
     pick_up = picks_up(choice or "pick_up")
+    board.folder_opens(board.project(pid)["path"], pid)
     if not board.project(pid)["stop"]:
         return 0
     board.updates.refuse()
@@ -3284,6 +3317,7 @@ def start_project(board, folder, goal, choices, boss=None, notes=False):
     folder = os.path.realpath(folder)      # not by a link's name: a link can lead somewhere else tomorrow
     if too_wide(folder):
         raise BoardError("Choose a project folder, not your whole home folder or disk.")
+    board.folder_opens(folder)
     if any(same_folder(p["path"], folder) for p in board.q("SELECT path FROM projects WHERE archived=0")):
         raise BoardError("That folder is already on the board. Open it in Projects and click Reconnect agents.")
     if not isinstance(choices, list) or not choices:
@@ -3331,6 +3365,7 @@ def make_vault(board, p):
 
 def add_vault(board, pid):
     """A vault for a project that is on the board already, and a To Do to fill it: for the director, or in a pair for one of the two, who agree on it."""
+    board.folder_opens(board.project(pid)["path"], pid)
     p = board.project(pid)
     if pid in board.closing:
         raise BoardError(CLOSING)
@@ -3671,10 +3706,22 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return self.headers.get("Host") in hosts and (not origin or origin in tuple("http://" + h for h in hosts))
 
+    def in_turn(self):
+        """Wait until the board is free. False once whoever asked has gone: a request that nobody waits for any more must not stay in line,
+        or they pile up while the board is held for long, until no more connections can be opened."""
+        while not self.board.cond.acquire(timeout=0.5):
+            if self.hung_up():
+                self.close_connection = True
+                return False
+        self.board.cond.release()
+        return True
+
     def do_GET(self):
         u = urlparse(self.path)
         if not self.local():
             return self.send(403, {"error": "Not allowed."})
+        if u.path in ("/api/badge", "/api/state", "/api/events") and not self.in_turn():
+            return
         if u.path == "/":
             text, allowed = page()
             return self.send(200, text, "text/html", allowed)
@@ -3728,6 +3775,8 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if not self.local() or not self.headers.get("X-Board"):
             return self.send(403, {"error": "Not allowed."})
+        if u.path not in ("/api/quit", "/api/end-all") and not self.in_turn():      # those two count also when nobody waits for the answer
+            return
         try:
             body = json.loads(raw or b"{}")
         except ValueError:
@@ -3893,6 +3942,7 @@ class Handler(BaseHTTPRequestHandler):
             elif act == "add-agent":
                 b.updates.refuse()
                 cfg = load_config()
+                b.folder_opens(b.project(pid)["path"], pid)
                 check_folder(b.project(pid))
                 aid = b.add_agent(pid, d)
                 if not b.project(pid)["stop"] or b.member(pid, aid)["kind"] == "local":      # while work is paused it joins, and opens when work goes on

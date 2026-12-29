@@ -283,6 +283,42 @@ class Flow(unittest.TestCase):
         cw = c.start("open_board"); self.assertIn("BOARD IS OPEN", a.text(aw)); self.assertTrue(c.pending(cw))
         aw = a.start("wait"); self.assertIn("BOARD IS OPEN", c.text(cw, 3)); self.assertTrue(a.pending(aw))   # Codex passed, so Claude may take it
 
+    def test_macos_asks_about_a_folder_after_an_update(self):
+        """It holds whoever opens the folder until the owner has answered, which can take a night. Only that project waits for it, and then its agents come back by themselves."""
+        other, asks, patch = Path(self.tmp) / "Elsewhere", Path(self.tmp) / "asks", Path(self.tmp) / "patch"; other.mkdir(); second = post("/api/projects", path=str(other), goal="Go on", agents=[{"kind": "claude"}])["id"]
+        for x in (self.c.p, self.a.p, self.srv): x.kill(); x.wait()
+        db = sqlite3.connect(self.tmp + "/data/board.db"); db.execute("UPDATE projects SET stop=1"); db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('update',?)", (json.dumps({"projects": [self.pid, second], "with": "pick_up", "at": time.time(), "back": False}),)); db.commit(); db.close()
+        patch.mkdir(); (patch / "sitecustomize.py").write_text("import os, sys, time\ndef hook(event, args):\n    if event in ('open', 'os.scandir', 'os.listdir') and isinstance(args[0], str) and args[0].startswith(%r):\n        while os.path.exists(%r): time.sleep(0.05)\nsys.addaudithook(hook)\n" % (os.path.realpath(self.dir), str(asks)))
+        asks.touch(); self.addCleanup(lambda: asks.unlink(missing_ok=True)); self.env.update(PYTHONPATH=str(patch), BOARD_WINDOW="/usr/bin/nc"); self.boot()
+        nc = subprocess.Popen(["/usr/bin/nc", "-U", self.tmp + "/data/run/answers.sock"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); self.addCleanup(lambda: (nc.kill(), nc.wait(), nc.stdin.close(), nc.stdout.close()))
+        once = json.loads(nc.stdout.readline())["once"]; nc.stdin.write(json.dumps({"once": once, "update": "started"}) + "\n"); nc.stdin.flush(); self.assertTrue(json.loads(nc.stdout.readline())["ok"])
+        def now(): return {p["id"]: p for p in json.loads(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(BASE + "/api/state", timeout=3).read())["projects"]}
+        said = lambda p: [m["body"] for m in p["messages"] if "does not open yet" in m["body"]]; end = time.time() + 12
+        while (not said(now()[self.pid]) or now()[second]["stop"]) and time.time() < end: time.sleep(0.1)
+        at = now(); self.assertEqual((len(said(at[self.pid])), said(at[second]), at[self.pid]["stop"], at[second]["stop"]), (1, [], True, False)); asks.unlink(); end = time.time() + 12
+        while now()[self.pid]["stop"] and time.time() < end: time.sleep(0.1)
+        at = now()[self.pid]; self.assertFalse(at["stop"]); self.assertEqual(len(said(at)), 1); self.assertTrue(all(a["state"] == "starting" for a in at["agents"].values()), [a["state"] for a in at["agents"].values()])
+
+    def test_a_folder_that_does_not_open(self):
+        S = server(self.tmp); b = S.Board(":memory:"); held, go = threading.Event(), threading.Event(); real = os.scandir
+        def slow(path): held.set(); go.wait(20); return real(path)
+        with b.cond, mock.patch.object(S.os, "scandir", slow):
+            with self.assertRaisesRegex(S.BoardError, "does not open yet.*Answer it, then try again"): b.folder_opens(str(self.dir), None, 0.3)
+            free = []; t = threading.Thread(target=lambda: free.append(b.cond.acquire(timeout=5) and b.cond.release())); t.start(); threading.Timer(1, go.set).start(); b.folder_opens(str(self.dir)); t.join(); self.assertEqual(free, [None]); held.clear(); b.folder_opens(str(self.dir)); self.assertFalse(held.is_set())      # the lock was free in between, and once is enough
+            b.folder_opens(self.tmp + "/nowhere"); self.assertNotIn(self.tmp + "/nowhere", b.folders)      # whoever needs it says what is wrong
+
+    def test_requests_that_nobody_waits_for_do_not_pile_up(self):
+        S = server(self.tmp); import local_server, socket; b = S.Board(":memory:"); said = []; did = []; srv = local_server.LocalServer(("127.0.0.1", 0), S.Handler); port = srv.server_port
+        with mock.patch.object(S.Handler, "board", b), mock.patch.object(S, "PORT", port), mock.patch.object(S.Handler, "route", lambda self, *a: did.append(a[0])), mock.patch.object(local_server.socketserver.BaseServer, "handle_error", lambda *a: said.append(sys.exc_info()[1])):
+            t = threading.Thread(target=srv.serve_forever, args=(0.05,)); t.start(); self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), t.join())); files = lambda: len(os.listdir("/dev/fd")); before = files()
+            def ask(line, body=""): s = socket.create_connection(("127.0.0.1", port)); s.sendall(("%s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Board: 1\r\nContent-Length: %d\r\n\r\n%s" % (line, port, len(body), body)).encode()); return s
+            with b.cond:      # the board is held, for example by macOS
+                gone = [ask(x, "{}" if x[0] == "P" else "") for _ in range(20) for x in ("GET /api/badge", "GET /api/state", "GET /api/events", "POST /api/agent/beat")]; stays, last = ask("GET /api/badge"), ask("POST /api/end-all", "{}"); time.sleep(1); self.assertGreaterEqual(files() - before, 160); [s.close() for s in gone]; last.close(); end = time.time() + 8
+                while files() - before > 2 and time.time() < end: time.sleep(0.05)
+                self.assertLessEqual(files() - before, 2); self.assertEqual(did, ["/api/end-all"])      # that one counts also when nobody waits for the answer
+            with stays: stays.settimeout(5); self.assertIn(b"200", stays.recv(100))      # who still waits gets the answer
+            self.assertEqual(said, [])
+
     def test_with_more_than_1024_files_open(self):
         """select() refuses such a number, and then every wait of an agent failed."""
         import fcntl, resource, socket
