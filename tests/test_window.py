@@ -27,6 +27,36 @@ class Window(B.Flow):
     def ready(self, num, what): return self.js("(() => { const b = document.querySelector('[data-request$=\"-%d\"] [data-permit=%s]'); return !!b && !b.disabled })()" % (num, what))
     def click(self, num, what): self.assertTrue(until(lambda: self.ready(num, what), 5), self.js("JSON.stringify({hidden: document.hidden, lost: $('#lost').hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id), at: document.querySelector('.request .response')?.getBoundingClientRect(), clip: $('#inboxBody').getBoundingClientRect()})")); self.assertEqual(self.tell("click " + json.dumps("[data-request$='-%d'] [data-permit=%s]" % (num, what))), "clicked")
 
+    def test_plan_rows_in_the_window(self):
+        self.new("claude", "codex", "claude")
+        post("/api/setup/done")
+        self.window()
+        # Real server and WebKit, fixed readings so no account or clock is needed.
+        result = self.js("""(() => {
+            const p=state.projects[0], g=p.agents.claude;
+            g.usage="claude";
+            const w={id:"weekly",label:"Weekly",level:"green",text:"92%",left:92,resets:1900000000};
+            const h={...w,id:"session",label:"5-hour",level:"red",text:"0%",left:0};
+            const plan={name:"Claude",unit:"percent",state:"ok",windows:[w,h]};
+            state.usage={on:true,sources:{claude:plan}};
+            const row=()=>{window.selectProject(p.id);return document.querySelector('#clock [data-plan="claude"]')};
+            const b=row(), name=b.getAttribute("aria-label");
+            const seen=[b.title===name,name.includes("Well behind"),name.includes("On pace"),
+                name.split("Resets").length,[...b.querySelectorAll(".planChip")].map(e=>e.textContent)];
+            b.click();
+            seen.push(document.querySelectorAll("#planDetails .planRow").length);
+            document.querySelector("#sheet").close();
+            p.batch={number:1,name:"Notes",stage:"working",outside:[],incomplete:false,waiting:[],cards:[]};
+            seen.push(row().querySelectorAll(".period").length);
+            plan.windows=[w];plan.state="old";
+            seen.push(row().querySelector(".old").textContent);
+            plan.windows=[];plan.state="signed_out";
+            seen.push(row().textContent);
+            state.usage.on=false;
+            return [...seen,!row()];
+        })()""".replace("\n", " "))
+        self.assertEqual(result, [True, True, True, 3, ["0%", "92%"], 2, 2, "◷ 92%", "Signed out ›", True])
+
     def test_usage_limit_on_the_board(self):
         self.new("claude", "codex", "claude")
         post("/api/setup/done")

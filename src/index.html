@@ -1726,21 +1726,27 @@ function planPace(s,level){
 function planValue(s){
   return s.unit==="dollars"&&s.left==null?"Spent "+s.text:s.text+" left";
 }
-function planMark(level,old){
-  return old?"◷":({green:"✓",yellow:"↘",red:"!"}[level]||"");
-}
-// Readings change independently of clocks, focus and the buttons on the cards.
+// Refresh the readings without replacing a focused button.
 function updatePlans(p){
   for(const b of $$("#clock [data-plan]")){
     const g=p.agents[b.dataset.plan], s=planFor(g);
     if(!s)continue;
-    const old=s.state==="old", value=(s.state==="ok"||old)&&s.text;
-    const level=old?"old":s.level||"plain";
-    const summary=value?[old?"Last reading":"",planValue(s),planPace(s,s.level)].filter(Boolean).join(", "):s.why;
-    const name=g.label+" · "+s.name+" plan details. "+summary;
-    if(b.getAttribute("aria-label")!==name)b.setAttribute("aria-label",name);
-    const mark=planMark(s.level,old);
-    put(b,value?`<span class="planChip ${esc(level)}">${mark?`<b>${mark}</b>`:""}<span class="cut">${esc(s.text)}</span></span>`:"Plan ›");
+    const old=s.state==="old";
+    const rows=["session","weekly"].map(id=>s.windows.find(w=>w.id===id&&w.text)).filter(Boolean);
+    if(!rows.length&&s.text){
+      const label=s.unit==="dollars"?(s.left==null?"Spent":"Balance"):s.unit==="requests"?"Left":"Remaining";
+      rows.push({...s,label});
+    }
+    const summary=rows.map(w=>{
+      const pace=old?"Last reading":planPace(s,w.level)||(s.unit==="percent"?"Pace unknown":"");
+      const reset=w.resets?"Resets "+planTime(w.resets):s.unit==="percent"?"Reset time unavailable":"";
+      return [w.label,w.text,pace,reset].filter(Boolean).join(", ");
+    });
+    const name=[g.label+" · "+s.name+" plan details",...summary,s.why].filter(Boolean).join(". ");
+    if(b.title!==name){b.title=name;b.setAttribute("aria-label",name)}
+    put(b,rows.map(w=>`<span class="period"><span>${esc(w.label)}</span>
+      <span class="planChip ${old?"old":esc(w.level||"plain")}">${old?"◷ ":""}${esc(w.text)}</span></span>`).join("")||
+      (s.state==="signed_out"?"Signed out ›":s.state==="waiting"?"Waiting for reading ›":"Plan details ›"));
   }
 }
 const planTime=t=>new Date(t*1000).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
@@ -1843,18 +1849,18 @@ function faces(p) {
     const server=connection(g.provider), config=agentDescription(g);
     const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
+    const plan=g.leaving?null:planFor(g);
+    const badge=plan?`<button class="periods" data-plan="${esc(g.id)}" aria-haspopup="dialog"></button>`:"";
     if(p.batch&&!p.stop){
       const text=g.limit&&!g.limit.until&&g.limit.todo&&!g.leaving?"At its limit · #"+g.limit.todo:phaseStatus(p,g);
       return `<div class="seat ${g.running?"on":""}"><button class="face ${who}" data-agent="${esc(g.id)}" title="${esc([g.label,text,detailLine,desc].filter(Boolean).join(" · "))}">
         <span class="row">${avatar(who)}<strong class="cut">${esc(g.label)}</strong><span class="time"></span></span>
-        <span class="sub ${limited?"limitStatus":"cut"}">${esc(text)}</span></button></div>`;
+        <span class="sub ${limited?"limitStatus":"cut"}">${esc(text)}</span></button>${badge}</div>`;
     }
     const show=!limited&&g.can.show?showAgent(p.id,g.id,g.shown):"";
     const close=pause&&!updating()&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
     const answer=pause&&!updating()&&!p.refresh&&!p.closing&&g.can.reopen?openForReply(g):"";
     const tools=pause&&(show||close||answer)?`<div class="pauseActions row">${show}${close}${answer}</div>`:show;
-    const plan=g.leaving?null:planFor(g);
-    const badge=plan?`<button class="planButton ${plan.unit==="percent"?"":"wide"}" data-plan="${esc(g.id)}" aria-haspopup="dialog"></button>`:"";
     const progress=pause?`<span class="pauseDetail ${g.attention?"attention":""}"><i class="dot"></i><span>${esc(g.state==="failed"?"Start failed · ":"")}${esc(pause.text)}</span></span>`:
       `<span class="row"><span class="grow"><span class="row status ${limited?"alert limitStatus":g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${esc(statusText(p,g))}</span>
       <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show||p.roster.length===1?"":icon("right")}</span>`;
@@ -1870,7 +1876,7 @@ function faces(p) {
     }
     return `<div class="seat ${on?"on":""} ${pause?"pausing":""}"><button class="face ${who} ${on?"active":""}" data-agent="${esc(g.id)}" title="${esc([g.label,server?sourceName(server):"",config,desc].filter(Boolean).join(" · "))}">
       <span class="row">${avatar(who)}<span class="grow"><strong class="cut">${esc(g.label)}</strong><span class="role cut ${g.role==="director"?"director":""}">${esc(role)}</span></span>
-      <span class="timing"><span class="time"></span>${plan?"":pending}</span></span><span class="row"><span class="configuration cut grow" title="${esc(detailLine)}">${esc(detailLine)}</span>${plan?pending:""}</span>
+      <span class="timing"><span class="time"></span>${pending}</span></span><span class="row"><span class="configuration cut grow" title="${esc(detailLine)}">${esc(detailLine)}</span></span>
       ${progress}</button>${badge}${tools}</div>`;
   }).join(""));
   updatePlans(p);
@@ -3785,28 +3791,26 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 }
 
 /* Plan controls are siblings of the agent buttons. Reserve space by unit, never by value. */
-.seat:has(.planButton){--planWidth:64px}
-.seat:has(.planButton.wide){--planWidth:96px}
-.seat:has(.planButton.wide) .face>.row:first-child{gap:5px}
-.seat:has(.planButton.wide) .face .avatar{width:28px;height:28px}
-.seat:has(.planButton) .face{padding-inline:13px;padding-top:12px}
-.seat:has(.planButton) .face>.row:first-child{gap:7px;min-height:46px}
-.seat:has(.planButton) .face .avatar{width:31px;height:31px;align-self:flex-start;margin-top:3px}
-.seat:has(.planButton) .face .timing{padding-top:24px;min-width:var(--planWidth)}
-.seat:has(.planButton) .face .time{font-size:var(--type-heading)}
-.seat:has(.planButton) .face strong{display:block;white-space:nowrap;line-height:1.3}
-.seat:has(.planButton) .face>.row:first-child>.grow{align-self:flex-start}
-.seat:has(.planButton) .face .owed{font-size:var(--type-small)}
-#clock:has(.planButton) .pausing .face{gap:5px;padding-top:12px}
-#clock:has(.planButton) .pausing .face>.row:first-child{min-height:46px}
-#clock:has(.planButton) .pausing:has(.pauseActions) .face{padding-bottom:44px}
-.planButton:not(.wide) .planChip{width:60px}
-.seat .planButton{position:absolute;top:10px;right:12px;min-height:26px;max-width:var(--planWidth);padding:2px;border:none;border-radius:var(--radius-panel);background:transparent;color:var(--muted);font-size:var(--type-caption);box-shadow:none;transition:none}
-.seat .planButton:hover:enabled{background:var(--line);color:var(--ink)}
+#clock .periods{display:flex;justify-content:space-evenly;align-items:center;position:absolute;bottom:6px;left:7px;right:7px;border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;background:transparent;padding:8px 0 2px;gap:4px;color:var(--muted);font-size:12px;font-weight:550}
+#clock .periods:hover{background:var(--soft)}
+.period{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.period+.period{border-left:1px solid var(--line);padding-left:6%}
+.period .planChip{min-width:44px;font-size:12px;padding:1px 6px}
+#clock:has(.periods) .seat .face{padding-bottom:51px}
+#clock:has(.periods) .seat:not(.solo)>.reveal{bottom:50px}
+#clock:has(.periods) .seat.pausing:has(.pauseActions) .face{padding-bottom:86px}
+#clock:has(.periods) .pauseActions{bottom:49px}
+#clock .solo:has(.periods) .reveal{top:calc(50% - 18px)}
+#clock .solo .periods{justify-content:center;gap:20px}
+#clock .solo .period+.period{padding-left:20px}
+#clock .seat:has(.periods) .face strong{white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+.parallel #clock .periods{font-size:11px}
+.parallel .period{gap:3px}
+.parallel .period .planChip{font-size:11px;min-width:34px;padding:1px 3px}
+.parallel .period+.period{padding-left:3%}
+.parallel #clock .seat:has(.periods){flex-basis:192px}
+.period .planChip{height:auto;min-height:21px;white-space:normal;overflow-wrap:anywhere}
 .planChip{display:flex;gap:3px;align-items:center;justify-content:center;min-width:0;border-radius:var(--radius-panel);color:#0f1721;padding:2px 4px;height:21px;font-size:var(--type-caption);font-weight:700;letter-spacing:-.2px;font-variant-numeric:tabular-nums;background:var(--plan)}
-.planButton.wide .planChip{font-size:var(--type-small);gap:2px;padding-inline:4px}
-.planButton.wide .planChip.plain{padding-inline:7px}
-.seat:has(.planButton.wide) .face .role{font-size:var(--type-small)}
 .planChip.plain{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .planChip.green,.planTrack .green{--plan:#52de9e}
 .planChip.yellow,.planTrack .yellow{--plan:#ffcf4d}
@@ -3863,10 +3867,8 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #clock .solo .description{display:block;white-space:nowrap;margin-top:3px}
 #clock .solo .timing{display:grid;justify-items:end;gap:4px;padding:0;min-width:0}
 #clock .solo .time{font-size:var(--type-heading)}
-#clock .solo:has(.planButton,.reveal) .face{padding-right:calc(32px + var(--planWidth,72px))}
-#clock .solo .planButton,#clock .solo .reveal{right:16px;top:50%;bottom:auto;transform:translateY(-50%)}
-#clock .solo:has(.reveal) .planButton{top:calc(50% - 16px)}
-#clock .solo:has(.planButton) .reveal{top:calc(50% + 16px)}
+#clock .solo:has(.reveal) .face{padding-right:104px}
+#clock .solo .reveal{right:16px;top:50%;bottom:auto;transform:translateY(-50%)}
 #clock .solo .face.active::before{width:26%}
 /* The status slot stays in place even when a daily check finds nothing. */
 #updateSlot{flex:none;height:54px;display:flex;align-items:flex-end}

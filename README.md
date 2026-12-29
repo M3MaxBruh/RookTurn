@@ -92,9 +92,11 @@ RookTurn has no accounts or sign-in of its own. It starts each maker's own comma
 
 Settings shows which ones are ready. Its Sign in button opens the right command for you.
 
-**How much is left.** Each agent's card shows what is left of its plan. For Claude, Codex and Gemini that is the percentage of the weekly limit. The color goes by pace: green if what is left should last until the limit is reset, yellow if it may not, red if it will not at this rate or if nothing is left. Grey means that the number is no longer current. If the 5-hour limit is used up, the card shows that. For OpenRouter it is the dollars left on your key, what was spent today if the key has no limit, or the free requests left. Grok's tool does not say it.
+**How much is left.** Each agent’s card shows the 5-hour and weekly percentages its service reports, even during a phase. Hover over the numbers for the pace and reset times, or click for details. Green means you’re on pace, yellow means you’re behind and red means you’re well behind or out of usage. Grey marks an old reading. When a plan is running low, RookTurn alerts the agents using it and their director so they can find a good stopping point.
 
-RookTurn asks each maker's own tool: Claude and Codex every five minutes, Gemini after it has worked and at most every 15 minutes, and only while such an agent is open in a project that is not paused. That uses no tokens. RookTurn keeps only the numbers. To switch it off, turn off **Show how much is left of your plans** in Settings.
+For OpenRouter, the card shows your key’s remaining balance, today’s spending if the key has no limit, or the number of free requests left. Grok does not report a balance.
+
+RookTurn asks each maker's own tool: Claude and Codex every five minutes, or every two when less than 30% of their 5-hour limit is left, Gemini after it has worked and at most every 15 minutes, and only while such an agent is open in a project that is not paused. That uses no tokens. RookTurn keeps only the numbers. To switch it off, turn off **Show how much is left of your plans** in Settings.
 
 **Check your plan's terms.** Each maker decides how its plans may be used, and can change that. When we looked in December 2026:
 
@@ -192,7 +194,7 @@ Use **Add agent** to bring in help. Adding a second agent keeps work in progress
 
 Keep version 0.11.0 or newer if you use a single agent. Opening a board with a single-agent project in 0.10.3 can stop automatic recovery for other projects on that board.
 
-All agents except local models start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. Local models work through the board and have no Terminal window.
+All agents except local models start in the background. Click Show on an agent’s card to see its session in Terminal. Closing that view leaves the agent running. If you started an agent in its own Terminal window just this once, closing it returns the agent to the background with its conversation. Local models work through the board and have no Terminal window.
 
 Closing the board window hides it. Click RookTurn in the Dock to bring it back.
 
@@ -306,7 +308,7 @@ Most things are in Settings. A few are in `~/Library/Application Support/RookTur
 }
 ```
 
-The `_args` lists are added to the command that starts each agent. Those for Codex count for models through OpenRouter too. With `"windows": true`, new sessions of all agents except local models open in ordinary Terminal windows. Answer their approvals there. Restart RookTurn after changing this setting.
+The `_args` lists are added to the command that starts each agent. Those for Codex count for models through OpenRouter too. With `"windows": true`, new sessions of all agents except local models open in ordinary Terminal windows. Answer their approvals there. Closing one of those windows leaves the agent closed until you reconnect it. Restart RookTurn after changing this setting.
 
 ## Remove it
 
