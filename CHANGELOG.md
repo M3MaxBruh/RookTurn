@@ -2,6 +2,12 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.12.1
+
+- When RookTurn detects that an AI coding agent has reached its usage limit, it closes the agent and keeps its conversation. You can see where work stopped and when the limit resets, if that time is known.
+- Other agents can take over unfinished work. If the team’s director reaches a limit, you can choose a new director.
+- RookTurn tries to reopen the agent after the limit resets. You can also choose Try again or remove a stuck agent from the team, even in the middle of a task. Saved edits stay in your project.
+
 ## 0.12.0
 
 - **Several agents can work at the same time.** In a team, the director hands out work cards in phases and checks every card before the next phase begins.
