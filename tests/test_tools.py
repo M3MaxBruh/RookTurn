@@ -49,8 +49,9 @@ class Demo(unittest.TestCase):
             except Exception: pass
 unittest.main()
 """.replace("case_", "test_"))      # test.sh finds tests by that word, and must not find these here
+        (root / "tests/test_later.py").write_text("import unittest\nclass Later(unittest.TestCase):\n    def case_wrong(self): pass\nunittest.main()\n".replace("case_", "test_"))      # the same name in another file, and this one passes
         r = subprocess.run(["/bin/zsh", "-f", str(root / "tools/test.sh")], env=dict(self.env, TEST_LIMIT="8", TEST_TIMES="1", TEST_JOBS="2"), capture_output=True, text=True, timeout=60); out = r.stdout
-        self.assertEqual((r.returncode, r.stderr), (1, "")); self.assertRegex(out, r"(?m)^in [0-9.]+s test_fine$"); self.assertIn("as planned", out); self.assertTrue(out.endswith("Failed: test_stuck test_wrong\n1 of 3 tests passed\n"), out)
+        self.assertEqual((r.returncode, r.stderr), (1, "")); self.assertRegex(out, r"(?m)^in [0-9.]+s test_demo\.test_fine$"); self.assertRegex(out, r"(?m)^in [0-9.]+s test_later\.test_wrong$"); self.assertIn("--- FAILED test_demo.test_wrong, ", out); self.assertIn("as planned", out); self.assertTrue(out.endswith("Failed: test_demo.test_stuck test_demo.test_wrong\n2 of 4 tests passed\n"), out)
         for part in ("longer than 8 seconds", "it waits here", ": /bin/sleep 77", "/apart", "cleaned up"): self.assertIn(part, out)
 
     def test_dev_ends_what_it_started(self):

@@ -242,7 +242,7 @@ class Local(unittest.TestCase):
         c = self.team(); c.do("add_todos", items=[{"title": "T", "owner": "local-1"}]); n = len(self.m.asked); look = ("read_file", {"path": "notes.md"}); words = lambda: state()["agents"]["local-1"]["pause"]["text"]; seen = []
         def pause(r): self.act("stop", on=True); seen.append(words()); time.sleep(1.2); return look
         def after(r): seen.append(words()); return ("finish_todo", {"number": 1, "result": "ok"})
-        self.m.script = [("start_todo", {"number": 1}), pause, after] + [look] * 3; c.start("done", message="go", to="local-1"); self.agents["codex"].start("wait"); self.until(lambda s: s["stopped"]); time.sleep(0.5); asked = self.m.asked[n:]; self.assertEqual(len(asked), 3)
+        self.m.script = [("start_todo", {"number": 1}), pause, after] + [look] * 3; c.start("done", message="go", to="local-1"); self.agents["codex"].start("wait"); self.until(lambda s: s["stopped"], 60); time.sleep(0.5); asked = self.m.asked[n:]; self.assertEqual(len(asked), 3)      # closing the stand-ins alone takes 12 seconds, and longer on a slow Mac
         self.assertEqual(asked[2]["messages"][-1]["role"], "user"); self.assertIn("Finish #1 and nothing else", asked[2]["messages"][-1]["content"]); self.assertEqual(seen, ["Has not heard of the pause yet", "Finishing #1, T"])
 
     def test_restart_brings_local_agents_back(self):

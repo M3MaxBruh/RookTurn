@@ -11,9 +11,10 @@ OUT="$(mktemp -d)" && [[ -n $OUT && -d $OUT ]] || { echo "No temporary folder co
 mkdir "$OUT/t" && export TMPDIR="$OUT/t" BOARD_TEST_SHARED="$OUT/t"      # what a test leaves goes with it, also when its server was ended by force
 port=${TEST_BASE:-48200}; jobs=${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}; began=$SECONDS
 one() {      # file, class and test: runs it and says how it went, in one piece, since others do the same at this moment
-  python3 -W ignore limit.py "${TEST_LIMIT:-180}" $1 $2.$3 >"$OUT/$3" 2>&1 && touch "$OUT/$3.ok"
-  if [[ ! -e "$OUT/$3.ok" ]]; then print -r -- "--- FAILED $3, $((SECONDS-began)) s after the start"$'\n'"$(tail -40 "$OUT/$3" | awk '{ print /Error|^[-+?] / ? $0 : substr($0, 1, 400) }')"      # the reason is never cut
-  elif [[ -n $TEST_TIMES ]]; then print -r -- "$(grep -o "in [0-9.]*s" "$OUT/$3") $3"; fi
+  local name="${1:r}.$3"      # the file belongs to it: two files can have a test of the same name
+  python3 -W ignore limit.py "${TEST_LIMIT:-180}" $1 $2.$3 >"$OUT/$name" 2>&1 && touch "$OUT/$name.ok"
+  if [[ ! -e "$OUT/$name.ok" ]]; then print -r -- "--- FAILED $name, $((SECONDS-began)) s after the start"$'\n'"$(tail -40 "$OUT/$name" | awk '{ print /Error|^[-+?] / ? $0 : substr($0, 1, 400) }')"      # the reason is never cut
+  elif [[ -n $TEST_TIMES ]]; then print -r -- "$(grep -o "in [0-9.]*s" "$OUT/$name") $name"; fi
 }
 for f in test_{window,approvals,hidden,local}.py test_^(window|approvals|hidden|local).py; do      # the long ones first
   [[ -e $f ]] || continue
