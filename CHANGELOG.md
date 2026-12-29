@@ -2,6 +2,11 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.13.1
+
+- A problem in one project no longer keeps agents in your other projects from coming back after an update, or the next update from installing.
+- When an update has to wait, RookTurn now tells you which project it is waiting for and why.
+
 ## 0.13.0
 
 - Each AI coding agent’s card now shows how much of its 5-hour and weekly limits is left whenever the service reports those numbers. Click the numbers to see when each limit resets.
