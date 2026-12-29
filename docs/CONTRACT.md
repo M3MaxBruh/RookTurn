@@ -437,8 +437,11 @@ Claude, Codex, Gemini, Grok and OpenRouter's models run in a terminal that nobod
 | `can.use_window` | it can be started in an ordinary Terminal window instead |
 
 - `POST /api/act/show` with `agent` opens a Terminal window onto the running agent, or brings the open one forward. Closing that window leaves the agent running.
-- `POST /api/act/use-window` with `agent` starts it again in an ordinary Terminal window. Offer it when the state is `failed`.
-- With `"windows": true` in `config.json`, every agent gets an ordinary Terminal window, as with `use-window`. Its approvals are then answered there.
+- `POST /api/act/use-window` with `agent` starts it again in an ordinary Terminal window. Offer it when the state is `failed`. That counts for this one start: the next one is hidden again.
+- With `"windows": true` in `config.json`, every agent gets an ordinary Terminal window at every start. Its approvals are then answered there.
+- **The owner closes an agent's own window** (not one from Show). What runs in it ends with it, so the board opens the agent once more, hidden and with its conversation, and says so in the conversation of the project. Not if the app itself
+  ended it (a pause, a limit, a removal, an update, quitting), not if it had left by itself before, and never a second time by itself. If it cannot start, its state is `failed`; if it ends within a minute, `offline`. With `"windows": true` it is not
+  opened again. In all three cases `detail` begins with "Its Terminal window was closed". Its To Do or card follows the same rules as for any agent that is not connected.
 - `reopen`, `restore` and `restore-all` also try agents that are `failed` again.
 - Agents keep running after a crash, a forced quit or an update of the app, and reconnect. A proper quit ends them (see Quitting). Removing a project ends its own agents, shown or not. In the removal plan, `windows` counts only
   windows that are open, and an entry has `hidden: true` when it has none.

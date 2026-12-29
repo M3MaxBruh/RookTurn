@@ -99,6 +99,11 @@ class Closing(B.Flow):
         self.assertTrue(until(lambda: state() in ("listening", "working"))); self.assertEqual(["--resume" in x for x in starts()], [False, True, False]); self.assertEqual(self.windows(), n + 1); self.assertTrue(any("started fresh" in m["body"] for m in every()[pid]["messages"]))
         leave.touch(); self.assertTrue(until(lambda: state() == "offline")); time.sleep(0.5); self.assertEqual(len(starts()), 3)      # one that leaves by itself is not started again
 
+    def test_windows_everywhere_and_one_is_closed(self):
+        """The owner wants windows, so none is replaced by a hidden terminal. It only says why the agent is gone."""
+        pid = self.new("claude", "codex"); time.sleep(1.5); subprocess.run([sys.executable, FAKE, "shut", str(self.term), "%d-claude" % pid], check=True); card = lambda: every()[pid]["agents"]["claude"]; self.assertTrue(until(lambda: card()["detail"] == "Its Terminal window was closed"), card()); time.sleep(3)
+        self.assertEqual((card()["state"], card()["hidden"], len((self.term / "args-claude").read_text().splitlines()), [s["agent"] for s in self.open(pid)]), ("offline", False, 1, ["codex"])); self.assertEqual(post("/api/act/reopen", project=pid, agent="claude"), {"ok": True}); self.assertTrue(until(lambda: card()["state"] in ("listening", "working"))); self.assertEqual((card()["hidden"], self.windows()), (False, 2))
+
     def test_refused_by_macos(self):
         pid = self.new("claude", "codex"); (self.term / "deny").touch(); p = self.plan(pid); before = self.open(pid)
         self.assertIn("System Settings", self.remove(pid, close=True, token=p["token"])["error"]); self.assertEqual(self.open(pid), before)

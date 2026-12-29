@@ -283,5 +283,14 @@ class Flow(unittest.TestCase):
         cw = c.start("open_board"); self.assertIn("BOARD IS OPEN", a.text(aw)); self.assertTrue(c.pending(cw))
         aw = a.start("wait"); self.assertIn("BOARD IS OPEN", c.text(cw, 3)); self.assertTrue(a.pending(aw))   # Codex passed, so Claude may take it
 
+    def test_with_more_than_1024_files_open(self):
+        """select() refuses such a number, and then every wait of an agent failed."""
+        import fcntl, resource, socket
+        S = server(self.tmp); soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft < 3000: resource.setrlimit(resource.RLIMIT_NOFILE, (3000, hard)); self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        for least in (3, 1500):
+            low, far = socket.socketpair(); near = socket.socket(fileno=fcntl.fcntl(low, fcntl.F_DUPFD, least)); low.close(); self.assertGreaterEqual(near.fileno(), least); h = S.Handler.__new__(S.Handler); h.connection = near
+            self.assertFalse(h.hung_up()); far.sendall(b"x"); self.assertFalse(h.hung_up()); near.recv(1); far.close(); self.assertTrue(h.hung_up()); near.close(); self.assertTrue(h.hung_up())
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ fake_terminal.py setup DIR DATA       writes the commands and the board's config
 fake_terminal.py open DIR SCRIPT      runs SCRIPT in a shell on a terminal device of its own, as Terminal does
 fake_terminal.py osascript DIR ...    answers the two requests in terminals.py
 fake_terminal.py agent DIR ...        connects to the board as Claude Code, Codex or agy would, and waits
+fake_terminal.py shut DIR PID-AGENT   closes that agent's window as a person does, whatever runs in it: Terminal hangs up its terminal
 fake_terminal.py stop DIR             ends the stand-ins that belong to DIR, and nothing else
 
 Files in DIR change what happens: deny (macOS refuses), stubborn-AGENT (ignores requests to end), quit-AGENT (leaves by itself).
@@ -66,6 +67,10 @@ elif what == "osascript":
     else:
         for f in home.glob("window-*.json"):
             w = json.loads(f.read_text()); print("%d|/dev/%s|%d|1" % (w["id"], w["tty"], running(w)))
+elif what == "shut":
+    f, w = next((f, w) for f in home.glob("window-*.json") for w in [json.loads(f.read_text())] if w["script"].endswith("/%s.command" % rest[0]) and running(w))
+    holder = int(subprocess.run(["/bin/ps", "-o", "ppid=", "-p", str(w["id"])], capture_output=True, text=True).stdout); assert (home / ("pid-%d" % holder)).exists()
+    os.kill(holder, signal.SIGKILL); (home / ("ended-%d" % w["id"])).touch(); f.unlink()      # its end of the terminal goes with it
 elif what == "stop":      # by the ids they left here, and only if that id is still a stand-in of this folder
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src")); import terminals
     ids = [int(f.name[4:]) for f in home.glob("pid-*")]; now = terminals.processes(ids); mine = [i for i in ids if i in now and str(Path(__file__).resolve().parent) in now[i]["command"] and str(home) in now[i]["command"]]

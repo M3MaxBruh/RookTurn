@@ -56,6 +56,7 @@ MAX_AGENTS = 8
 CLOSING = "This project's Terminal windows are being closed."
 PAUSED = "Work is paused. Resume work to open the agents again."
 CLOSED = "Closed while work is paused"
+WINDOW_CLOSED = "Its Terminal window was closed"
 AGAIN = "Closed. Starts again with an empty context"
 CLOSES = "You are closed then, and opened again when work goes on."      # what an agent hears about the pause
 AFRESH = "You are closed then and start again with an empty context. What is only in this conversation is lost, so put what you will need into the To Do's result or the project's files."      # the same, when the owner refreshes the agents
@@ -84,6 +85,8 @@ TRYING = 300         # seconds after which one that was opened again counts like
 LASTS = 600          # seconds it has to go on after a limit before the next one is news for the owner
 DOUBTS = 600         # seconds after an error in which a plan that turns out to be used up explains it
 FARTHEST = 40 * 86400      # no limit ends later than this. A time beyond it was misread
+ENDS_AGAIN = 60      # seconds in which an agent that was opened again after its window was closed counts as not staying
+OUTLIVES = 10        # seconds a program gets to end after its window. One that is still connected then is waited for
 LOST_AFTER = 25      # seconds without a heartbeat before an agent is "not connected"
 SHORT = 300          # characters an older message between agents keeps in a status that is not full
 SHORT_NOTE = 160     # the same for how a finished To Do went
@@ -230,6 +233,7 @@ class Board:
         self.models = None    # the local model connections, set by main
         self.always_windows = False      # config.json can ask for an ordinary Terminal window for every agent
         self.hidden = None    # agents without windows, set by main
+        self.ended_here = set()      # (process id, start) of the shells this app asked to end, so that none of them is taken for a window the owner closed
         self.hook_command = shlex.join([sys.executable or "/usr/bin/python3", str(APP / "permission_hook.py")])      # the same for every agent
         self.approvals = approvals.Approvals(self, notify, STARTING)
         self.accounts = None  # Claude, Codex, Gemini and Grok on this Mac, set by main
@@ -405,6 +409,7 @@ class Board:
             "closing": False, "now": False, "kept": "", "kept_at": 0.0, "kept_from": 0.0, "tries": 0, "since": 0.0, "alive": time.monotonic(),      # the owner's pause: being closed, to be closed at once, why it could not be closed. since: when it began to listen. alive: its last sign of life, on a clock that rests while the Mac sleeps
             "failed": "", "reached": False, "tools": 0.0, "first": False, "again": 0.0, "blind": False, "told": False,      # tools: when its program fetched the board's tools. first: its first turn is still to come. again: since when it waits for a second one. blind: it works without the tools
             "resuming": "", "pick_up": False, "stuck_told": set(), "gave_up": False,      # for one that directs a phase: the stuck cards it was told of, and a local model that could not check the cards
+            "window": None, "shut": "", "reopened": 0.0,      # window: what was last seen of its own Terminal window. shut: why it is gone, if the owner closed that. reopened: when it was opened again for that reason
             "doubt": 0.0,      # since when a turn that ended with an error may have been the end of its plan
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
@@ -1707,8 +1712,8 @@ class Board:
             self.usage.ask(self.member(pid, agent)["kind"])
 
     def next_try(self, a, r):
-        """When an agent at its limit is opened again, or None: only when the owner says so. An ordinary window would come up in front of them again and again, so there only a known time counts."""
-        return r["until"] + A_LITTLE if r["until"] else None if self.window_of(a) else time.time() + (HOURLY if r["tries"] else SOON)
+        """When an agent at its limit is opened again, or None: only when the owner says so. With windows everywhere one would come up in front of them again and again, so there only a known time counts."""
+        return r["until"] + A_LITTLE if r["until"] else None if self.always_windows else time.time() + (HOURLY if r["tries"] else SOON)
 
     def limit_over(self, pid, agent, **what):
         """It works again, or nothing more can be said about it."""
@@ -2019,7 +2024,7 @@ class Board:
     def beat(self, pid, agent, was=None):
         f = self.facts(pid, agent)
         was = self.connected(pid, agent) if was is None else was
-        f["seen"], f["launched"], f["met"], f["reached"], f["failed"] = time.time(), 0.0, True, True, ""
+        f["seen"], f["launched"], f["met"], f["reached"], f["failed"], f["shut"] = time.time(), 0.0, True, True, "", ""
         if not was:
             self.forget(pid, agent)
             f["stuck_told"].clear()
@@ -2420,7 +2425,7 @@ class Board:
                 return "starting", "It is taking long to start"
             if not self.settling(pid, a["id"]) and self.project(pid)["stop"]:
                 return "paused", AGAIN if self.project(pid)["refresh"] else CLOSED
-            return "offline", "Checking whether it is still running" if self.settling(pid, a["id"]) else "Not connected"
+            return "offline", "Checking whether it is still running" if self.settling(pid, a["id"]) else f["shut"] or "Not connected"
         if self.approvals.resting(pid, a["id"]):
             return "working", "Its model is busy. It tries again by itself"
         if f["needs"]:
@@ -2443,7 +2448,7 @@ class Board:
         return "working", ""
 
     def window_of(self, a):
-        """Whether this agent has an ordinary Terminal window of its own."""
+        """Whether this agent has an ordinary Terminal window of its own. own_window is about this one start, see launch."""
         return a["kind"] != "local" and bool(a["own_window"] or self.always_windows)
 
     def uses_openrouter(self):
@@ -2854,7 +2859,8 @@ def start_hidden(board, pid, agent, script):
     except hidden.HiddenError as e:
         with board.cond:
             if agent in board.ids(pid):
-                board.facts(pid, agent).update(failed=str(e), launched=0.0)
+                f = board.facts(pid, agent)
+                f.update(failed=("%s. " % WINDOW_CLOSED if f["reopened"] else "") + str(e), launched=0.0)
                 board.changed()
 
 
@@ -2862,21 +2868,23 @@ def hidden_ended(board, pid, agent, code, expected):
     """A hidden agent's program is over. If it never reached the board, say why it probably could not start."""
     with board.cond:
         if board.one("SELECT 1 x FROM projects WHERE id=? AND archived=0", pid) and agent in board.ids(pid):
-            f = board.facts(pid, agent)
+            f, by_itself = board.facts(pid, agent), not expected and pid not in board.closing and not board.quitting
             board.approvals.ended(pid, agent)
+            if by_itself and f["reached"] and f["reopened"] and time.time() - f["reopened"] < ENDS_AGAIN:
+                f["shut"] = "%s. It was opened again without one, but ended soon after" % WINDOW_CLOSED
             if board.connected(pid, agent):
                 board.bye(pid, agent)
-            elif not f["reached"] and not expected and pid not in board.closing and not board.quitting:
+            elif not f["reached"] and by_itself:
                 kind = board.member(pid, agent)["kind"]
                 name = catalog.NAMES[catalog.TOOL.get(kind, kind)]
-                f.update(launched=0.0, failed="It could not start: %s." % {127: "the %s command was not found" % name, 126: "its project folder could not be opened", 121: "%s is not signed in. Sign in under Settings, then reconnect it" % name}.get(code, "%s closed before it reached the board. A window shows why" % name))
+                f.update(launched=0.0, failed=("%s. " % WINDOW_CLOSED if f["reopened"] else "") + "It could not start: %s." % {127: "the %s command was not found" % name, 126: "its project folder could not be opened", 121: "%s is not signed in. Sign in under Settings, then reconnect it" % name}.get(code, "%s closed before it reached the board. A window shows why" % name))
         board.changed()
 
 
-def launch(board, p, ids, cfg, pick_up=False):
+def launch(board, p, ids, cfg, pick_up=False, window=False):
     """Start these agents: a hidden terminal, or a window, for each one that has a program of its own. Local agents run inside the dashboard.
 
-    pick_up: each goes on with its earlier conversation, if it has one.
+    pick_up: each goes on with its earlier conversation, if it has one. window: this one time in an ordinary Terminal window.
     """
     team = board.team(p["id"])
     if board.quitting:
@@ -2886,23 +2894,91 @@ def launch(board, p, ids, cfg, pick_up=False):
     try:
         for a in team:
             if a["id"] in ids:
-                board.run("UPDATE agents SET away=0 WHERE seq=?", a["seq"])
+                a["own_window"] = int(window)
+                board.run("UPDATE agents SET away=0, own_window=? WHERE seq=?", a["own_window"], a["seq"])
                 resume = board.conversation(a)[0] if pick_up else ""
                 if a["kind"] != "local":
-                    window = board.window_of(a)
-                    script = write_script(p, a, [o["label"] for o in team if o["id"] != a["id"]], cfg, board.owner(), window, None if window else board.hook_command, resume)
-                    if window:
+                    near = board.window_of(a)
+                    script = write_script(p, a, [o["label"] for o in team if o["id"] != a["id"]], cfg, board.owner(), near, None if near else board.hook_command, resume)
+                    if near:
                         open_script(script)
                     elif board.hidden and not os.environ.get("BOARD_NO_TERMINAL"):
                         threading.Thread(target=start_hidden, args=(board, p["id"], a["id"], script), daemon=True).start()
                 # only once it has opened, so one that failed can be tried again at once
-                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, tools=0.0, first=a["kind"] == "gemini", again=0.0, blind=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0)
+                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, tools=0.0, first=a["kind"] == "gemini", again=0.0, blind=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0, window=None, shut="", reopened=0.0)
                 board.forget(p["id"], a["id"])
                 if not resume:      # it starts another one, so the old one is not offered again
                     board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
     finally:
         board.changed()
         board.on_team()
+
+
+def end_sessions(board, pid, found):
+    """terminals.close for this project, and the board knows that it was no closed window that ended them."""
+    ids = [(s["pid"], s["start"]) for s in found]
+    board.ended_here.update(ids)
+    try:
+        said = terminals.close(DATA / "launch", pid, found, DATA / "run")
+    except BaseException:
+        board.ended_here.difference_update(ids)
+        raise
+    board.ended_here.difference_update([i for i, r in zip(ids, said) if r["result"] in ("still_open", "in_use")])
+    return said
+
+
+def look_at_windows(board):
+    """Closing a Terminal window ends what runs in it. Finds the agents whose own window the owner closed. Called once a second.
+
+    One that leaves by itself is something else: its window stays, with a prompt.
+    """
+    with board.cond:
+        if board.quitting:
+            return
+        near = [(p["id"], a["id"]) for p in board.q("SELECT id FROM projects WHERE archived=0") for a in board.team(p["id"])
+                if board.window_of(a) and (board.facts(p["id"], a["id"])["window"] or board.facts(p["id"], a["id"])["launched"] or board.connected(p["id"], a["id"]))]
+    if not near:
+        return
+    procs = terminals.processes()
+    found = {pid: [s for s in terminals.find(DATA / "launch", pid, procs) if not s["hidden"]] for pid in {pid for pid, _ in near}}
+    with board.cond:
+        for pid, agent in near:
+            if agent not in board.ids(pid):
+                continue
+            f, mine = board.facts(pid, agent), [s for s in found[pid] if s["agent"] == agent]
+            s, w = next((s for s in mine if s["use"] == "agent"), None), f["window"]
+            if s:
+                f["window"] = {"shell": (s["pid"], s["start"]), "left": 0, "gone": 0.0, "family": [procs[k] for k in terminals.below(procs, s["pid"]) if procs[k]["tty"] == s["tty"]]}
+            elif w and any((s["pid"], s["start"]) == w["shell"] for s in mine):      # only its prompt is there
+                w["left"] += 1
+                if w["left"] > 1:
+                    f["window"] = None
+            elif w and (procs.get(w["shell"][0], {}).get("start") != w["shell"][1] or not terminals.exists(w["shell"][0])):
+                w["gone"] = w["gone"] or time.monotonic()
+                if w["shell"] in board.ended_here:
+                    f["window"] = None
+                elif not terminals.alive(w["family"]) or time.monotonic() - w["gone"] > OUTLIVES and not board.connected(pid, agent):      # never two in one conversation
+                    window_closed(board, pid, agent)
+
+
+def window_closed(board, pid, agent):
+    """The owner closed the window this agent ran in. It goes on without one, with its conversation. Once: it has no window then that could be closed again."""
+    f, p, a = board.facts(pid, agent), board.project(pid), board.member(pid, agent)
+    f["window"] = None
+    board.approvals.ended(pid, agent)
+    board.bye(pid, agent)
+    if p["stop"] or f["closing"] or a["away"] or a["leaving"] or board.limit(pid, agent) or pid in board.closing or board.quitting:      # it was to end anyway, or is opened again with the others
+        return
+    f["shut"] = WINDOW_CLOSED
+    if board.always_windows or board.updates.stopping():
+        return
+    try:
+        launch(board, p, [agent], load_config(), True)
+        f["reopened"] = time.time()
+        board.say(pid, "system", "The Terminal window of %s was closed. %s is opened again without a window." % ((a["label"],) * 2))
+    except (BoardError, OSError) as e:
+        f.update(launched=0.0, failed="%s. It could not be opened again without one: %s" % (WINDOW_CLOSED, e))
+        board.changed()
 
 
 def picks_up(choice):
@@ -3005,7 +3081,7 @@ def close_paused(board, pid, agents, closed=None):
 
     closed(project, agent, why it is still there or ""): who hears how it went, if not the pause.
     """
-    kept, folder, unknown = {}, DATA / "launch", set()
+    kept, unknown = {}, set()
     try:
         if board.hidden:
             board.hidden.expect(pid, agents)
@@ -3016,7 +3092,7 @@ def close_paused(board, pid, agents, closed=None):
             group = [s for s in mine if s["hidden"] == hidden_ones and s["agent"] not in kept]
             try:
                 for _ in range(2):      # what was found can have been a passing thing, such as a copy a shell made of itself: then a new look finds the right one
-                    said = {r["agent"]: r["detail"].rstrip(".") for r in (terminals.close(folder, pid, group, DATA / "run") if group else []) if r["result"] == "still_open"}
+                    said = {r["agent"]: r["detail"].rstrip(".") for r in (end_sessions(board, pid, group) if group else []) if r["result"] == "still_open"}
                     for s in group:
                         kept.pop(s["agent"], None)
                     kept.update(said)
@@ -3352,7 +3428,7 @@ def end_all(board):
 
         def close(pid, group):
             try:
-                for r in terminals.close(DATA / "launch", pid, group, DATA / "run"):
+                for r in end_sessions(board, pid, group):
                     if errors.get((pid, r["agent"])) == terminals.CHANGED:
                         del errors[(pid, r["agent"])]      # this is a newer look
                     if r["detail"] == terminals.CHANGED and time.time() < end:
@@ -3463,7 +3539,6 @@ def removal_plan(board, pid, sessions, shows=()):
 
 def remove_project(board, pid, close=False, token=""):
     """Take a project off the board, closing its Terminal windows first only if the owner confirmed exactly those."""
-    folder = DATA / "launch"
     def look(agents=()):
         try:
             procs, found = sessions(board, pid, agents, 1)
@@ -3498,7 +3573,7 @@ def remove_project(board, pid, close=False, token=""):
         board.changed()
     try:
         try:
-            results = terminals.close(folder, pid, wanted, DATA / "run")
+            results = end_sessions(board, pid, wanted)
         except (terminals.TerminalError, OSError, subprocess.SubprocessError) as e:
             raise BoardError(str(e))
         after, shows = look()
@@ -3612,9 +3687,10 @@ class Handler(BaseHTTPRequestHandler):
         import select
         import socket
         try:
-            ready, _, _ = select.select([self.connection], [], [], 0)
-            return bool(ready) and not self.connection.recv(1, socket.MSG_PEEK)
-        except OSError:
+            look = select.poll()      # select() itself takes no file numbers from 1024 on
+            look.register(self.connection, select.POLLIN)
+            return bool(look.poll(0)) and not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):      # ValueError: it is closed on this side
             return True
 
     def do_POST(self):
@@ -3798,8 +3874,7 @@ class Handler(BaseHTTPRequestHandler):
                 a = b.member(pid, d.get("agent"))
                 if b.mood(pid, a)[0] != "failed":
                     raise BoardError("%s is not waiting for that." % a["label"])
-                b.run("UPDATE agents SET own_window=1 WHERE project=? AND id=?", pid, a["id"])
-                launch(b, b.project(pid), [a["id"]], load_config(), b.facts(pid, a["id"])["pick_up"])      # as the owner chose before it failed
+                launch(b, b.project(pid), [a["id"]], load_config(), b.facts(pid, a["id"])["pick_up"], window=True)      # as the owner chose before it failed
             elif act == "rename-agent":
                 b.rename_agent(pid, d["agent"], d.get("label"))
             elif act == "set-director":
@@ -4056,6 +4131,15 @@ def main():
                     if pid in b.to_reopen():      # the owner may have stopped it in this moment
                         start_again(b, pid)
     threading.Thread(target=pause, daemon=True).start()
+
+    def windows():
+        while True:
+            time.sleep(1)
+            try:
+                look_at_windows(b)
+            except Exception as e:      # the next look gets its own try
+                print("The agents' Terminal windows could not be looked at: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
+    threading.Thread(target=windows, daemon=True).start()
 
     def knock():
         while True:
