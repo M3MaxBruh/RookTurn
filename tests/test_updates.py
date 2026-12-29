@@ -73,7 +73,7 @@ class Updates(B.Flow):
         end(self.pids()); watchers = lambda: [int(x.split(None, 1)[0]) for x in subprocess.run(["/bin/ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines() if Path(self.tmp).name in x and "--watch-update" in x]
         end(watchers())
         settled(); self.stop_board(); self.srv = subprocess.Popen(["/usr/bin/true"])      # settled asks the board who is still being opened, so first
-        gone = until(lambda: (sweep(self.tmp), left(self.tmp).endswith("  nothing"))[1], 10); still = left(self.tmp); Hidden.stop(self); self.assertTrue(gone, still)
+        gone = until(lambda: (sweep(self.tmp), left(self.tmp).endswith("  nothing"))[1], 20); still = left(self.tmp); Hidden.stop(self); self.assertTrue(gone, still)      # a keeper that never met its app waits 10 seconds for it
     def stop_board(self):
         try: pid = B.get("/api/health")["pid"]; os.kill(pid, signal.SIGKILL)
         except (OSError, ValueError, KeyError, TypeError): return
