@@ -27,6 +27,39 @@ class Window(B.Flow):
     def ready(self, num, what): return self.js("(() => { const b = document.querySelector('[data-request$=\"-%d\"] [data-permit=%s]'); return !!b && !b.disabled })()" % (num, what))
     def click(self, num, what): self.assertTrue(until(lambda: self.ready(num, what), 5), self.js("JSON.stringify({hidden: document.hidden, lost: $('#lost').hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id), at: document.querySelector('.request .response')?.getBoundingClientRect(), clip: $('#inboxBody').getBoundingClientRect()})")); self.assertEqual(self.tell("click " + json.dumps("[data-request$='-%d'] [data-permit=%s]" % (num, what))), "clicked")
 
+    def test_usage_limit_on_the_board(self):
+        self.new("claude", "codex", "claude")
+        post("/api/setup/done")
+        self.window()
+        result = self.js("""(() => {
+            const p=state.projects[0], g=p.agents.codex, $=s=>document.querySelector(s);
+            g.state="limit"; g.limit={until:null,again:null,todo:7,to:null};
+            g.can.try_again=true; g.can.remove=true; g.leaves={todos:[7],to:"claude",phase:false};
+            p.todos=[{num:7,owner:g.id,title:"Fix <img> sync",status:"open"}];
+            window.selectProject(p.id);
+            const seen=[$(".limitStatus").textContent,$("#tasks .phaseReason").textContent,
+                $("#alerts [data-limit=retry]").disabled];
+            seen.push($("#alerts").textContent.includes("Choose Try again"));
+            g.can.try_again=false;
+            for(const reason of ["It is being tried now.", "Work is paused."]){
+                g.why.try_again=reason;
+                p.stop=reason==="Work is paused.";
+                window.selectProject(p.id);
+                const text=$("#alerts").textContent;
+                seen.push(text.split(reason).length===2&&!text.includes("Choose Try again")&&$("#alerts [data-limit=retry]").disabled);
+            }
+            p.stop=false;
+            window.selectProject(p.id);
+            $("#alerts [data-limit=remove]").click();
+            seen.push($(".limitTask p").textContent,!!$(".limitTask img"),document.activeElement.hasAttribute("data-close"));
+            $("#sheet").close();
+            g.leaving=true;
+            window.selectProject(p.id);
+            return [...seen,$(".limitStatus").textContent,!!$("#alerts [data-limit]")];
+        })()""".replace("\n", " "))
+        self.assertEqual(result, ["At its limit", "At its limit", False, True, True, True, "Fix <img> sync", False, True,
+                                  "Closed · Leaving", False])
+
     def test_phase_cards_in_the_window(self):
         pid = self.new("claude", "codex", "claude")
         post("/api/setup/done")

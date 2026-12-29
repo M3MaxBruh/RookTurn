@@ -945,6 +945,8 @@ function agentControls(p) {
   if(!g)return $("#sheet").close();
   $("#heading").textContent=g.label;
   const who=kind(p,g.id), id=esc(g.id), review=p.looks.find(r=>r.agent===g.id), server=connection(g.provider);
+  if(g.leaving||g.limit)return put(el,`<div class="limitInfo"><strong>${esc(statusText(p,g))}${g.role==="director"?" · Director":""}</strong>
+    ${g.leaving?`<p>${esc(limitDetail(p,g))}</p>`:limitActions(p,g)}</div>`);
   const action=(key,attributes,text,style="")=>`<div><button class="${style}" ${attributes} ${g.can[key]?"":"disabled"}>${text}</button>
     <p class="sub">${esc(g.why[key])}</p></div>`;
   put(el,`<div class="row agent-info ${who}">${avatar(who)}<div><strong>${esc(statusText(p,g))}${g.role==="director"?" · Director":""}</strong>
@@ -983,15 +985,26 @@ function renameAgent(p,id){
   };
   input.oninput();input.focus();input.select();
 }
+function removalDetails(p,g){
+  return JSON.stringify([p.director,p.roster,g.label,g.doing,g.leaves,g.leaves?.todos.map(n=>title(p,n)),!!g.limit]);
+}
 function removeAgent(p,id){
   const left=p.roster.filter(a=>a!==id), appoint=p.director===id&&left.length>2;
-  const target=appoint?"the new director":esc(label(p,left.length<3?left[0]:p.director));
+  const g=p.agents[id], leaves=g.leaves;
+  const target=leaves?.to?esc(label(p,leaves.to)):appoint?"the new director":esc(label(p,left.length<3?left[0]:p.director));
   sheet("Remove "+label(p,id)+"?",`<form id="removeAgent" data-id="${esc(id)}" class="stack">
-    <p>Unfinished To Dos and pending requests will go to ${target}. Past messages and finished To Dos will stay on the board.</p>
+    ${leaves?.todos.length||g.limit||g.doing?`<div class="limitInfo">
+      ${(leaves?.todos.length?leaves.todos:g.doing?[g.doing]:[]).map(n=>`<div class="limitTask"><strong>Unfinished To Do · #${n}</strong><p>${esc(title(p,n))}</p></div>`).join("")}
+      <p>RookTurn will stop ${esc(g.label)} before removing it. If it can’t stop the agent, the agent will stay on the board.</p>
+      ${leaves?.phase&&left.length===2?"<p>The agent will leave the list when the other card is in.</p>":""}
+      <p>${leaves?.phase?"The director will decide who takes over any unfinished cards.":"Unfinished To Dos will go to "+target+"."} Edits already saved will stay in the project. Check them before continuing.</p></div>`:
+      `<p>Unfinished To Dos and pending requests will go to ${target}. Past messages and finished To Dos will stay on the board.</p>`}
     ${left.length===2?'<p class="info">The remaining two agents will work as equals.</p>':""}
     ${left.length===1?'<p class="info">The remaining agent will work alone.</p>':""}
-    ${appoint?directorField(options({...p,roster:left}))+guide:""}
+    ${appoint?directorField(options({...p,roster:left.filter(a=>!p.agents[a].limit&&!p.agents[a].leaving)}))+guide:""}
     <div class="actions"><button type="button" data-close>Cancel</button><button class="danger">Remove agent</button></div></form>`);
+  $("#removeAgent")._details=removalDetails(p,g);
+  $("#removeAgent [data-close]").focus();
 }
 
 // OpenRouter's list is too large for each board update. Keep the server's full IDs,
@@ -1266,6 +1279,8 @@ function summary(p) {
   if(p.refresh)return "Refreshing agents";
   if(p.stopped) return "Paused";
   if(p.stop) return "Pausing";
+  const limited=roster(p).find(a=>a.limit&&!a.leaving);
+  if(limited)return limited.label.length>16?"Agent at its limit":limited.label+" at its limit";
   const g=active(p);
   if(!g) return p.todos.length&&p.todos.every(t=>t.status==="done") ? "All To Dos finished" : "Board open";
   if(p.batch)return "Phase "+p.batch.number+" · "+(p.batch.waiting.length?"Waiting for you":p.batch.stage==="review"?"Review":p.batch.cards.filter(c=>c.state==="running").length+" working");
@@ -1524,7 +1539,62 @@ function sidebar(p) {
     <span class="sub">${esc(({ready:"Ready",locked:"Key",off:"Offline",checking:"Checking",empty:"Empty"})[c.status]||"Check")}</span><i class="dot"></i>
     ${c.network?`<span class="cut providerHost">${esc(computer(c))}</span>`:""}</button>`).join(""));
 }
+const retrying=new Set();
+const retryKey=(p,g)=>JSON.stringify([p.id,g.id]);
+function limitTime(seconds){
+  const date=new Date(seconds*1000);
+  const today=date.toDateString()===new Date().toDateString();
+  return date.toLocaleString("en-US",{month:today?undefined:"short",day:today?undefined:"numeric",hour:"numeric",minute:"2-digit"}).replaceAll("\u202f"," ");
+}
+function limitDetail(p,g){
+  const l=g.limit;
+  if(g.leaving)return "Will leave when the other card is in.";
+  if(!l?.todo&&g.why.try_again)return g.why.try_again;
+  if(!l?.todo)return p.stop?"Work paused":l?.again?"Retry at "+limitTime(l.again):"Waiting for you";
+  if(l.to&&l.to!==g.id)return label(p,l.to)+" has #"+l.todo+".";
+  return "Work stopped on #"+l.todo+".";
+}
+function limitActions(p,g){
+  const l=g.limit, busy=retrying.has(retryKey(p,g)), director=p.director===g.id;
+  const timing=g.why.try_again||busy?"":p.stop?"Work is paused.":l.again?"RookTurn will try again at "+limitTime(l.again)+".":"Choose Try again when you’re ready.";
+  const actions=(action,text,key,style="")=>`<button class="${style}" data-limit="${action}" data-project="${esc(p.id)}" data-id="${esc(g.id)}" ${busy||!g.can[key]?"disabled":""}>${esc(text)}</button>`;
+  const eligible=roster(p).some(a=>a.can.direct&&a.id!==g.id&&!a.leaving);
+  return `<div class="limitInfo">
+    ${director?"<p>The team needs a director to assign or review work.</p>":""}
+    ${l.todo?`<p>${esc(limitDetail(p,g))} ${!l.to&&!director&&p.director?esc(label(p,p.director))+" can reassign it.":""}</p>`:""}
+    <p>${l.until?"Limit resets at "+esc(limitTime(l.until))+".":"No reset time was provided."} ${esc(timing)}</p>
+    <p>When ${esc(g.label)} returns, it will wait for a turn.</p>
+    ${g.why.try_again?`<p>${esc(g.why.try_again)}</p>`:""}
+    <div>${actions("retry",busy?"Trying again…":"Try again","try_again","primary")}
+    ${director&&eligible?`<button data-limit="change" data-project="${esc(p.id)}" data-id="${esc(g.id)}" ${busy?"disabled":""}>Change director…</button>`:""}
+    ${g.can.remove?actions("remove","Remove "+g.label+"…","remove","danger"):""}</div></div>`;
+}
+async function limitAction(d){
+  const p=state.projects.find(q=>String(q.id)===d.project), g=p?.agents[d.id];
+  if(!g?.limit||g.leaving||retrying.has(retryKey(p,g)))return;
+  if(d.limit==="retry"){
+    if(!g.can.try_again)return;
+    const key=retryKey(p,g);
+    retrying.add(key);render();
+    try{await send("/api/try-again",{project:p.id,agent:g.id})}
+    finally{retrying.delete(key);render()}
+    return;
+  }
+  $("#inboxSheet").close();
+  if(p!==cur())selectProject(p.id);
+  if(d.limit==="remove"&&g.can.remove)return removeAgent(p,g.id);
+  if(d.limit==="change"&&p.director===g.id){
+    const candidates=p.roster.filter(id=>id!==g.id&&p.agents[id].can.direct&&!p.agents[id].leaving);
+    sheet("Change director?",`<form id="changeDirector" data-from="${esc(g.id)}" class="stack limitInfo">
+      <p>${esc(g.label)} will stay on the team. The new director will take over assignments and review unfinished work.</p>
+      <label>New director<select id="newDirector" required><option disabled selected value="">Choose a director</option>${options({...p,roster:candidates})}</select></label>
+      <div class="actions"><button type="button" data-close>Cancel</button><button class="primary">Change director</button></div></form>`);
+    $("#changeDirector [data-close]").focus();
+  }
+}
 function statusText(p,g) {
+  if(g.leaving)return "Closed · Leaving";
+  if(g.limit)return "At its limit"+(g.limit.until?" until "+limitTime(g.limit.until):"");
   if(g.state==="paused")return "Closed";
   if(g.state==="trust")return "Folder trust";
   if(g.state==="failed")return "Start failed";
@@ -1539,6 +1609,7 @@ function statusText(p,g) {
   return p.turn===g.id?"In control":g.state==="listening"?"Listening":"Working";
 }
 function description(p,g) {
+  if(g.limit||g.leaving)return limitDetail(p,g);
   if(p.stop&&g.pause&&g.state!=="failed")return g.pause.text;
   if(p.batch&&!p.stop&&["working","listening"].includes(g.state))return g.detail||phaseStatus(p,g);
   if(g.state==="looking"){
@@ -1723,7 +1794,8 @@ function phaseLine(p){
   const review=b.stage==="review", verdict=review||accepted||b.stage==="revising";
   const activity=[["running",b.stage==="revising"?"revising":"working"],["queued","queued"],["stuck","stuck"],["returned","returned"],["submitted","awaiting review"]]
     .filter(([s])=>count(s)&&(s!=="submitted"||verdict)).map(([s,name])=>count(s)+" "+name).join(" · ");
-  const status=p.stop?"":review&&!count("stuck")?"Review by "+label(p,p.director):activity;
+  const limits=roster(p).filter(g=>g.limit&&!g.leaving).length;
+  const status=p.stop?"":limits?count("running")+" working · "+limits+(limits===1?" at its limit":" at their limits"):review&&!count("stuck")?"Review by "+label(p,p.director):activity;
   const wait=b.waiting[0];
   const meter=total>12?"":'<span aria-hidden="true" class="phaseMeter">'+Array.from({length:total},(_,i)=>'<i class="'+(i<accepted?"accepted":i<accepted+submitted?"submitted":"")+'"></i>').join("")+'</span>';
   put(el,`<strong class="cut" title="${esc(b.name)}">${esc(b.name)}</strong>
@@ -1763,8 +1835,8 @@ function faces(p) {
   const focus=c.contains(document.activeElement)?document.activeElement:null;
   const position=focus?.closest(".seat")?.querySelector(".face").dataset.agent;
   const replaced=put(c,roster(p).map(g=>{
-    const pause=p.stop&&g.pause;
-    const who=kind(p,g.id), on=g.id===p.turn&&!p.stopped&&(!pause||pause.state==="finishing"), desc=description(p,g);
+    const limited=g.limit||g.leaving, pause=!limited&&p.stop&&g.pause;
+    const who=kind(p,g.id), on=!limited&&g.id===p.turn&&!p.stopped&&(!pause||pause.state==="finishing"), desc=description(p,g);
     const detail=desc, count=g.owes?.length;
     const pending=count?`<span class="owed" title="${count===1?"One note needs a reply":count+" notes need a reply"}">Reply pending</span>`:"";
     const role=g.role==="director"?"Director":g.provider?providerName(g.provider):({claude:"Claude Code",codex:"Codex",gemini:"Antigravity",grok:"Grok Build",openrouter:"OpenRouter"})[g.kind];
@@ -1772,19 +1844,19 @@ function faces(p) {
     const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
     if(p.batch&&!p.stop){
-      const text=phaseStatus(p,g);
+      const text=g.limit&&!g.limit.until&&g.limit.todo&&!g.leaving?"At its limit · #"+g.limit.todo:phaseStatus(p,g);
       return `<div class="seat ${g.running?"on":""}"><button class="face ${who}" data-agent="${esc(g.id)}" title="${esc([g.label,text,detailLine,desc].filter(Boolean).join(" · "))}">
         <span class="row">${avatar(who)}<strong class="cut">${esc(g.label)}</strong><span class="time"></span></span>
-        <span class="sub cut">${esc(text)}</span></button></div>`;
+        <span class="sub ${limited?"limitStatus":"cut"}">${esc(text)}</span></button></div>`;
     }
-    const show=g.can.show?showAgent(p.id,g.id,g.shown):"";
+    const show=!limited&&g.can.show?showAgent(p.id,g.id,g.shown):"";
     const close=pause&&!updating()&&!p.closing&&canInterrupt(g)?`<button data-interrupt="${esc(g.id)}" aria-label="Close ${esc(g.label)} now" aria-haspopup="dialog">Close now</button>`:"";
     const answer=pause&&!updating()&&!p.refresh&&!p.closing&&g.can.reopen?openForReply(g):"";
     const tools=pause&&(show||close||answer)?`<div class="pauseActions row">${show}${close}${answer}</div>`:show;
-    const plan=planFor(g);
+    const plan=g.leaving?null:planFor(g);
     const badge=plan?`<button class="planButton ${plan.unit==="percent"?"":"wide"}" data-plan="${esc(g.id)}" aria-haspopup="dialog"></button>`:"";
     const progress=pause?`<span class="pauseDetail ${g.attention?"attention":""}"><i class="dot"></i><span>${esc(g.state==="failed"?"Start failed · ":"")}${esc(pause.text)}</span></span>`:
-      `<span class="row"><span class="grow"><span class="row status ${g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${statusText(p,g)}</span>
+      `<span class="row"><span class="grow"><span class="row status ${limited?"alert limitStatus":g.attention?"alert":g.state==="looking"?"reading":["offline","unavailable"].includes(g.state)?"disconnected":""}"><i class="dot ${g.state==="working"||g.state==="listening"?"live":g.state==="looking"?"review":""}"></i>${esc(statusText(p,g))}</span>
       <span class="description cut ${on?"":"idle"}">${esc(detail)}</span></span>${g.can.show||p.roster.length===1?"":icon("right")}</span>`;
     if(p.roster.length===1&&!pause){
       const identity=[role,detailLine].filter(Boolean).join(" · ");
@@ -1817,6 +1889,8 @@ function faces(p) {
 }
 function taskRow(p,t) {
   const who=kind(p,t.owner);
+  const stopped=p.agents[t.owner], limited=stopped?.limit?.todo===t.num&&t.status==="open"&&!stopped.leaving;
+  const limitNote=limited?`<p class="phaseReason limitTaskStatus">${esc(statusText(p,stopped))}</p>`:"";
   const blockers=[...p.decisions.filter(d=>d.todo===t.num&&!d.answered).map(d=>"D"+d.num), ...p.errands.filter(d=>d.todo===t.num&&!d.finished).map(d=>"Y"+d.num)];
   const card=p.batch?.cards.find(c=>c.number===t.num);
   if(card){
@@ -1832,13 +1906,13 @@ function taskRow(p,t) {
     else cardLabel=card.state;
     const holds=card.state==="blocked"?blockers.map(b=>`<button class="mini ghost" data-hold="${esc(b)}">${esc(b)}</button>`).join(""):"";
     return `<div class="todo ${t.status} ${who} phaseTask" data-card-state="${esc(card.state)}"><div class="row"><span>#${t.num}</span><span class="flag grow">${esc(cardLabel)}</span>${holds}${t.status==="open"?`<button class="mini ghost" aria-label="Edit To Do #${t.num}" data-edit="${t.num}">${icon("more")}</button>`:""}</div>
-      <p class="preserve">${esc(t.title)}</p>${card.reason?`<p class="phaseReason preserve">${esc(card.reason)}</p>`:""}<div class="row">${avatar(who)}<span class="badge cut">${esc(label(p,t.owner))}</span><span class="cardtime" data-timer="${t.num}"></span></div>
+      <p class="preserve">${esc(t.title)}</p>${limitNote}${card.reason?`<p class="phaseReason preserve">${esc(card.reason)}</p>`:""}<div class="row">${avatar(who)}<span class="badge cut">${esc(label(p,t.owner))}</span><span class="cardtime" data-timer="${t.num}"></span></div>
       ${t.note?`<p class="sub result preserve">${esc(t.note)}</p>`:""}</div>`;
   }
   const state=t.status==="doing"?"In progress":t.status==="blocked"?"Waiting for you · "+blockers.join(", "):t.status==="done"?"Finished":"Open";
   return `<div class="todo ${t.status} ${who}"><div class="row"><span>#${t.num}</span><span class="flag grow">${state}</span>
     ${t.status==="open"?`<button class="mini ghost" aria-label="Edit To Do #${t.num}" data-edit="${t.num}">${icon("more")}</button>`:""}</div>
-    <p class="preserve">${esc(t.title)}</p><div class="row">${avatar(who)}<span class="badge cut">${esc(label(p,t.owner))}</span></div>
+    <p class="preserve">${esc(t.title)}</p>${limitNote}<div class="row">${avatar(who)}<span class="badge cut">${esc(label(p,t.owner))}</span></div>
     ${t.status==="done"&&t.note?`<p class="sub result preserve">${esc(t.note)}</p>`:""}</div>`;
 }
 function reviews(p){
@@ -2132,7 +2206,7 @@ function receipt(d){
 }
 // Approval buttons exist only in a native window. A moving button cannot accept a click.
 const openApprovals=p=>p.approvals||[];
-const outstanding=p=>roster(p).filter(g=>g.attention&&!openApprovals(p).some(a=>a.agent===g.id));
+const outstanding=p=>roster(p).filter(g=>!g.leaving&&(g.limit||g.attention&&!openApprovals(p).some(a=>a.agent===g.id)));
 const bridge=()=>window.webkit?.messageHandlers?.approval;
 const responding=new Set();
 function showAgent(pid,id,shown=false){
@@ -2236,7 +2310,8 @@ function inbox(){
   const all=$("#inboxScope").value==="all", projects=all?state.projects:[cur()];
   const decisions=requests(projects,"decisions","answered"), errands=requests(projects,"errands","finished");
   const waiting=renderApprovals(projects);
-  const alerts=projects.flatMap(q=>outstanding(q).map(g=>
+  const alerts=projects.flatMap(q=>outstanding(q).map(g=>g.limit?
+    `<div class="card limitInfo"><h3>${esc(g.label)} reached its usage limit${q===cur()?"":" · "+esc(q.name)}</h3>${limitActions(q,g)}</div>`:
     `<div class="card"><h3>${esc(g.label)}${q===cur()?"":" · "+esc(q.name)}</h3><p>${esc(g.detail||statusText(q,g))}</p>${g.can.show?showAgent(q.id,g.id,g.shown):""}${g.state==="failed"&&g.can.use_window?`<button data-window="${esc(g.id)}" data-project="${q.id}">Start in Terminal</button>`:""}</div>`));
   put($("#alerts"),alerts.join(""));
   swap($("#decisions"),decisions.open.map(decision).join("")||'<p class="empty">No decisions waiting.</p>');
@@ -2296,6 +2371,13 @@ function render(){
     if($("#vaultPlan"))vaultReady(p);
     if($("#refreshPlan"))refreshReady(p);
     planDetails(p);agentControls(p);updateAdd(p);
+    const removing=$("#removeAgent"), agent=p.agents[removing?.dataset.id];
+    if(removing&&!$("#sheet")._busy&&(!agent||agent.leaving||!agent.can.remove||removing._details!==removalDetails(p,agent))){
+      $("#sheet").close();
+      notice("The team or its work changed. Review the board before removing an agent.");
+    }
+    const change=$("#changeDirector");
+    if(change&&(!p.agents[p.director]?.limit||change.dataset.from!==p.director))$("#sheet").close();
     const form=$("#taskForm");
     if(form){
       const t=p.todos.find(t=>t.num===+form.dataset.num);
@@ -2312,6 +2394,7 @@ function render(){
   phase.textContent=p.refresh?"Refreshing":p.stopped?"Paused":p.stop?"Pausing":p.phase==="planning"?"Planning":p.turn==="open"?"Board open":"Working";
   if(p.phase!=="planning"&&!p.stop&&active(p))phase.textContent=label(p,p.turn)+" in control";
   if(p.batch&&!p.stop&&!p.refresh)phase.textContent="Phase "+p.batch.number;
+  if(!p.stop&&!p.batch&&p.agents[p.director]?.limit&&!p.agents[p.director].leaving)phase.textContent="Waiting for director";
   if(p.closing)phase.textContent="Ending sessions…";
   phase.title=phase.textContent;
   phase.classList.toggle("paused",p.stop);
@@ -2403,6 +2486,7 @@ document.addEventListener("click",async e=>{
     if(team[+d.omit]===editing){editing=null;setupChoice=null}
     team.splice(+d.omit,1);updateSetup();
   }
+  else if(d.limit)await limitAction(d);
   else if(d.direct)sheetAction("set-director",{agent:d.direct});
   else if(d.rename)renameAgent(p,d.rename);
   else if(d.removeAgent)removeAgent(p,d.removeAgent);
@@ -2473,6 +2557,8 @@ document.addEventListener("submit",async e=>{
     await sheetAction("add-agent",data);
   }else if(f.id==="renameAgent"){
     await sheetAction("rename-agent",{agent:f.dataset.id,label:$("#agentName").value});
+  }else if(f.id==="changeDirector"){
+    await sheetAction("set-director",{agent:$("#newDirector").value});
   }else if(f.id==="removeAgent"){
     await sheetAction("remove-agent",{agent:f.dataset.id,director:$("#director")?.value});
   }else if(f.id==="newform"){
@@ -3828,6 +3914,17 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 #sheet:has(#vaultIntro){width:min(494px,92vw)}
 #vaultIntro .actions{display:flex;gap:8px;flex-wrap:wrap}
 #vaultIntro .actions button{flex:auto}
+/* Usage limits share the board’s waiting color. */
+#clock .face .limitStatus{color:var(--amber);white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+#clock .face:has(.limitStatus){border-color:var(--goldLine)}
+#clock .face:has(.limitStatus) :is(strong,.description),.todo:has(.limitTaskStatus) .badge{white-space:normal;overflow-wrap:anywhere;line-height:1.25;overflow:visible}
+#clock .face:has(.limitStatus) .time{flex:none}
+#agentControls .limitInfo button{margin:6px 5px 0 0}
+.limitInfo,#sheet:has(.limitInfo) #heading{overflow-wrap:anywhere}
+.limitInfo button{max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
+.limitInfo p{margin:7px 0}
+.limitInfo select{max-width:100%;min-width:0}
+.limitTask{background:var(--cream);border-left:3px solid var(--amber);padding:10px 12px;margin-bottom:10px;border-radius:var(--radius-card)}
 </style>
 </head>
 <body>

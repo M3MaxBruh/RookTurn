@@ -204,6 +204,16 @@ Your message reaches an agent after the step it is on, or at once if it is waiti
 
 A Codex agent in a Terminal window of its own gets your message when it next uses the board.
 
+### When an agent runs out of usage
+
+When RookTurn detects a usage limit, it closes the agent, keeps its conversation and tells you in **For you**. Its unfinished To Do reopens. In a phase, the director can reassign the stuck card. If the director reaches a limit, you can choose another director.
+
+RookTurn tries to reopen the agent shortly after its limit resets. If the reset time is unknown, it tries after five minutes and then once an hour. In that case, agents with their own Terminal windows wait for you to click **Try again**. If an OpenRouter key runs out of money, click **Try again** once it has credit. Automatic retries wait while work is paused. When the agent returns, it waits for a turn.
+
+You can remove an agent even in the middle of a task, as long as one agent remains. Saved edits stay in the project. Check them before continuing.
+
+Some limits may go undetected. We tested Claude, Codex and Gemini with examples and haven’t yet confirmed detection at a real limit for those tools. If an agent stops without a notice, check its window. RookTurn won’t agree to pay more or switch models for you.
+
 ### Pause and resume
 
 Click **Pause work** when you want a project to rest. An agent that works finishes its current To Do, then closes. One that only waits closes after five seconds; until then, **Resume work** takes the click back. Agents hear of it after the step they are on, and each card shows how far its agent is. **Close now** doesn’t wait: an unfinished To Do reopens and may be partly done.
@@ -255,8 +265,8 @@ When Claude, Codex, Grok or a model through OpenRouter wants to do something tha
 - Only the app's own window can answer, so an agent cannot approve its own request through RookTurn.
 - What needs permission at all is decided by each tool and its own settings. If yours lets the agent decide by itself, few requests will appear.
 - The first time, Codex asks you to review its link to this app, and again if the command it runs changes. The card in For you lists the few keys to press in Codex's window. You don't need to run the command it shows.
-- Grok ends its turn after a no. RookTurn then tells it why, and it carries on with the rest. If it reaches a limit or its sign-in ends, a card in For you says so. When that is settled, click Show and type `continue`.
-- A model through OpenRouter asks the way Codex does, and needs the same review the first time. If OpenRouter refuses to go on, for example because the key's limit is reached, a card in For you says why. When that is settled, click Show and type `continue`.
+- Grok ends its turn after a no. RookTurn then tells it why, and it carries on with the rest. If its sign-in ends, follow the instructions in For you.
+- A model through OpenRouter asks the way Codex does, and needs the same review the first time. If OpenRouter refuses to go on, check For you for the reason and what to do next.
 - For Gemini, unusually long requests or prompts the app can’t answer, click Show and review the request in the agent’s own window.
 
 Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give agents work that matters.
@@ -267,7 +277,7 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 - **After an update, macOS may ask again** whether RookTurn may use a folder, Terminal or your local network. To macOS each version of an app without a paid certificate is a new app. An agent may wait for your answer.
 - **Updates** have been tried from version to version with test copies. The app replaces itself only where you may change its folder, and only on the same disk as your home folder. Otherwise it only tells you about the new version.
 - **Tried with the real thing:** Claude, from start to finish. Codex's own tool too, but its approvals only with a stand-in for its model. oMLX was found and asked for its key, but no oMLX model has done work in this version yet.
-- **Grok has been tried briefly with one account.** Signing in worked, and it worked in a project. That account offered only Auto, where Grok picks the model itself. Approvals, effort and picking up a conversation were tried with its own tool, versions 2.0.25 and 1.0.116, and a stand-in for its model. The limits of its plans are untested. Please report what you find.
+- **Grok has been tried briefly with one account.** Signing in worked, and it worked in a project. That account offered only Auto, where Grok picks the model itself. Approvals, effort and picking up a conversation were tried with its own tool, versions 2.0.25 and 1.0.116, and a stand-in for its model. We’ve seen a usage limit on one account. Other plans may report it differently.
 - **OpenRouter has only been tried with free models.** One did a small job from start to finish. Smaller ones can mix up the board's tools. Paid models, and running out of credit, have only been tried with a stand-in.
 - **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, and Gemini's approvals. They follow the makers' documents, but expect surprises, and please report them.
 - **Messages in the middle of work** have been tried with the real tools of Claude, Codex and Grok and stand-ins for their models, and since then with a real Claude, which answered in the middle of its work. A real Gemini did too, in one short trial, which also went through its folder question, Pause work, and Resume work with the same conversation.
