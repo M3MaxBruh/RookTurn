@@ -5,7 +5,8 @@ The person's own signed-in tools say it. Asking them uses no tokens and needs no
 The rules, all kept here:
 - What a tool answers can hold account details. It is read, and then only numbers, times and this app's own words leave this
   file. It is never part of the page's state, a log or an error.
-- A tool is asked only while an agent of its kind is open in a project that is not paused, and never while the board is locked.
+- A tool is asked only while an agent of its kind is open in a project that is not paused, and once after one has stopped at
+  its limit or with an error that may be one. Never while the board is locked.
   Each one has a time limit, is asked once at a time, and is ended afterwards.
 - OpenRouter is not asked here: openrouter.py looks at the key anyway.
 """
@@ -274,6 +275,7 @@ class Usage:
         self.b, self.config, self.folder, self.accounts, self.router, self.on_change, self.env, self.now = board, config, Path(folder), accounts, router, on_change, env, now
         self.lock, self.wake = threading.RLock(), threading.Event()
         self.readings, self.busy, self.worked, self.seen_working, self.last = {}, set(), {}, set(), None
+        self.asked = set()      # kinds of which an agent has just stopped with an error, so that one reading is due
         self.round = 0      # goes up when it is switched off, so that a reading still under way no longer counts
         with self.b.cond:
             self.on = self.b.setting("usage_off") != "1"
@@ -302,6 +304,23 @@ class Usage:
         self.wake.set()
         self.on_change()
 
+    # ---------- when an agent has reached its limit ----------
+    def used_up(self, kind):
+        """(whether this plan has nothing left now, when that ends or None). Never a guess: without a reading that says so it is False."""
+        now = self.now()
+        with self.lock:
+            windows = (self.readings.get(kind) or {}).get("windows") or []
+        out = [w for w in windows if w["left"] <= 0 and not is_over(w, now)]
+        out = [w for w in out if w["id"] != "model"] or out      # a limit for one model says something only if it is the only one
+        return bool(out), max(w["resets"] for w in out) if out and all(w["resets"] for w in out) else None
+
+    def ask(self, kind):
+        """An agent of this kind has just stopped with an error: read once more how much is left, also if none is open any more."""
+        if kind in ASKED:
+            with self.lock:
+                self.asked.add(kind)
+            self.wake.set()
+
     # ---------- reading ----------
     def status(self, kind):
         return self.accounts.status.get(kind) if self.accounts else "ready"
@@ -318,6 +337,11 @@ class Usage:
             return True
         return any(w["resets"] and tried < w["resets"] <= now for w in r.get("windows") or [])      # once as a limit is reset
 
+    def due_once(self, kind, now):
+        """The same after ask: at most once a minute."""
+        tried = (self.readings.get(kind) or {}).get("tried")
+        return kind in self.asked and kind not in self.busy and self.status(kind) in ("ready", "error") and (tried is None or not 0 <= now - tried < AGAIN)
+
     def tick(self):
         """Start the readings that are due. Returns their threads."""
         with self.b.cond:
@@ -330,8 +354,9 @@ class Usage:
             for kind in ASKED:
                 if self.status(kind) == "signed_out":
                     self.readings.pop(kind, None)      # the next sign-in can be another account
-                elif on and kind in there and self.due(kind, now):
+                elif on and (kind in there and self.due(kind, now) or self.due_once(kind, now)):
                     self.busy.add(kind)
+                    self.asked.discard(kind)
                     out.append(threading.Thread(target=self.read, args=(kind, self.round), daemon=True))
         for t in out:
             t.start()
