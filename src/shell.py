@@ -72,7 +72,8 @@ def talk(argv, first, answer, timeout, env=os.environ, cwd=None, most=1_000_000)
         for fd in (its_in, its_out):
             os.close(fd)
         its_in = its_out = None
-        say = first
+        say, look = first, select.poll()      # select() itself takes no file numbers from 1024 on
+        look.register(back, select.POLLIN)
         while True:
             if say:
                 try:
@@ -81,7 +82,7 @@ def talk(argv, first, answer, timeout, env=os.environ, cwd=None, most=1_000_000)
                     pass      # it has ended, and reading says so
                 say = None
             left = end_at - time.monotonic()
-            if left <= 0 or not select.select([back], [], [], left)[0]:
+            if left <= 0 or not look.poll(left * 1000):
                 return "late"
             data = os.read(back, 65536)
             read += len(data)

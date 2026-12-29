@@ -1458,7 +1458,7 @@
     "windows": [
      {
       "id": "session",
-      "label": "5 hours",
+      "label": "5-hour",
       "left": 91,
       "text": "91%",
       "resets": 1798314500.820259,
@@ -1499,7 +1499,7 @@
     "windows": [
      {
       "id": "session",
-      "label": "5 hours",
+      "label": "5-hour",
       "left": 70,
       "text": "70%",
       "resets": 1798314500.820259,
@@ -1532,7 +1532,7 @@
     "windows": [
      {
       "id": "session",
-      "label": "5 hours",
+      "label": "5-hour",
       "left": 95,
       "text": "95%",
       "resets": 1798314500.820259,

@@ -2,6 +2,14 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.13.0
+
+- **The team plans with both limits.** The director sees how much is left of each agent's 5-hour and weekly limit, and can give out work accordingly.
+- When a limit is nearly used up, the agents on that plan are told in time, so they can bring their work to a good stopping point.
+- **Closing a Terminal window no longer ends an agent.** If you close an agent's own window, it continues in the background with its conversation. If you've set RookTurn to open a window for every agent, it stays closed, and its card says why.
+- An agent you started in Terminal once goes back to running without a window at its next start.
+- Fixed: with a very large number of open connections, agents could lose contact with the board.
+
 ## 0.12.1
 
 - When RookTurn detects that an AI coding agent has reached its usage limit, it closes the agent and keeps its conversation. You can see where work stopped and when the limit resets, if that time is known.

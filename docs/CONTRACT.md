@@ -289,7 +289,7 @@ All agents that use one plan share what is left of it, so the numbers are in the
     "usage": {"on": true, "sources": {
       "claude": {"id": "claude", "name": "Claude", "unit": "percent", "state": "ok", "text": "58%", "left": 58, "limit": null, "spent_today": null, "level": "green",
                  "window": "weekly", "resets": 1766900000.0, "read": 1766700000.0, "why": "",
-                 "windows": [{"id": "session", "label": "5 hours", "left": 91, "text": "91%", "resets": 1766710000.0, "level": "green"},
+                 "windows": [{"id": "session", "label": "5-hour", "left": 91, "text": "91%", "resets": 1766710000.0, "level": "green"},
                              {"id": "weekly", "label": "Weekly", "left": 58, "text": "58%", "resets": 1766900000.0, "level": "green"},
                              {"id": "model", "label": "Weekly, Large", "left": 75, "text": "75%", "resets": 1766900000.0, "level": "green"}]}}}
 
@@ -312,10 +312,16 @@ The sources are always `claude`, `codex`, `gemini`, `grok`, `openrouter` and `op
 - `windows` is for the details, in the tool's order. `id` is `session`, `weekly`, `model` or `other`, and more than one can be `model`: a limit for one model only, which is never on the card. `left` is `null` once its `resets` has passed. OpenRouter has none.
 - `read` and `resets` are seconds since 1970, or `null`. `label` and `why` are this app's own words, except for the name of a model.
 
-Each maker's own tool is asked every five minutes, and only while an agent of that kind is open in a project that is not paused. That uses no tokens. Gemini is asked only after one of its agents worked, and at most every 15 minutes.
+To show the 5-hour and the weekly limit side by side, take the entries of `windows` with the ids `session` and `weekly`. Each has its own `text`, `level` and `resets`. Either can be missing: then there is only the other one. When the source is `old`, their `level` is `null`, too.
+
+Each maker's own tool is asked every five minutes, and only while an agent of that kind is open in a project that is not paused. While less than 30% of the 5 hours is left, Claude and Codex are asked every two minutes. That uses no tokens. Gemini is asked only after one of its agents worked, and at most every 15 minutes.
 OpenRouter's numbers are those that its settings show. What a tool answers can hold account details. Only numbers, times and this app's own words leave `usage.py`.
 
-`POST /api/setup/usage` with `on`, `true` or `false`: "Show how much is left of your plans". It is on at first. Off means that no tool is asked, and what was read is forgotten.
+`POST /api/setup/usage` with `on`, `true` or `false`: "Show how much is left of your plans". It is on at first. Off means that no tool is asked, what was read is forgotten, and the agents hear nothing of it either.
+
+**What the agents hear of it.** Nothing here is a field of the state. The director, both of a pair and an agent that works alone see it in their team list: "5-hour 62% left, week 41%". A limit is low when 15% or less of the 5 hours is left, or 5% or less of the week,
+and its `level` is not green, so it will not last until the reset. Then each agent on that plan hears once to bring its work to a point where someone else can go on, and the director hears who shares the plan, so that it gives them nothing big. They read it with
+the next answer of the board, or beside the result of a step. It wakes nobody, and an old reading says nothing.
 
 ### Local model connections
 

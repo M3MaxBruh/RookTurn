@@ -23,6 +23,8 @@ from zoneinfo import ZoneInfo
 import shell
 
 EVERY, AGAIN = 300, 60          # seconds between readings, and until the next try after one that failed
+CLOSE, OFTEN = 30, 120          # percent left of the 5 hours below which Claude and Codex are read more often, and the seconds between readings then
+LOW = {"session": 15, "weekly": 5}      # percent from which on a limit is low, if it will not last until its reset either
 TRIES = 3                       # failures in a row after which it is no longer asked every minute
 GEMINI_EVERY = 900              # seconds between readings of Gemini, and only after it worked. Google describes this command but promises nothing about asking it often
 OLD = {"gemini": GEMINI_EVERY + EVERY}      # seconds after which a reading is no longer current. 600 for the rest
@@ -67,7 +69,7 @@ def claude_windows(text, now):
         used, resets, scope = float(m[3]), re.search(r"resets (.+)", m[4]), m[2] or "all models"
         resets = reset_time(resets[1], now) if resets else None
         if m[1] == "session":
-            out.append(window("session", "5 hours", used, resets, 5 * HOUR))
+            out.append(window("session", "5-hour", used, resets, 5 * HOUR))
         elif scope == "all models":
             out.append(window("weekly", "Weekly", used, resets, WEEK))
         elif re.fullmatch(r"[A-Za-z0-9 .-]{1,30}", scope):      # a model's name is all that may stand here
@@ -125,7 +127,7 @@ def of_length(used, length, resets):
     if length == WEEK:
         return window("weekly", "Weekly", used, resets, length)
     if length == 5 * HOUR:
-        return window("session", "5 hours", used, resets, length)
+        return window("session", "5-hour", used, resets, length)
     n, unit = (length / HOUR, "hour") if length and not length % HOUR else ((length or 0) / 60, "minute")
     return window("other", "%d %s%s" % (n, unit, "" if n == 1 else "s") if n >= 1 else "Usage", used, resets, length)
 
@@ -314,6 +316,15 @@ class Usage:
         out = [w for w in out if w["id"] != "model"] or out      # a limit for one model says something only if it is the only one
         return bool(out), max(w["resets"] for w in out) if out and all(w["resets"] for w in out) else None
 
+    def current(self, kind):
+        """The 5-hour and the weekly limit of this plan, in this order, as far as a current reading has them. low: nearly used up, and at this pace it does not last until the reset."""
+        now = self.now()
+        with self.lock:
+            r = self.readings.get(kind) or {}
+            if not self.on or r.get("state") or not r.get("windows") or not 0 <= now - r["read"] < OLD.get(kind, 600) or self.status(kind) == "signed_out":
+                return []
+            return [dict(w, low=w["left"] <= LOW[id] and level(w, now) in ("yellow", "red") and bool(w["resets"])) for id in LOW for w in r["windows"] if w["id"] == id and not is_over(w, now)]
+
     def ask(self, kind):
         """An agent of this kind has just stopped with an error: read once more how much is left, also if none is open any more."""
         if kind in ASKED:
@@ -333,7 +344,8 @@ class Usage:
             return False
         if kind == "gemini":
             return self.worked.get(kind, 0) > (tried or 0) and (tried is None or now - tried >= GEMINI_EVERY or now < tried)
-        if tried is None or now < tried or now - tried >= (AGAIN if r.get("state") == "unavailable" and r["failed"] <= TRIES else EVERY):
+        close = any(w["id"] == "session" and w["left"] < CLOSE and not is_over(w, now) for w in r.get("windows") or [])
+        if tried is None or now < tried or now - tried >= (AGAIN if r.get("state") == "unavailable" and r["failed"] <= TRIES else OFTEN if close and not r.get("state") else EVERY):
             return True
         return any(w["resets"] and tried < w["resets"] <= now for w in r.get("windows") or [])      # once as a limit is reset
 

@@ -410,6 +410,7 @@ class Board:
             "failed": "", "reached": False, "tools": 0.0, "first": False, "again": 0.0, "blind": False, "told": False,      # tools: when its program fetched the board's tools. first: its first turn is still to come. again: since when it waits for a second one. blind: it works without the tools
             "resuming": "", "pick_up": False, "stuck_told": set(), "gave_up": False,      # for one that directs a phase: the stuck cards it was told of, and a local model that could not check the cards
             "window": None, "shut": "", "reopened": 0.0,      # window: what was last seen of its own Terminal window. shut: why it is gone, if the owner closed that. reopened: when it was opened again for that reason
+            "warned": {},      # (plan, limit) -> the reset of the one it was told is low
             "doubt": 0.0,      # since when a turn that ended with an error may have been the end of its plan
             "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
 
@@ -867,12 +868,39 @@ class Board:
                 continue
             about = self.catalog.describe(a)
             is_ += [about["model"] + (" on %s effort" % catalog.effort_name(a["effort"]).lower() if a["effort"] else ""), "suited to " + about["hint"]]
+            is_ += self.has_left(pid, a) if d in (None, agent) else []      # for whoever plans
             out.append("%s (%s)%s" % (a["id"], a["label"], ": " + ", ".join(is_) if is_ else ""))
         lean = ""
         if d == agent:
             order = sorted(self.team(pid), key=lambda a: (self.catalog.describe(a)["size"], catalog.ORDER.index(a["effort"]) if a["effort"] in catalog.ORDER else 3))
             lean = "\nLeanest first: %s." % ", ".join(a["id"] for a in order)
         return "Team, by id: " + "; ".join(out) + "." + lean
+
+    def has_left(self, pid, a):
+        """How much is left of an agent's plan, in few words. Nothing without a current reading."""
+        now = self.usage.current(self.usage_of(a)) if self.usage and not a["leaving"] and not self.limit(pid, a["id"]) else []
+        return ["%s %s%s%s" % ({"session": "5-hour"}.get(w["id"], "week"), usage.percent(w["left"]), "" if n else " left", " (resets at %s)" % when(w["resets"]) if w["low"] else "") for n, w in enumerate(now)]
+
+    def low_news(self, pid, agent):
+        """What an agent hears once when its plan is nearly used up, and the director also for the members' plans. It is written as the agent
+        reads something anyway, so it wakes nobody and is never out of date."""
+        out, told, d = [], self.facts(pid, agent)["warned"], self.director(pid)
+        team = [a for a in self.team(pid) if not a["leaving"]] if self.usage else []
+        for kind in dict.fromkeys(self.usage_of(a) for a in sorted(team, key=lambda a: a["id"] != agent) if agent in (a["id"], d)):
+            by = [a["id"] for a in team if self.usage_of(a) == kind]
+            others = listing([self.name(pid, a) for a in by if a != agent]) if by != [agent] else ""
+            for w in self.usage.current(kind):
+                if not w["low"] or abs(w["resets"] - told.get((kind, w["id"]), 0)) < w["length"] / 2:      # the same reset can be told a little differently each time
+                    continue
+                told[(kind, w["id"])] = w["resets"]
+                text = "LOW LIMIT: %s's %s limit has %s left and resets at %s." % (usage.NAMES[kind], {"session": "5-hour"}.get(w["id"], w["id"]), usage.percent(w["left"]), when(w["resets"]))
+                if agent in by:
+                    text += (" You share it with %s." % others if others else "") + " Bring your work to a point where %s." % ("it can wait until then" if self.solo(pid) else "someone else can go on")
+                    text += " Give %s nothing big before then." % others if d == agent and others else ""
+                else:
+                    text += " %s use%s it. Give %s nothing big before then." % (others, "s" if len(by) == 1 else "", "it" if len(by) == 1 else "them")
+                out.append(text)
+        return out
 
     def brief(self, pid, agent, why=None, full=False, knows=None):
         """What to do now. full: the whole board, for an agent that asked to see it. knows: the owner's answers that need no repeating."""
@@ -925,6 +953,7 @@ class Board:
         self.learn(pid, agent, mail, knows)
         if self.owed(pid, agent):
             lines.insert(0, self.owed_line(pid, agent) + ("" if self.at_work(p, agent) or self.look_for(pid, agent) else " Then call wait again.") + "\n")
+        mail += self.low_news(pid, agent)
         if mail:
             lines += ["", "New for you:"] + ["- " + m for m in mail]
         if batch and not full:      # a worker hears of its own card only, and the director what it has to check
@@ -949,7 +978,7 @@ class Board:
         """A tool answer, plus anything that arrived since the agent last checked in."""
         p, out, mail, knows = self.project(pid), [text], self.drain(pid, agent), self.facts(pid, agent)["knows"]
         self.learn(pid, agent, mail, knows)
-        out += ["New for you: " + m for m in mail]
+        out += ["New for you: " + m for m in mail + self.low_news(pid, agent)]
         if self.owed(pid, agent):
             out.append(self.owed_line(pid, agent))
         ack = self.ack_line(pid, agent, knows)
@@ -1194,8 +1223,8 @@ class Board:
         return self.in_force(p) and self.facts(p["id"], agent)["stop_seen"] != p["stop_epoch"]
 
     def in_between(self, pid, agent):
-        """What an agent hears in the middle of its work, beside the result of a step it took anyway: the owner's new messages, and once that they paused the project."""
-        p, f, out = self.project(pid), self.facts(pid, agent), [self.take_notes(pid, agent)]
+        """What an agent hears in the middle of its work, beside the result of a step it took anyway: the owner's new messages, once that a limit is low, and once that they paused the project."""
+        p, f, out = self.project(pid), self.facts(pid, agent), [self.take_notes(pid, agent)] + self.low_news(pid, agent)
         if self.unheard(p, agent) and not f["waiting"]:
             f["stop_seen"] = p["stop_epoch"]
             out.append(self.stop_line(pid, agent))
@@ -2908,6 +2937,7 @@ def launch(board, p, ids, cfg, pick_up=False, window=False):
                 board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, tools=0.0, first=a["kind"] == "gemini", again=0.0, blind=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0, window=None, shut="", reopened=0.0)
                 board.forget(p["id"], a["id"])
                 if not resume:      # it starts another one, so the old one is not offered again
+                    board.facts(p["id"], a["id"])["warned"] = {}
                     board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
     finally:
         board.changed()

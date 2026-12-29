@@ -51,10 +51,10 @@ class Usage(unittest.TestCase):
 
     # ---------- Claude
     def test_claude(self):
-        self.prints("claude", CLAUDE); w = self.read("claude"); self.assertEqual([(x["id"], x["label"], x["left"], x["length"]) for x in w], [("session", "5 hours", 97, 5 * HOUR), ("weekly", "Weekly", 68, 7 * DAY), ("model", "Weekly, Large 5", 74.5, 7 * DAY)])
+        self.prints("claude", CLAUDE); w = self.read("claude"); self.assertEqual([(x["id"], x["label"], x["left"], x["length"]) for x in w], [("session", "5-hour", 97, 5 * HOUR), ("weekly", "Weekly", 68, 7 * DAY), ("model", "Weekly, Large 5", 74.5, 7 * DAY)])
         self.assertEqual([x["resets"] for x in w], [at("2026-12-22T20:30:00-06:00")] + [at("2026-12-24T04:00:00-06:00")] * 2); self.assertNotIn(MAIL, json.dumps(w))
         self.assertEqual((self.tmp / "log").read_text(), "%s|-p /usage --no-session-persistence --strict-mcp-config --setting-sources \n" % os.path.realpath(self.tmp))
-        self.assertEqual(U.claude_windows("Current session: 0% used", NOW), [U.window("session", "5 hours", 0, None, 5 * HOUR)]); self.assertEqual(U.claude_windows("Current week (Large only): 5% used", NOW)[0]["label"], "Weekly, Large"); self.assertEqual(U.claude_windows("Current week (%s): 5%% used" % MAIL, NOW), [])
+        self.assertEqual(U.claude_windows("Current session: 0% used", NOW), [U.window("session", "5-hour", 0, None, 5 * HOUR)]); self.assertEqual(U.claude_windows("Current week (Large only): 5% used", NOW)[0]["label"], "Weekly, Large"); self.assertEqual(U.claude_windows("Current week (%s): 5%% used" % MAIL, NOW), [])
 
     def test_when_claude_says_a_limit_is_reset(self):
         for text, now, then in (("Jan 2 at 12am (America/Chicago)", "2026-12-28T12:00:00-06:00", "2027-01-02T00:00:00-06:00"), ("Dec 31 at 12pm (UTC)", "2027-01-01T01:00:00+00:00", "2026-12-31T12:00:00+00:00"), ("1am (UTC)", "2026-12-22T22:00:00+00:00", "2026-12-23T01:00:00+00:00"),
@@ -107,7 +107,7 @@ class Usage(unittest.TestCase):
         self.assertEqual([U.percent(x) for x in (0, 0.4, 1, 57.5, 99.4, 100)], ["0%", "<1%", "1%", "58%", "99%", "100%"]); self.assertEqual([U.dollars(x) for x in (0, 0.004, 4.25, 1234.5)], ["$0.00", "<$0.01", "$4.25", "$1,234.50"])
 
     def test_which_limit_the_card_shows(self):
-        week, session, one = U.window("weekly", "Weekly", 42, NOW + 4 * DAY, 7 * DAY), U.window("session", "5 hours", 10, NOW + HOUR, 5 * HOUR), U.window("model", "Weekly, Large", 100, NOW + 4 * DAY, 7 * DAY); out = dict(session, left=0.0)
+        week, session, one = U.window("weekly", "Weekly", 42, NOW + 4 * DAY, 7 * DAY), U.window("session", "5-hour", 10, NOW + HOUR, 5 * HOUR), U.window("model", "Weekly, Large", 100, NOW + 4 * DAY, 7 * DAY); out = dict(session, left=0.0)
         x = self.shown("claude", session, week, one); self.assertEqual((x["state"], x["text"], x["left"], x["level"], x["window"], x["resets"], x["why"]), ("ok", "58%", 58, "green", "weekly", NOW + 4 * DAY, "")); self.assertEqual([(r["id"], r["text"], r["level"]) for r in x["windows"]], [("session", "90%", "green"), ("weekly", "58%", "green"), ("model", "0%", "red")])
         x = self.shown("claude", out, week); self.assertEqual((x["text"], x["level"], x["window"], x["resets"]), ("0%", "red", "session", NOW + HOUR)); x = self.shown("claude", dict(out, resets=NOW - 1), week); self.assertEqual((x["state"], x["text"], x["windows"][0]["left"]), ("ok", "58%", None))      # after its reset the week counts again
         x = self.shown("claude", session); self.assertEqual((x["text"], x["window"]), ("90%", "session")); x = self.shown("claude", one); self.assertEqual((x["state"], x["text"], x["level"]), ("unavailable", "", None)); self.assertEqual(len(x["windows"]), 1)
@@ -165,7 +165,73 @@ class Usage(unittest.TestCase):
         hold = threading.Event()
         with mock.patch.dict(U.READERS, claude=lambda *a: hold.wait(10) and [U.window("weekly", "Weekly", 1, None, None)]): self.t += 9999; t = u.tick(); u.switch(False); hold.set(); t[0].join(5); self.assertEqual(u.readings, {}); u.switch(True); self.assertEqual(u.snapshot()["sources"]["claude"]["state"], "waiting")      # off counts also for a reading that was under way
 
+    def test_read_more_often_while_the_5_hours_run_low(self):
+        for kind, left, gap in (("claude", 29, 120), ("codex", 29, 120), ("claude", 30, 300), ("gemini", 5, 900)):
+            u = self.usage(); asked = []; self.b.there, self.b.working = {kind}, {kind}
+            with mock.patch.dict(U.READERS, {kind: lambda *a: asked.append(self.t) or [U.window("session", "5-hour", 100 - left, self.t + 4 * HOUR, 5 * HOUR), U.window("weekly", "Weekly", 90, self.t + DAY, 7 * DAY)]}):
+                for _ in range(400): self.go(u); self.t += 5
+                self.assertEqual({b - a for a, b in zip(asked, asked[1:])}, {gap}, (kind, left)); self.b.there = set(); n = len(asked)
+                if kind != "gemini": self.t += 999; self.go(u); self.assertEqual(len(asked), n)      # nobody of that plan is open
+        u = self.usage(); self.b.there = {"claude"}; u.readings["claude"] = {"windows": [U.window("session", "5-hour", 90, NOW + HOUR, 5 * HOUR)], "read": NOW, "tried": NOW, "failed": 9, "state": "unavailable", "why": ""}; self.assertEqual((u.due("claude", NOW + 299), u.due("claude", NOW + 300)), (False, True))
+
+    # ---------- a limit that is nearly used up
+    def test_what_is_low(self):
+        """Little is left, and at this pace it will not last until the reset. Only a current reading says so."""
+        u = self.usage(); low = lambda: [w["id"] for w in u.current("claude") if w["low"]]
+        def has(id, left, hours, **more): length = 5 * HOUR if id == "session" else 7 * DAY; u.readings["claude"] = dict({"windows": [U.window(id, "", 100 - left, None if hours is None else NOW + hours * HOUR, length)], "read": NOW, "tried": NOW, "failed": 0, "state": None, "why": ""}, **more)
+        for id, left, hours, is_ in (("session", 15, 4, True), ("session", 15.1, 4, False), ("session", 15, 0.8, False), ("session", 0, 1, True), ("session", 0, None, False), ("session", 10, None, False), ("weekly", 5, 48, True), ("weekly", 5.1, 48, False), ("weekly", 5, 8, False), ("weekly", 15, 160, False), ("model", 1, 100, False), ("session", 1, -0.1, False)):
+            has(id, left, hours); self.assertEqual(low(), [id] if is_ else [], (id, left, hours))
+        has("session", 10, 4, read=NOW - 599); self.assertEqual(low(), ["session"])
+        for more in ({"read": NOW - 600}, {"state": "unavailable"}): has("session", 10, 4, **more); self.assertEqual(u.current("claude"), [], more)
+        has("session", 10, 4); u.accounts.status["claude"] = "signed_out"; self.assertEqual(u.current("claude"), []); u.accounts.status["claude"] = "ready"; self.assertEqual(low(), ["session"]); u.switch(False); self.assertEqual((u.current("claude"), u.current(None), u.current("openrouter")), ([], [], []))
+
+    def plans(self, *kinds, solo=False):
+        """A board in memory past its planning, where the first has control, and a function that sets what a plan has left: (percent, hours until the reset)."""
+        b = S.Board(":memory:"); b.cond.acquire(); self.addCleanup(b.cond.release); self.t = time.time(); pid = S.add_project(b, "/tmp/Harbor", "Map the harbor", [{"kind": k, "provider": None, "provider_type": None, "model": None, "effort": None, "label": None} for k in kinds], 0)
+        b.run("UPDATE projects SET phase='working', planners='[]', turn=? WHERE id=?", b.ids(pid)[0], pid); [b.beat(pid, a) for a in b.ids(pid)]; b.usage = u = U.Usage(b, lambda: {}, self.tmp, None, None, now=lambda: self.t)
+        def has(kind, session=None, week=None, **more): u.readings[kind] = dict({"windows": [U.window(i, "", 100 - w[0], self.t + w[1] * HOUR, n) for i, w, n in (("session", session, 5 * HOUR), ("weekly", week, 7 * DAY)) if w], "read": self.t, "tried": self.t, "failed": 0, "state": None, "why": ""}, **more)
+        return b, pid, has
+    def hears(self, b, pid, a): return [x.split("LOW LIMIT: ")[1] for x in b.reply(pid, a, "ok").split("\n\n") if "LOW LIMIT" in x]
+
+    def test_whoever_plans_sees_both_limits(self):
+        for kinds, sees in ((("claude",), "claude"), (("claude", "codex"), "claude codex"), (("claude", "codex", "claude", "gemini"), "claude")):
+            b, pid, has = self.plans(*kinds); before = {a: b.team_line(pid, a) for a in b.ids(pid)}; has("claude", (62, 4), (41, 90)); has("codex", None, (80.4, 90)); team = kinds.count("claude")
+            for a in b.ids(pid):
+                line = b.team_line(pid, a); self.assertEqual(line.count(", 5-hour 62% left, week 41%"), team if a in sees.split() else 0, (kinds, a)); self.assertEqual(line.count("week 80% left"), int("codex" in kinds and a in sees.split()))
+                self.assertLess(len(line) - len(before[a]), 32 * len(kinds)); self.assertNotIn("resets", line)
+            self.assertNotIn("%", b.team_line(pid, b.ids(pid)[-1], True)); has("claude", (12, 4), (41, 90)); self.assertIn("5-hour 12%% left (resets at %s), week 41%%" % S.when(self.t + 4 * HOUR), b.team_line(pid, "claude"))
+            has("claude", (62, 4), (41, 90), read=self.t - 600); has("codex", None, (80, 90), state="unavailable"); self.assertEqual({a: b.team_line(pid, a) for a in b.ids(pid)}, before)      # no longer current
+
+    def test_a_low_limit_is_said_once_and_wakes_nobody(self):
+        b, pid, has = self.plans("codex", "claude", "claude", "gemini"); one, two = "claude", "claude-2"; b.run("UPDATE projects SET turn='codex'"); [b.wait(pid, a, 0) for a in b.ids(pid)]; mark = b.version
+        has("claude", (12, 4), (41, 90)); at = S.when(self.t + 4 * HOUR); has("codex", (90, 4), (50, 90))
+        for a in (one, two, "gemini"): self.assertIsNone(b.wait(pid, a, 0)); self.assertFalse(b.has_mail(pid, a))
+        self.assertEqual(b.one("SELECT COUNT(*) n FROM inbox WHERE delivered=0")["n"], 0); head = "Claude's 5-hour limit has 12%% left and resets at %s." % at; names = [b.name(pid, a) for a in (one, two)]
+        self.assertEqual(self.hears(b, pid, "codex"), [head + " %s and %s use it. Give them nothing big before then." % tuple(names)]); self.assertEqual(self.hears(b, pid, "gemini"), [])
+        self.assertEqual(b.in_between(pid, one), "LOW LIMIT: " + head + " You share it with %s. Bring your work to a point where someone else can go on." % names[1]); self.assertEqual(self.hears(b, pid, two), [head + " You share it with %s. Bring your work to a point where someone else can go on." % names[0]])
+        has("claude", (8, 4.001), (41, 90)); self.assertEqual([self.hears(b, pid, a) for a in b.ids(pid)], [[]] * 4); self.assertEqual(b.in_between(pid, one), "")      # less by now, and the reset told a little differently
+        has("claude", (8, 4), (3, 90)); self.assertEqual([len(self.hears(b, pid, a)) for a in b.ids(pid)], [1, 1, 1, 0]); self.assertEqual([len(self.hears(b, pid, a)) for a in b.ids(pid)], [0] * 4)      # the week is another limit
+        self.t += 5 * HOUR; has("claude", (90, 4), (3, 85)); self.assertEqual([self.hears(b, pid, a) for a in b.ids(pid)], [[]] * 4); has("claude", (10, 4), (3, 85)); self.assertEqual([len(self.hears(b, pid, a)) for a in b.ids(pid)], [1, 1, 1, 0])      # the next 5 hours
+        self.t += 5 * HOUR; has("claude", (10, 4), read=self.t - 600); self.assertEqual([self.hears(b, pid, a) for a in b.ids(pid)], [[]] * 4)      # an old reading
+        has("claude", (10, 4)); b.give_control(pid, one); self.assertIn("- LOW LIMIT: Claude's 5-hour limit has 10% left", b.wait(pid, one, 0)); self.assertEqual(self.hears(b, pid, one), [])      # with its turn
+
+    def test_a_director_on_the_same_plan_and_one_alone(self):
+        b, pid, has = self.plans("claude", "claude", "codex"); has("claude", (12, 4)); got = self.hears(b, pid, "claude"); self.assertEqual(len(got), 1); other = b.name(pid, "claude-2"); self.assertTrue(got[0].endswith("You share it with %s. Bring your work to a point where someone else can go on. Give %s nothing big before then." % (other, other)), got)
+        self.assertEqual((len(self.hears(b, pid, "claude-2")), self.hears(b, pid, "codex")), (1, []))
+        b, pid, has = self.plans("codex", "claude", "gemini"); has("claude", (12, 4)); has("codex", None, (2, 90)); got = self.hears(b, pid, "codex"); self.assertEqual(len(got), 2); self.assertIn("weekly limit has 2% left", got[0]); self.assertNotIn("Give", got[0]); self.assertTrue(got[1].endswith(" Claude uses it. Give it nothing big before then."), got)
+        b, pid, has = self.plans("claude"); has("claude", (12, 4)); self.assertTrue(self.hears(b, pid, "claude")[0].endswith(". Bring your work to a point where it can wait until then."))
+        b, pid, has = self.plans("claude", "codex"); has("claude", (12, 4)); self.assertEqual((len(self.hears(b, pid, "claude")), self.hears(b, pid, "codex")), (1, []))      # in a pair nobody directs, and the other sees it in the team list
+
+    def test_with_the_readings_switched_off_nothing_is_said(self):
+        for kinds in (("claude",), ("claude", "codex"), ("claude", "codex", "claude")):
+            b, pid, has = self.plans(*kinds); has("claude", (2, 4), (2, 90)); b.usage.switch(False); every = lambda: [f(pid, a) for a in b.ids(pid) for f in (b.brief, b.in_between, b.team_line, lambda p, a: b.reply(p, a, "ok"))]; off = every(); b.usage = None; self.assertEqual(off, every()); self.assertNotIn("%", "".join(off))
+
     # ---------- the board's side
+    def test_a_tool_is_read_with_more_than_1024_files_open(self):
+        import resource; soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft < 3000: resource.setrlimit(resource.RLIMIT_NOFILE, (3000, hard)); self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        full = [os.open(os.devnull, os.O_RDONLY) for _ in range(1100)]; self.addCleanup(lambda: [os.close(f) for f in full]); self.codex({"id": 2, "result": {"rateLimits": limits((12, 300, NOW + HOUR))}}); self.assertEqual(self.read("codex")[0]["left"], 88)
+
     def test_which_plans_are_in_use(self):
         b = S.Board(":memory:"); b.cond.acquire(); self.addCleanup(b.cond.release); pid = b.run("INSERT INTO projects(name,path,goal,created,phase,turn) VALUES('Harbor','/tmp','',1,'working','claude')"); b.router = mock.Mock(find=lambda m: {"free": True} if m == "example/gift" else None)
         for kind, model in (("claude", None), ("codex", None), ("gemini", None), ("openrouter", "example/large"), ("openrouter", "example/small:free"), ("openrouter", "example/gift"), ("local", "example")): b.enroll(pid, {"kind": kind, "provider": None, "provider_type": None, "model": model, "effort": None, "label": None})
