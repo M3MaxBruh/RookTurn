@@ -233,7 +233,7 @@ class Hidden(B.Flow):
     def test_one_that_leaves_by_itself_is_not_brought_back(self):
         pid = self.in_windows("claude", "codex"); (self.term / "quit-codex").touch(); self.assertTrue(until(lambda: next(s["use"] for s in self.open(pid) if s["agent"] == "codex") == "idle")); (self.term / "quit-codex").unlink(); time.sleep(3)
         self.shut_window(pid, "codex"); time.sleep(4); a = every()[pid]["agents"]["codex"]; self.assertEqual((a["state"], a["detail"], len(self.starts("codex"))), ("offline", "Not connected", 1))
-        self.assertEqual(post("/api/act/reopen", project=pid, agent="codex"), {"ok": True}); self.assertTrue(until(lambda: self.on(pid, "codex"))); a = every()[pid]["agents"]["codex"]; self.assertEqual((a["hidden"], a["can"]["show"]), (True, True))      # Start in Terminal was for that one time
+        self.assertEqual(post("/api/act/reopen", project=pid, agent="codex"), {"ok": True}); self.assertTrue(until(lambda: self.on(pid, "codex") and every()[pid]["agents"]["codex"]["can"]["show"])); self.assertTrue(every()[pid]["agents"]["codex"]["hidden"])      # Start in Terminal was for that one time
 
     def test_ended_by_the_app_is_no_closed_window(self):
         """A pause, a limit, taking it off the team, and quitting end it, too. Only the next start brings it back, and that one is hidden."""
