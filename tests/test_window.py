@@ -113,6 +113,25 @@ class Window(B.Flow):
         })()""".replace("\n", " "))
         self.assertEqual(result, ["Phase 2", "Awaiting review", "Checked both edits", "1:05", "D4", False, True, True])
 
+    def test_internet_switch_and_settings(self):
+        pid = self.new("claude")
+        post("/api/setup/done")
+        self.window()
+        self.js("document.querySelector('#more').click()")
+        self.assertIs(self.js("document.querySelector('#editWeb').checked"), False)
+        self.js("document.querySelector('#editWeb').click()")
+        self.assertTrue(until(lambda: every()[pid].get("internet") and self.js("!document.querySelector('#editWebKey').hidden")))
+        self.js("document.querySelector('#editWebKey button').click()")
+        self.assertEqual(self.js("document.querySelector('#searchKey').type"), "password")
+        self.assertIn("No search key", self.js("document.querySelector('#searchDetail').textContent"))
+        self.js("document.querySelector('#searchKey').value='sample';document.querySelector('#prefsClose').click()")
+        self.assertTrue(until(lambda: self.js("!document.querySelector('#prefs').open")))
+        self.assertFalse(self.js("document.querySelector('#searchKey')?.value"))
+        self.js("document.querySelector('#editWeb').click()")
+        self.assertTrue(until(lambda: not every()[pid].get("internet")))
+        self.js("document.querySelector('#sheet').close();document.querySelector('#new').click()")
+        self.assertIs(self.js("document.querySelector('#createWeb').checked"), False)
+
     def test_solo_page_setup_and_vault(self):
         self.new("claude")
         post("/api/setup/done")

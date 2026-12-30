@@ -26,6 +26,7 @@ document.addEventListener("DOMContentLoaded",function startDashboard(){
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const paths = {
+  globe:"M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM2 12h20M12 2c5 5 5 15 0 20C7 17 7 7 12 2Z",
   settings:"M4 5h8m4 0h4M4 12h3m4 0h9M4 19h9m4 0h3M16 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM11 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM17 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
   external:"M10 4H5q-2 0-2 2v13q0 2 2 2h13q2 0 2-2v-5M14 3h7v7m0-7L10 14",
   shield:"M12 2 3 6v5q1 7 9 11 8-4 9-11V6ZM8 12l3 3 5-6",
@@ -316,6 +317,7 @@ function refreshPrefs(){
   if(!prefs.open)return;
   const toggle=$("#planSwitch");
   if(toggle&&!toggle.hasAttribute("aria-busy"))toggle.checked=!!state.usage?.on;
+  if($("#searchKey"))return refreshWebSettings();
   if($("#routerSettings"))return refreshRouterSettings();
   if($("#ownerRules")){
     if(rulesDraft===null&&$("#ownerRules").value!==state.setup.rules)showRules();
@@ -352,12 +354,13 @@ function openPrefs(n=0,first=false){
 function prefStep(n){
   step=n;
   $("#prefs .error").hidden=true;
-  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project","OpenRouter","Updates"][step];
+  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project","OpenRouter","Updates","Web search"][step];
   $("#prefsClose").setAttribute("aria-label",firstRun?"Skip setup":"Close settings");
   $("#prefSteps").innerHTML=[0,1,2,firstRun?3:4].map((page,i)=>`<button data-step="${page}" aria-current="${page===step?"step":"false"}"><span>${i+1}</span>${sections[page]}</button>`).join("");
   const body=$("#prefsBody");
   if(state.openrouter)$("#prefSteps").insertAdjacentHTML("beforeend",`<button data-step="5" aria-current="${step===5?"step":"false"}">${avatar("openrouter")}OpenRouter${firstRun?"<small>Optional</small>":""}</button>`);
-  body.innerHTML=n===6?'<div id="updatePrefs"></div>':n===5?routerSettings():[
+  if(!firstRun)$("#prefSteps").insertAdjacentHTML("beforeend",`<button data-step="7" aria-current="${step===7?"step":"false"}">${icon("globe")}Web search</button>`);
+  body.innerHTML=n===7?webSettings():n===6?'<div id="updatePrefs"></div>':n===5?routerSettings():[
     `<p>${firstRun?"Give your agents a shared board. They collaborate in one folder. You see their progress and decide what to approve.":"Choose how the agents address you on the board."}</p>
       <label for="ownerName">Display name <small>Optional</small></label><input id="ownerName" maxlength="40" placeholder="You" autocomplete="off" value="${esc(state.setup.owner_name)}">
       <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>${firstRun?'<p class="sub" id="updateWelcome" hidden>{{name}} looks on GitHub once a day for a new version.</p>':""}`,
@@ -393,6 +396,7 @@ function prefStep(n){
     showRules();
   }
   updatePrefs();refreshPrefs();
+  if(n===7)wireWebSettings();
   $("#prefsTitle").focus({preventScroll:true});
 }
 async function navigatePrefs(n,skip=false,start=false){
@@ -406,6 +410,7 @@ async function navigatePrefs(n,skip=false,start=false){
     }
     if(!view.isConnected||!prefs.open)return;
     if($("#routerKey"))$("#routerKey").value="";
+    if($("#searchKey"))$("#searchKey").value="";
     if(n!==null){prefStep(n);return}
     if(firstRun&&!await send("/api/setup/done",{},fail))return;
     prefs.close();
@@ -616,6 +621,7 @@ function teamNames(){
   });
 }
 function updateSetup(){
+  syncWeb();
   const names=teamNames(), size=team.length, catalogEl=$("#startCatalog");
   catalog(catalogEl,setupChoice,true);
   $("#teamCount").textContent=size+"/8";
@@ -648,7 +654,7 @@ function updateSetup(){
     $("#lead").disabled=creating;
   }
   $("#start").disabled=creating||!!setupChoice||!folder||invalid||size<1||(size>2&&!directorChoice);
-  $("#choose").disabled=$("#goal").disabled=$("#createVault").disabled=creating;
+  $("#choose").disabled=$("#goal").disabled=$("#createVault").disabled=$("#createWeb").disabled=creating;
 }
 function resetSetup(){
   folder="";team.length=0;directorChoice=null;setupChoice=null;editing=null;
@@ -664,10 +670,12 @@ function projectSheet(p,receipt="") {
       <p class="vaultReceipt" role="status" tabindex="-1" ${receipt?"":"hidden"}>${esc(receipt)}</p>
       <div id="vaultTools"></div>
     </section>
+    <div>${webOption("editWeb",p.internet)}
+      <button class="ghost" data-web="all">${icon("globe")}Internet activity ${icon("right")}</button></div>
     <div id="projectActions"></div>
     <p class="sub">To remove this project, right-click it in the list.</p>
   </div>`);
-  projectControls(p);
+  wireWebSwitch(p,"editWeb");projectControls(p);
   if(receipt)$("#vaultPanel .vaultReceipt").focus();
 }
 function projectControls(p){
@@ -1253,6 +1261,7 @@ function addAgent(p){
     <div class="catalog"></div><div class="pairing">
     <label>Display name <span class="muted">(optional)</span><input id="newLabel" maxlength="40" placeholder="Automatic" autocomplete="off"></label>
     <div id="directorChoice" hidden></div></div>
+    ${webOption("addWeb",p.internet)}
     <p id="addHint" class="sub"></p>${guide}
     <div class="actions"><p class="modelWarning" id="addWarning" role="status" hidden></p>
       <button type="button" data-close>Cancel</button><button id="join" class="primary" aria-describedby="addWarning" disabled>${icon("person")}Add agent</button></div></form>`);
@@ -1262,6 +1271,8 @@ function updateAdd(p){
   const form=$("#addForm");
   if(!form)return;
   catalog(form.querySelector(".catalog"),selected);
+  $("#addWebRow").hidden=!service(selected)?.local;
+  syncWeb();
   showModelWarning($("#addWarning"),[selected]);
   const need=p.roster.length===2&&!p.director, box=$("#directorChoice");
   box.hidden=!need;
@@ -1850,7 +1861,7 @@ function faces(p) {
     const detailLine=server?[computer(server),g.role==="director"?server.name:"",config].filter(Boolean).join(" · "):
       g.kind==="openrouter"?[g.role==="director"?"OpenRouter":"",g.model,g.effort_label].filter(Boolean).join(" · "):config;
     const plan=g.leaving?null:planFor(g);
-    const badge=plan?`<button class="periods" data-plan="${esc(g.id)}" aria-haspopup="dialog"></button>`:"";
+    const badge=g.kind==="local"?internetChip(p,g):plan?`<button class="periods" data-plan="${esc(g.id)}" aria-haspopup="dialog"></button>`:"";
     if(p.batch&&!p.stop){
       const text=g.limit&&!g.limit.until&&g.limit.todo&&!g.leaving?"At its limit · #"+g.limit.todo:phaseStatus(p,g);
       return `<div class="seat ${g.running?"on":""}"><button class="face ${who}" data-agent="${esc(g.id)}" title="${esc([g.label,text,detailLine,desc].filter(Boolean).join(" · "))}">
@@ -1882,7 +1893,7 @@ function faces(p) {
   updatePlans(p);
   if(replaced&&position){
     const face=$$(".face").find(el=>el.dataset.agent===position);
-    const action=["plan","show","interrupt","reopen"].find(key=>key in focus.dataset);
+    const action=["web","plan","show","interrupt","reopen"].find(key=>key in focus.dataset);
     (action&&face?.parentElement.querySelector("[data-"+action+"]")||face)?.focus({preventScroll:true});
   }
   sizeSlots();tick();
@@ -2360,7 +2371,8 @@ function render(){
     $("#tasks details")?.removeAttribute("open");
   }
   if(updateBox.open)drawUpdate();
-  syncRouter();sidebar(p);restoreButtons(p);
+  syncRouter();syncWeb();sidebar(p);restoreButtons(p);
+  if(p&&$("#sheet[open] #internetActivity"))webEvents(p);
   if($("#setup").open)updateSetup();
   if(state.setup&&!state.setup.done&&!presented)openPrefs(0,true);
   else refreshPrefs();
@@ -2421,6 +2433,7 @@ async function sheetAction(name,data){
 document.addEventListener("click",async e=>{
   const b=e.target.closest("button");if(!b||b.disabled)return;
   const d=b.dataset,p=cur();
+  if(d.web)return showWebActivity(p,d.web);
   if("close" in d)b.closest("dialog")?.close();
   else if(d.locate)locateMessage(d.locate);
   else if("sidebar" in d)drawer("#sidebar",".rail");
@@ -2548,6 +2561,7 @@ document.addEventListener("change",e=>{
 document.addEventListener("input",e=>{
   if(e.target.dataset.field)return;
   if(e.target.id==="lead"){directorChoice=team[e.target.value]||null;updateSetup()}
+  if(e.target.id==="addWeb")e.target.dataset.edited="1";
   if(e.target.closest("#addForm"))updateAdd(cur());
 });
 document.addEventListener("submit",async e=>{
@@ -2560,6 +2574,7 @@ document.addEventListener("submit",async e=>{
     if(name)data.label=name;
     if($("#director"))data.director=$("#director").value;
     $("#join").disabled=true;
+    if(!$("#addWebRow").hidden&&$("#addWeb").dataset.edited)data.internet=$("#addWeb").checked;
     await sheetAction("add-agent",data);
   }else if(f.id==="renameAgent"){
     await sheetAction("rename-agent",{agent:f.dataset.id,label:$("#agentName").value});
@@ -2571,6 +2586,7 @@ document.addEventListener("submit",async e=>{
     updateSetup();
     if($("#start").disabled)return;
     const data={path:folder,goal:$("#goal").value,agents:team.map(choiceData)};
+    data.internet=$("#createWeb").checked;
     if($("#createVault").checked)data.vault=true;
     if(directorChoice)data.director=team.indexOf(directorChoice);
     creating=true;updateSetup();
@@ -2812,6 +2828,120 @@ document.addEventListener("click",e=>{
   if(order==="cancel"||order==="dismiss")updateBox.close();
   updateOrder(order);
 });
+
+// Internet access belongs to one project. The search key is shared across the app.
+function webOption(id,on){
+ const description="All local agents in this project can read public pages and send search words to Tavily, which may keep them."
+ return `<div class="vaultChoice webOption" id="${id}Row">
+  <label class="row"><input id="${id}" type="checkbox" aria-describedby="${id}Hint ${id}Key" ${on?"checked":""}>Allow local agents internet access</label>
+  <p class="sub" id="${id}Hint">${description}</p>
+  <div class="webKey row" id="${id}Key" ${on?"":"hidden"}><span class="grow"></span><button type="button" class="ghost" data-prefs="7">Search settings${icon("right")}</button></div>
+  </div>`
+}
+
+function syncWeb(){
+  for(const row of $$(".webOption")){
+    const check=row.querySelector("input"),info=row.querySelector(".webKey");
+    if(check.id!=="createWeb"&&!check.disabled&&!check.dataset.edited)check.checked=!!cur()?.internet;
+    info.hidden=!check.checked;
+    const search=state.web_search;
+    const text=!search?.has_key?"Pages only until you add a key.":search.left===0?"Search limit reached":search.detail?"Check search settings":"Search key saved";
+    info.firstElementChild.textContent=text;
+  }
+}
+function wireWebSwitch(p,id){
+  const field=$("#"+id),receipt=document.createElement("div");
+  receipt.className="speak";receipt.setAttribute("role","status");
+  field.closest(".webOption").appendChild(receipt);
+  field.onchange=async()=>{
+    const on=field.checked;
+    field.disabled=true;
+    const result=await act("internet",{on},p.id);
+    field.disabled=false;
+    if(!result){field.checked=!on;syncWeb()}
+    else receipt.textContent="Internet access "+(on?"on":"off")+" for local agents in "+p.name+".";
+    if(field.isConnected&&document.activeElement===document.body)field.focus({preventScroll:true});
+  };
+  syncWeb();
+}
+function internetChip(p,g){
+  const latest=(p.web_activity||[]).find(event=>event.agent===g.id);
+  const tag=!p.internet?"Internet off":!state.web_search?.has_key||state.web_search.left===0?"Pages only":"Internet on";
+  const action=latest?(latest.kind==="search"?"Search · ":"Page · ")+latest.text:"";
+  const summary=latest?.kind==="page"?latest.text.replace(/^https?:\/\//i,""):action;
+  const spoken=g.label+". "+tag+" in "+p.name+". "+(action?action+". ":"")+"Internet activity and settings";
+  return `<button class="periods netChip" data-web="${esc(g.id)}" aria-haspopup="dialog" aria-label="${esc(spoken)}" title="${esc(spoken)}">
+    <span class="row netState ${p.internet?"enabled":""}">${icon("globe")}${tag}</span>${p.internet&&latest?`<span class="cut grow">${esc(summary)}</span>`:"<span class='grow'></span>"}${icon("right")}</button>`;
+}
+function webEvents(p){
+  const list=$("#webEvents"),id=list.dataset.for;
+  const logs=(p.web_activity||[]).filter(event=>id==="all"||event.agent===id);
+  put(list,logs.length?logs.map(event=>`<div class="row event">${icon(event.kind==="search"?"search":"globe")}
+    <div class="grow"><div class="sub">${esc(label(p,event.agent))} · ${event.kind==="search"?"Tavily search":"Page request"}</div><span>${esc(event.text)}</span></div>
+    <time class="sub" title="${esc(planTime(event.time))}">${esc(limitTime(event.time))}</time></div>`).join(""):'<p class="sub">No searches or pages yet.</p>');
+}
+function showWebActivity(p,id){
+  sheet("Internet activity",`<div class="stack" id="internetActivity">
+    <div class="row agentLine">${id==="all"?icon("globe"):avatar(kind(p,id))}<div><strong>${esc(id==="all"?p.name:label(p,id))}</strong>
+    <p class="sub">${id==="all"?"All local agents":esc(p.name)}</p></div></div>
+    ${webOption("activityWeb",p.internet)}
+    <div class="logList"><h3>Recent activity</h3><p class="sub">From the last 20 requests in this project since the app opened.</p>
+      <div id="webEvents" data-for="${esc(id)}"></div></div>
+    <div class="actions">${id==="all"?"":'<button class="ghost" data-web="all">All local agents</button>'}<button data-close class="primary">Done</button></div></div>`);
+  wireWebSwitch(p,"activityWeb");
+  webEvents(p);
+}
+function webSettings(){
+  return `<p>In projects where you allow internet access, local agents can search with Tavily. Keep private details out of searches. Tavily may store the words you send.</p>
+    <form class="keyForm stack" id="tavilyForm">
+      <div class="row keyTitle">${icon("globe")}<h3>Tavily</h3><span class="grow"></span><span class="sub" role="status" id="keyState"></span></div>
+      <p class="sub" role="status" id="searchDetail"></p>
+      <div><label for="searchKey">API key</label>
+        <input id="searchKey" required type="password" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="keyStorage">
+        <p id="keyStorage" class="sub">One key in this Mac’s Keychain. Local agents never see it.</p>
+      </div>
+      <div>${help("https://app.tavily.com/","Get or manage a Tavily key")}</div>
+      <div class="actions"><button type="button" id="removeKey">Remove key</button><button type="button" id="checkKey">Check usage</button>
+      <button type="submit" id="saveKey" class="primary" disabled>Save key</button></div>
+    </form>
+    <div class="row keyScope">${icon("shield")}<div><h3>Permission stays with each project</h3><p class="sub" id="scopeText"></p></div></div>`;
+}
+function refreshWebSettings(){
+  const {has_key:has,detail,left}=state.web_search||{},key=$("#searchKey");
+  key.placeholder=has?"Paste a replacement key":"Paste your Tavily key";
+  $("#keyState").textContent=!has?"No key saved":left==null?"Key saved":"About "+left.toLocaleString()+" credits left";
+  $("#searchDetail").textContent=detail||"";
+  $("#searchDetail").hidden=!detail;
+  $("#saveKey").disabled=key.disabled||!key.value.trim();
+  $("#removeKey").hidden=$("#checkKey").hidden=!has;
+  $("#removeKey").disabled=$("#checkKey").disabled=key.disabled;
+  const active=state.projects.filter(p=>p.internet).map(p=>p.name);
+  $("#scopeText").textContent=active.length?(has?"Internet access is on in ":"Saving a key enables search in ")+new Intl.ListFormat("en").format(active)+".":"All projects have internet access off. Saving a key leaves them off.";
+}
+function wireWebSettings(){
+  const key=$("#searchKey"),form=$("#tavilyForm");
+  const submit=async op=>{
+    if(changing||key.disabled)return;
+    const data=op==="save"?{key:key.value.trim()}:{};
+    changing=true;key.value="";key.disabled=true;
+    $("#prefs .error").hidden=true;
+    refreshWebSettings();
+    $("#keyState").textContent=op==="remove"?"Removing…":"Checking…";
+    try{
+      await send("/api/tavily/"+op,data,msg=>prefError(prefs,msg));
+    }finally{
+      changing=false;key.disabled=false;
+      if(key.isConnected){refreshWebSettings();key.focus({preventScroll:true})}
+    }
+  };
+  key.oninput=refreshWebSettings;
+  form.onsubmit=e=>{e.preventDefault();submit("save")};
+  $("#removeKey").onclick=()=>submit("remove");
+  $("#checkKey").onclick=()=>submit("check");
+}
+$("#newAccess").innerHTML=webOption("createWeb",false);
+document.addEventListener("change",e=>{if(e.target.closest(".webOption"))syncWeb()});
+$("#setup").addEventListener("close",()=>{$("#createWeb").checked=false;syncWeb()});
 
 Object.assign(window,{folderChosen,approvalAnswered,selectProject,updateChanged});
 listen();setInterval(tick,250);
@@ -3927,6 +4057,67 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 .limitInfo p{margin:7px 0}
 .limitInfo select{max-width:100%;min-width:0}
 .limitTask{background:var(--cream);border-left:3px solid var(--amber);padding:10px 12px;margin-bottom:10px;border-radius:var(--radius-card)}
+
+/* Internet access and Tavily */
+.stack .webOption input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--mint)}
+.webOption input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.webOption .webKey{color:var(--accentUI);margin:7px 0 0 24px;padding-top:5px;border-top:1px solid var(--line);font-size:var(--type-caption);font-weight:560}
+.webKey button{font-size:var(--type-caption);color:var(--accentUI);min-height:26px;gap:2px;padding:2px 0;flex:none}
+.webKey button svg,.netChip svg{width:15px;height:15px;flex:none}
+#clock .netChip{gap:8px;justify-content:flex-start;padding-inline:6px;overflow:hidden}
+#clock .netState{flex:none;gap:6px}
+#clock .netChip .cut{font-weight:450;text-align:left;border-left:1px solid var(--line);padding-left:9px}
+.netState.enabled,.keyTitle svg,.keyScope svg{color:var(--accentUI)}
+#sheet:has(#internetActivity){width:min(466px,94vw)}
+.agentLine strong,.keyScope div,.event .grow{overflow-wrap:anywhere}
+.agentLine .avatar{width:36px;height:36px}
+.logList h3{margin:4px 0 8px}
+.logList .event{padding:10px 0;align-items:start;border-top:1px solid var(--line);font-size:var(--type-label)}
+.event .sub{font-size:var(--type-caption)}
+.event svg{color:var(--accentUI);flex:none;margin-top:3px}
+.event time{white-space:nowrap;flex:none}
+#prefsBody .keyForm{padding:17px 18px;border-radius:var(--radius-card);border:1px solid var(--line);background:var(--soft);gap:10px}
+#prefsBody .keyForm label{margin:0 0 5px}
+#prefsBody .keyForm button{flex:none}
+#prefsBody #keyStorage{margin-top:5px;font-size:var(--type-caption)}
+#prefsBody .keyScope{align-items:start;gap:12px;margin-top:22px}
+#prefsBody .keyScope p{margin-top:4px}
+.keyScope svg{margin-top:2px;flex:none}
+#setup .setupInfo{gap:12px}
+@media(max-height:680px){
+ #setup .setupInfo{gap:8px}
+ #setup .vaultChoice{padding:7px 9px}
+ #setup #goal{min-height:34px;height:37px}
+ #setup .vaultChoice .sub{margin-top:2px}
+ #prefsBody .keyScope{margin-top:14px}
+ #prefsBody .keyForm{gap:7px}
+ #sheet:has(#addForm){width:min(550px,95vw);max-height:95vh;padding:15px 20px}
+ #sheet:has(#addForm) header{margin-bottom:6px}
+
+ #sheet:has(#internetActivity){max-height:95vh;padding:18px}
+ #internetActivity{gap:10px}
+}
+.projectOptions{display:grid;gap:14px;grid-template-columns:1fr 1fr}
+#newAccess{display:contents}
+#setup .setupGrid .setupInfo{max-height:calc(94vh - 277px)}
+#setup:has(#createWeb:checked) .setupGrid .setupInfo{max-height:calc(94vh - 312px)}
+@media(max-height:740px){
+ #sheet:has(#addForm){width:min(800px,94vw);max-height:95vh;padding:20px}
+ #addForm{grid-template-columns:1fr 1fr;grid-template-rows:auto auto auto auto 1fr;column-gap:23px;row-gap:12px;align-items:start}
+ #addForm>.catalog{grid-row:1 / span 5;grid-column:1;border-right:1px solid var(--line);padding:3px 18px 3px 3px;max-height:calc(94vh - 100px);overflow:auto}
+ #addForm>:not(.catalog){grid-column:2}
+ #sheet #addForm .actions{position:static;padding:12px 0 0;align-self:end;margin:0;border-top:1px solid var(--line)}
+ #addForm [data-connect-computer] svg{display:none}
+ #addForm .manage{padding-inline:4px}
+ #addForm .pairing{flex-wrap:wrap}
+ #addForm .pairing label{flex-basis:100%}
+ #setup .setupGrid .setupInfo{max-height:calc(94vh - 240px)}
+ #setup:has(#createWeb:checked) .setupGrid .setupInfo{max-height:calc(94vh - 264px)}
+ #setup .setupGrid .setupInfo .services .choice{padding-block:5px}
+ #setup .setupGrid .setupInfo .services{gap:5px}
+ #newform{gap:9px}
+ .projectOptions{gap:12px}
+}
 </style>
 </head>
 <body>
@@ -4052,10 +4243,6 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
         <div class="row"><button type="button" id="choose" data-icon="folder">Choose folder</button>
           <p class="sub cut grow" id="folder">No folder selected</p></div>
         <label>What should they work on? <span class="muted">(optional)</span><textarea id="goal" rows="2" placeholder="Describe the project goal…"></textarea></label>
-        <div class="vaultChoice">
-          <label class="row"><input type="checkbox" id="createVault" aria-describedby="vaultHint">Create a vault for this project</label>
-          <p class="sub" id="vaultHint">Agents add notes to a folder inside this project as they work and read them before searching the internet.</p>
-        </div>
         <div>
           <div class="row"><h3>Your team</h3><span id="teamCount" class="count"></span></div>
           <p id="teamHint" class="sub">Choose one or more agents. You can pick the same one more than once.</p>
@@ -4064,6 +4251,13 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
         <div id="startDirector" hidden></div>
       </div>
       <div class="stack setupInfo"><div class="catalog" id="startCatalog"></div></div>
+    </div>
+    <div class="projectOptions">
+      <div class="vaultChoice">
+        <label class="row"><input type="checkbox" id="createVault" aria-describedby="vaultHint">Create a vault for this project</label>
+        <p class="sub" id="vaultHint">Agents add notes to a folder inside this project as they work and read them before searching the internet.</p>
+      </div>
+      <div id="newAccess"></div>
     </div>
     <div class="row setupFoot">
       <p class="sub grow">Starting adds instructions to AGENTS.md. Agents work in the background. Check For you for approvals.</p>
