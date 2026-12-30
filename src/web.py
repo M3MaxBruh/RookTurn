@@ -163,15 +163,24 @@ class Request:
                 with contextlib.suppress(OSError, AttributeError):
                     self.sock.shutdown(socket.SHUT_RDWR)
 
+    def destinations(self, checked):
+        # Link may retry another address after a timeout. Stop before each new connection.
+        for dest in checked:
+            self.guard()
+            yield dest
+
     def get(self, address, key=None, query=None, log=None):
         for hop in range(6):
             self.guard()
             if key and address not in (Tavily.SEARCH, Tavily.USAGE):
                 raise Refused(FAILED)
             at = target(address)
+            if log:
+                log(address)
+            self.guard()
             checked = spots(at)
             self.guard()
-            link = connections.Link(at, checked, max(0.01, self.end - time.monotonic()))
+            link = connections.Link(at, self.destinations(checked), max(0.01, self.end - time.monotonic()))
             try:
                 link.connect()
                 self.sock = link.sock
@@ -182,8 +191,6 @@ class Request:
                     if query is not None:
                         headers["Content-Type"] = "application/json"
                         body = Tavily.payload(query)
-                if log:
-                    log(address)
                 self.guard()
                 link.request("POST" if body else "GET", at.path, body, headers)
                 with link.getresponse() as r:
@@ -295,7 +302,7 @@ class Tavily:
     def call(self, request, version, query=None, key=None):
         if key is None:
             kept = self.keys.get(self.ID)
-            if not kept or kept[0] != self.ORIGIN:
+            if not kept or kept[0] != self.ORIGIN or not kept[1]:
                 raise Refused(self.REFUSED)
             key = kept[1]
         with self.b.cond:
@@ -366,18 +373,27 @@ class Tavily:
         with self.b.cond:
             if not self.has:
                 raise Refused(self.NONE)
-            version = self.version
+            version, exhausted = self.version, self.left == 0
 
         def current():
             check()
             if version != self.version:
                 raise Refused("The search key changed. Try again.")
 
+        def lookup(r):
+            # An allowance may have reset. Check it without sending the query first.
+            if exhausted:
+                left = self.call(r, version)
+                if not left:
+                    raise Refused(self.EMPTY)
+                self.update(version, left)
+            return self.call(r, version, query)
+
         try:
-            items = Request(current).run(lambda r: self.call(r, version, query))
+            items = Request(current).run(lookup)
         except Refused as e:
             if str(e) in (self.REFUSED, self.EMPTY, self.BUSY, FAILED, SLOW, self.UNAVAILABLE):
-                self.update(version, 0 if str(e) == self.EMPTY else None, str(e))
+                self.update(version, 0 if str(e) == self.EMPTY or exhausted else None, str(e))
             raise
         with self.b.cond:
             self.update(version, max(0, self.left - 1) if self.left is not None else None)

@@ -297,6 +297,19 @@ class Web(unittest.TestCase):
         self.assertFalse(web.Tavily(self.b, self.keys).has)
         self.assertIn("OK", self.get("/")[0])
 
+    def test_exhausted_plan_sends_no_search_until_reset(self):
+        self.switch()
+        self.usage = {"account": {"plan_limit": 1000, "plan_usage": 1000, "paygo_limit": 50}}
+        self.configure()
+        self.assertEqual(self.search.left, 0)
+        with self.assertRaisesRegex(web.Refused, "limit"):
+            self.query()
+        self.assertEqual([c[0] for c in self.calls], ["/usage", "/usage"])
+        self.usage["account"]["plan_usage"] = 0
+        self.query()
+        self.assertEqual([c[0] for c in self.calls[-2:]], ["/usage", "/search"])
+        self.assertEqual(self.search.left, 999)
+
     def test_size_media_and_time_limits(self):
         self.assertEqual((web.LIMIT, web.SECONDS), (3000000, 20))
         for path, error in (("/big", web.LARGE), ("/gzip", web.LARGE), ("/file", web.FORMAT)):
@@ -396,6 +409,7 @@ class Web(unittest.TestCase):
         original = self.lookup
 
         def revoke(*args):
+            self.assertEqual(self.turn.project.events[0]["text"], PAGE)
             result = original(*args)
             self.switch(False)
             return result
@@ -449,7 +463,6 @@ class Web(unittest.TestCase):
         pid = self.handler.route("/api/projects", dict(path=str(path), agents=[LOCAL], internet=True), {})["id"]
         self.assertEqual(b.project(pid)["internet"], 1)
         self.assertEqual(b.project(self.pid)["internet"], 0)
-        self.patch(b, "add_agent", lambda pid, data: b.enroll(pid, LOCAL))
         self.handler.route("/api/act/add-agent", dict(LOCAL, project=pid, internet=False), {})
         self.assertEqual(b.project(pid)["internet"], 0)
 
