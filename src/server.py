@@ -894,7 +894,7 @@ class Board:
 
     def team_line(self, pid, agent, short=False):
         d, out = self.director(pid), []
-        online = self.project(pid)['internet']
+        online = self.project(pid)["internet"]
         for a in self.team(pid):
             f, on = self.facts(pid, a["id"]), self.connected(pid, a["id"])
             is_ = ["you"] if a["id"] == agent else ["leaving the team"] if a["leaving"] else [self.limit_text(pid, a["id"])] if self.limit(pid, a["id"]) else [] if on else [f["down"] or "not connected"]
@@ -906,9 +906,7 @@ class Board:
             if short:
                 out.append("%s (%s)%s" % (a["id"], a["label"], ": " + ", ".join(is_) if is_ else ""))
                 continue
-            about = self.catalog.describe(a)
-            if online_here:
-                about = dict(about, hint=about["hint"].removesuffix(" or go online"))
+            about = self.catalog.describe(a, internet=online_here)
             is_ += [about["model"] + (" on %s effort" % catalog.effort_name(a["effort"]).lower() if a["effort"] else ""), "suited to " + about["hint"]]
             is_ += self.has_left(pid, a) if d in (None, agent) else []      # for whoever plans
             out.append("%s (%s)%s" % (a["id"], a["label"], ": " + ", ".join(is_) if is_ else ""))

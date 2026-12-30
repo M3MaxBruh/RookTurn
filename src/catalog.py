@@ -31,7 +31,7 @@ CLAUDE = (
     ("haiku", "Claude Haiku", 2, "quick, simple tasks", ""),
 )
 CODEX = (("astra", 4, "complex work"), ("terra", 3, "everyday work"), ("sol", 3, "everyday work"), ("luna", 2, "quick, simple tasks"))      # by a word in the model's name; others are "general work"
-LOCAL = (1, "small, clear tasks and file edits. Runs on hardware you choose, but cannot run commands or go online")
+LOCAL = (1, "small, clear tasks and file edits. Runs on hardware you choose, but cannot run commands")
 GEMINI = (("hydrogen", 2, "quick, simple tasks"), ("helium", 3, "everyday work"), ("", 4, "complex work"))
 GROK = (("mini", 2, "quick, simple tasks"), ("fast", 2, "quick, simple tasks"), ("grok-", 4, "complex work"), ("", 3, "general work"))
 OTHERS = "This is not a Grok model. Grok may bill it separately."
@@ -192,7 +192,7 @@ class Catalog:
             d = self.models.details(c["id"], m["id"]) if m["usable"] else None
             if d:
                 efforts = self.local_efforts(c["type"], d)
-                out.append(dict(option(m["id"], m["label"], LOCAL[1].removesuffix(" or go online"), LOCAL[0], efforts, "low" if "low" in efforts else efforts[0] if efforts else None, m["warning"]), context=m["context"]))
+                out.append(dict(option(m["id"], m["label"], LOCAL[1], LOCAL[0], efforts, "low" if "low" in efforts else efforts[0] if efforts else None, m["warning"]), context=m["context"]))
         return out
 
     def local_efforts(self, type, d):
@@ -219,11 +219,11 @@ class Catalog:
             out.append({"id": c["id"], "type": c["type"], "name": c["name"], "local": True, "available": bool(models), "reason": "" if models else c["detail"], "model": models[0]["id"] if models else None, "models": models, "usual": None})
         return out
 
-    def describe(self, a):
+    def describe(self, a, internet=False):
         """An agent already on a team, loaded or not: its size, its model in plain words, and what it is best for."""
         kind, model = a["kind"], a["model"]
         if kind == "local":
-            return {"size": LOCAL[0], "model": connections.short_name(model), "hint": LOCAL[1]}
+            return {"size": LOCAL[0], "model": connections.short_name(model), "hint": LOCAL[1] + ("" if internet else " or go online")}
         if kind == "gemini":
             size, hint = next((s, h) for w, s, h in GEMINI if w in (model or "helium"))
             known = next((m["label"] for m in self.gemini[0] or [] if m["id"] == model), None)
