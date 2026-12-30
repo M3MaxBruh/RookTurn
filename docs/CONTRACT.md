@@ -185,7 +185,7 @@ These fields are only there when they say something. Without a limit, and with n
 `local_agents`, top level next to `projects`, explains what a local model can do. Show it where one is chosen:
 
     "local_agents": {"can": "Read, search and write files in the project folder, and use the board.",
-                     "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}
+                     "cannot": "Run commands, open other apps or read files outside the project folder. Internet access is off unless you allow it for this project."}
 
 ## Setup: accounts and local models
 
@@ -242,6 +242,19 @@ Always four, in this order: `claude`, `codex`, `gemini`, `grok`. An account's `i
 - `install_command` can be `""` when the maker offers only a download. Then show just the link.
 - An account that is `missing` or `signed_out` is unavailable in `catalog`, with the reason. One in `error` stays available, because the
   tool may still work.
+
+### Internet for local agents
+
+The owner can send `internet: true` with `POST /api/projects` or `POST /api/act/add-agent` (local agents only). The latter leaves the project as it is when the field is absent. Use `POST /api/act/internet` with `{project, on}` to switch an existing project on or off. Only a boolean counts. Board tools cannot change the switch.
+
+A project includes `internet: true` when enabled. It may include `web_activity`, up to 20 entries, newest first, in memory until the app quits. Text is for display only. A request can fail.
+
+    {"agent": "local-1", "kind": "page", "text": "https://example.org/", "time": 1770000000}
+    {"agent": "local-1", "kind": "search", "text": "public query", "time": 1769999998}
+
+The top-level `web_search` describes the shared Tavily connection. `left` is an estimate of credits left using the smaller reported account and key limits, or null when unknown. `detail` can report a missing or rejected key, rate limit or exhausted allowance. Save or replace a key with `POST /api/tavily/save` and `{key}`. Send an empty object to `POST /api/tavily/check` to refresh [usage](https://docs.tavily.com/documentation/api-reference/endpoint/usage) or `POST /api/tavily/remove` to stop searching and remove the key from Keychain. The key never comes back in state. Removing it leaves page access alone.
+
+    {"web_search": {"has_key": true, "left": 980, "detail": ""}}
 
 ### OpenRouter
 

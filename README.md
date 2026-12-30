@@ -139,7 +139,10 @@ Start the server in Ollama, LM Studio or oMLX. RookTurn finds it if it runs on t
 
 - The model must support tool calls.
 - Give it plenty of context. Ollama starts with 4k tokens on Macs with less memory, which is too short for this work. See [how to change it](https://docs.ollama.com/context-length).
-- Local agents can read, search and write files in the project folder. They cannot run commands or go online.
+- Local agents can read, search and write files in the project folder. They cannot run commands. Internet access starts off for each project.
+- Tick **Allow local agents internet access** when you create a project, in its menu or when adding a local agent. This lets local agents read public web links from you, non-local agents, search results and links on pages they read. They can read text, HTML, JSON and XML. They cannot sign in or download files through these tools.
+- For search, add a [Tavily API key](https://app.tavily.com/) once in **Settings → Web search**. RookTurn stores it in this Mac’s Keychain. This enables [basic search](https://docs.tavily.com/documentation/api-reference/endpoint/search) in every project where you allow internet access. Use a free account with paid usage disabled to avoid charges. **Tavily receives and may retain search words.** Keep private information out of searches. A model can make mistakes. Leave internet access off for sensitive work.
+- The globe on a local agent’s card shows its recent requests. The project menu shows the last 20 across the team since the app opened. These tools limit what RookTurn requests for a local agent. They cannot control other software, model servers or the internet access of other kinds of agents.
 
 Saved keys go in your Mac's Keychain. TensorFold's keys change with every model, so they are only kept in memory.
 

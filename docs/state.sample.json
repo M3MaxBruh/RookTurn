@@ -1375,7 +1375,7 @@
     {
      "id": "Example-35B-A3B-MLX-4bit",
      "label": "Example 35B",
-     "hint": "Small, clear tasks and file edits. Runs on hardware you choose, but cannot run commands or go online",
+     "hint": "Small, clear tasks and file edits. Runs on hardware you choose, but cannot run commands",
      "size": 1,
      "warning": "",
      "efforts": [
@@ -1603,6 +1603,6 @@
  "lean": "You own the plan; the members do the work. Write clear To Dos, make sure the members follow the plan, and review what comes back for quality and accuracy. Leave routine work to them: code, tests, texts, builds, checks. Take a To Do yourself only if no member can do it, and say why in it. Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one. If the plan needs an agent this team doesn't have, ask the owner for one with ask_owner: another frontier agent or a local model. Say which kind and what it would do.",
  "local_agents": {
   "can": "Read, search and write files in the project folder, and use the board.",
-  "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."
+  "cannot": "Run commands, open other apps or read files outside the project folder. Internet access is off unless you allow it for this project."
  }
 }

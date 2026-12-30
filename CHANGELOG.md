@@ -2,6 +2,12 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.14.0
+
+- **Internet access for local agents** starts off in every project. Turn it on when you start a project, in its menu, or when adding a local agent. You can switch it off during a turn.
+- Local agents can read public links you or other non-local agents share. Add a Tavily key once in **Settings → Web search** to let them search as well. Tavily receives the search words.
+- Click the globe on a local agent’s card to see recent searches and page requests.
+
 ## 0.13.1
 
 - A problem in one project no longer keeps agents in your other projects from coming back after an update, or the next update from installing.
