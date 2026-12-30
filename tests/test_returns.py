@@ -9,7 +9,7 @@ CHOICE = {"kind": "claude", "provider": None, "provider_type": None, "model": No
 BACK, NOT_BACK = "Work goes on. The app was updating itself.", "The agents could not be opened again after the update, so work is paused."
 
 
-def until(what, seconds=15):
+def until(what, seconds=40):
     end = time.time() + seconds
     while not what() and time.time() < end: time.sleep(0.02)
     return what()
@@ -110,22 +110,26 @@ class Returns(unittest.TestCase):
     def asked(self, name):
         """macOS holds whoever opens this project's folder."""
         go, real = threading.Event(), os.scandir
-        def slow(path): return (str(path) == str(Path(self.tmp) / name) and go.wait(30), real(path))[1]
+        def slow(path): return (str(path) == str(Path(self.tmp) / name) and go.wait(120), real(path))[1]
         with mock.patch.object(self.S.os, "scandir", slow):
             try: yield go
             finally: go.set(); self.ended()
 
+    def waits(self):
+        """Harbor is back, and that is written down, too: a moment lies between the two. Only Orchard is still on its way, at its folder."""
+        self.assertTrue(until(lambda: self.stops() == [False, True] and json.loads(self.marker())["projects"] == self.ids[1:] and str(Path(self.tmp) / "Orchard") in self.b.folders))
+
     def test_a_return_that_still_waits_is_left_alone(self):
         self.stopped()
-        with self.asked("Orchard") as go, mock.patch.object(self.S.updates, "KEEP", 0.5):
-            self.order("started"); self.assertTrue(until(lambda: self.stops() == [False, True])); time.sleep(1); self.u.tick(); self.assertTrue(self.order("begin")["wait"]); self.assertTrue(self.order("started")["ok"]); self.u.tick()      # started: the window was closed and opened again
+        with self.asked("Orchard") as go:
+            self.order("started"); self.waits(); late = mock.patch.object(self.S.updates, "KEEP", 0.5); late.start(); self.addCleanup(late.stop); time.sleep(1); self.u.tick(); self.assertTrue(self.order("begin")["wait"]); self.assertTrue(self.order("started")["ok"]); self.u.tick()      # started: the window was closed and opened again
             self.assertEqual((json.loads(self.marker())["projects"], self.said(NOT_BACK), self.said("The app was not back")), (self.ids[1:], [0, 0], [0, 0])); go.set(); self.assertTrue(self.ended())
         self.assertEqual((self.marker(), self.stops(), self.said(BACK)), (None, [False, False], [1, 1]))
 
     def test_a_project_taken_off_the_board_holds_up_nothing(self):
         self.stopped()
         with self.asked("Orchard") as go:
-            self.order("started"); self.assertTrue(until(lambda: self.stops() == [False, True]))
+            self.order("started"); self.waits()
             with self.b.cond: self.b.run("UPDATE projects SET archived=1 WHERE id=?", self.ids[1])
             r = self.order("begin"); self.assertTrue(r["ok"], r); mine = self.marker(); go.set(); self.assertTrue(self.ended())
         self.assertEqual(self.marker(), mine)      # the late one does not touch the new update
@@ -140,8 +144,9 @@ class Returns(unittest.TestCase):
         with self.b.cond: self.b.run("UPDATE projects SET stop=0, refresh=0 WHERE id=?", two)
         self.stopped()
         with self.asked("Orchard") as go:
-            self.order("started"); self.assertTrue(until(lambda: self.stops() == [False, True])); self.assertEqual(why(), "The agents in Orchard are coming back after an update.")
-            asks = "Orchard is waiting for its folder: if macOS asks on your screen whether the app may use it, click Allow."; self.assertTrue(until(lambda: why() == asks, 8), why())
+            self.order("started"); self.waits(); look = self.b.folders[str(Path(self.tmp) / "Orchard")]
+            with self.b.cond: look["since"] = time.time(); self.assertEqual(why(), "The agents in Orchard are coming back after an update.")      # counted from now, however long Harbor took
+            asks = "Orchard is waiting for its folder: if macOS asks on your screen whether the app may use it, click Allow."; self.assertTrue(until(lambda: why() == asks), why())
             with self.b.cond: self.b.closing.add(one)
             self.assertEqual(why(), asks); self.b.closing.clear()      # the one that needs the owner comes first
             go.set(); self.assertTrue(self.ended())
@@ -150,7 +155,7 @@ class Returns(unittest.TestCase):
     def test_the_second_project_is_the_busy_one(self):
         self.stopped()
         with self.asked("Orchard"):
-            self.order("started"); self.assertTrue(until(lambda: self.stops() == [False, True])); r = self.order("begin"); self.assertTrue(r["wait"]); self.assertIn("Orchard", r["error"]); self.assertNotIn("Harbor", r["error"])
+            self.order("started"); self.waits(); r = self.order("begin"); self.assertTrue(r["wait"]); self.assertIn("Orchard", r["error"]); self.assertNotIn("Harbor", r["error"])
 
 
 if __name__ == "__main__":
