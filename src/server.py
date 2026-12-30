@@ -32,6 +32,7 @@ import openrouter  # noqa: E402
 import phases  # noqa: E402
 import usage  # noqa: E402
 import connections  # noqa: E402
+import web  # noqa: E402
 import hidden  # noqa: E402
 import limits  # noqa: E402
 import local_server  # noqa: E402
@@ -101,7 +102,7 @@ UNHEARD = "Has not heard of the pause yet"
 ANSWER = re.compile(r"[DY]\d+(?:: | completed: | is not done after all: )")      # how the owner's answers stand in the conversation
 NEWS_OF = re.compile(r"The owner (?:decided|completed) ([DY]\d+) \(")
 LOCAL_AGENTS = {"can": "Read, search and write files in the project folder, and use the board.",
-                "cannot": "Run commands, go online, open other apps, or see anything outside the project folder."}
+                "cannot": "Run commands, open other apps or read files outside the project folder. Internet access is off unless you allow it for this project."}
 LEAN = ("You own the plan; the members do the work. Write clear To Dos, make sure the members follow the plan, and review what comes back for quality and accuracy. Leave routine work to them: code, tests, texts, builds, checks. "
         "Take a To Do yourself only if no member can do it, and say why in it. Give each To Do to the leanest member that can do it well. The team list says how powerful each one is and what it can do. "
         "If a lean member gets a To Do wrong, make it clearer and try once more, then give it to a stronger one. "
@@ -179,7 +180,7 @@ CREATE TABLE IF NOT EXISTS projects(
   phase TEXT DEFAULT 'planning', turn TEXT DEFAULT 'open',
   epoch INTEGER DEFAULT 0, opened_by TEXT, opened_at REAL DEFAULT 0,
   stop INTEGER DEFAULT 0, stop_epoch INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
-  since REAL, planners TEXT DEFAULT '[]', director TEXT, asked INTEGER DEFAULT 0, refresh INTEGER DEFAULT 0, vault TEXT);
+  since REAL, planners TEXT DEFAULT '[]', director TEXT, asked INTEGER DEFAULT 0, refresh INTEGER DEFAULT 0, vault TEXT, internet INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS todos(
   id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, owner TEXT, title TEXT,
   status TEXT DEFAULT 'open', note TEXT DEFAULT '', created_by TEXT,
@@ -241,6 +242,8 @@ class Board:
         self.approvals = approvals.Approvals(self, notify, STARTING)
         self.accounts = None  # Claude, Codex, Gemini and Grok on this Mac, set by main
         self.catalog = catalog.Catalog(None, load_config)      # models and effort levels; main gives it the connections and accounts
+        self.web = collections.defaultdict(web.Project)
+        self.search = None    # Tavily, set by main
         self.router = None    # openrouter.py, set by main
         self.usage = None     # usage.py, set by main
         self.updates = updates.Updates(self, BoardError)
@@ -313,6 +316,21 @@ class Board:
     def rules(self):
         """The owner's own rules for every project, or "" for none."""
         return self.setting("owner_rules") or ""
+
+    def set_internet(self, pid, on):
+        """The owner's dashboard alone can grant access. Invalidate even a request still resolving a name."""
+        if type(on) is not bool:
+            raise BoardError("Choose whether to allow internet access.")
+        if bool(self.project(pid)["internet"]) == on:
+            return
+        self.run("UPDATE projects SET internet=? WHERE id=?", int(on), pid)
+        self.web[pid].version += 1
+        self.web[pid].known.clear()
+        message = "The owner switched %s internet access for local agents in this project." % ("on" if on else "off")
+        self.say(pid, "system", message)
+        for a in self.team(pid):
+            self.post(pid, a["id"], message, wakes=False)
+        self.changed()
 
     def set_rules(self, text):
         """No file is rewritten here: AGENTS.md has them from the next start or reconnect, and until then the board passes them on."""
@@ -876,15 +894,21 @@ class Board:
 
     def team_line(self, pid, agent, short=False):
         d, out = self.director(pid), []
+        online = self.project(pid)['internet']
         for a in self.team(pid):
             f, on = self.facts(pid, a["id"]), self.connected(pid, a["id"])
             is_ = ["you"] if a["id"] == agent else ["leaving the team"] if a["leaving"] else [self.limit_text(pid, a["id"])] if self.limit(pid, a["id"]) else [] if on else [f["down"] or "not connected"]
             if a["id"] == d:
                 is_.insert(0, "director")
+            online_here = online and a["kind"] == "local"
+            if online_here:
+                is_.append("can open public links" + (" and search the web" if self.search and self.search.has else ""))
             if short:
                 out.append("%s (%s)%s" % (a["id"], a["label"], ": " + ", ".join(is_) if is_ else ""))
                 continue
             about = self.catalog.describe(a)
+            if online_here:
+                about = dict(about, hint=about["hint"].removesuffix(" or go online"))
             is_ += [about["model"] + (" on %s effort" % catalog.effort_name(a["effort"]).lower() if a["effort"] else ""), "suited to " + about["hint"]]
             is_ += self.has_left(pid, a) if d in (None, agent) else []      # for whoever plans
             out.append("%s (%s)%s" % (a["id"], a["label"], ": " + ", ".join(is_) if is_ else ""))
@@ -2695,10 +2719,15 @@ class Board:
                         "looks": [{k: x[k] for k in ("num", "asker", "agent", "task", "created", "started")} for x in self.looks(pid)],
                         "todos": todos, "decisions": decisions, "errands": errands, "approvals": waiting, "settled": settled,
                         "messages": [self.message_view(m) for m in self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)]})
+            if p["internet"]:
+                out[-1]["internet"] = True
+            if pid in self.web and self.web[pid].events:
+                out[-1]["web_activity"] = list(self.web[pid].events)
             if batch:
                 out[-1]["batch"] = batch
         return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "update": self.updates.view(), "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
-                "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES, "openrouter": self.router.snapshot() if self.router else None, "usage": self.usage.snapshot() if self.usage else {"on": False, "sources": {}}, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
+                "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES,
+                "web_search": self.search.snapshot() if self.search else None, "openrouter": self.router.snapshot() if self.router else None, "usage": self.usage.snapshot() if self.usage else {"on": False, "sources": {}}, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
 
 
 # ---------- Mac side: folder picker, notifications, terminals ----------
@@ -3326,7 +3355,7 @@ def check_folder(p):
         raise BoardError("The folder of %s is now your home folder, a disk or a folder above them, so nothing was started or changed. Remove the project here and choose a folder inside it." % p["name"])
 
 
-def start_project(board, folder, goal, choices, boss=None, notes=False):
+def start_project(board, folder, goal, choices, boss=None, notes=False, internet=False):
     board.updates.refuse()
     folder = os.path.expanduser(str(folder or "").strip())
     if not os.path.isabs(folder) or "\0" in folder or not os.path.isdir(folder):
@@ -3349,6 +3378,8 @@ def start_project(board, folder, goal, choices, boss=None, notes=False):
     board.run("BEGIN")      # the project, its AGENTS.md and its vault come together or not at all
     try:
         pid, name = add_project(board, folder, goal, choices, boss), ""
+        if internet:
+            board.set_internet(pid, True)
         if notes:
             name, _, away = make_vault(board, board.project(pid))
         undo = write_agents_md(folder, goal, board.owner(), board.rules(), name)
@@ -3829,7 +3860,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             self.look_again(d.get("agents"))
             with b.cond:
-                return start_project(b, d.get("path"), d.get("goal"), d.get("agents"), d.get("director"), d.get("vault") is True)
+                return start_project(b, d.get("path"), d.get("goal"), d.get("agents"), d.get("director"), d.get("vault") is True, d.get("internet") is True)
         if path == "/api/restore-all":
             with b.cond:
                 return restore_all(b, picks_up(d.get("conversation")), d.get("seen"))
@@ -3859,6 +3890,9 @@ class Handler(BaseHTTPRequestHandler):
             with b.cond:
                 b.changed()
             return out
+        if path in ("/api/tavily/save", "/api/tavily/check", "/api/tavily/remove"):
+            b.search.configure(path.rsplit("/", 1)[1], d)
+            return {}
         if path in ("/api/openrouter/save", "/api/openrouter/check", "/api/openrouter/remove"):
             out = getattr(b.router, path.rsplit("/", 1)[1])(d)
             with b.cond:
@@ -3914,7 +3948,9 @@ class Handler(BaseHTTPRequestHandler):
         with b.cond:
             b.project(pid)
             act = path.rsplit("/", 1)[1]
-            if act == "control":
+            if act == "internet":
+                b.set_internet(pid, d.get("on"))
+            elif act == "control":
                 b.give_control(pid, d["to"])
             elif act == "stop":
                 if d["on"]:
@@ -3962,6 +3998,8 @@ class Handler(BaseHTTPRequestHandler):
                 b.folder_opens(b.project(pid)["path"], pid)
                 check_folder(b.project(pid))
                 aid = b.add_agent(pid, d)
+                if type(d.get("internet")) is bool and b.member(pid, aid)["kind"] == "local":
+                    b.set_internet(pid, d["internet"])
                 if not b.project(pid)["stop"] or b.member(pid, aid)["kind"] == "local":      # while work is paused it joins, and opens when work goes on
                     launch(b, b.project(pid), [aid], cfg)
                 else:
@@ -4126,6 +4164,7 @@ def parts(b):
         b.catalog.wake()
         models_changed()
     b.models = connections.Connections(b, keychain_name())
+    b.search = web.Tavily(b, connections.Keychain(keychain_name()))
     b.accounts = accounts.Accounts(load_config, account_changed, open_script=open_script, folder=DATA / "launch")
     b.router = openrouter.OpenRouter(b, keychain_name(), load_config, DATA / "openrouter", models_changed, lambda: b.accounts.status["codex"] == "missing", b.uses_openrouter)
     b.catalog.models, b.catalog.who, b.catalog.router = b.models, b.accounts, b.router

@@ -46,7 +46,7 @@ The director checks every card alone with `check_cards`. Accept, return or drop 
 
 **Several can look at once outside phases.** Whoever has control in a pair, or the director of a team, can use `ask_members` to have others look into things at the same time, then `get_reports` to read what they found. Use it to trace a problem in several places, or for a fresh review before you finish. If you are asked, only read: change no files and no To Dos, then answer with `report`. A report is what someone saw, not proof; check what you rely on.
 
-Local models can read and write files in this folder but cannot run commands or tests, or go online. Give them small, clear To Dos that name the files. An agent with a shell runs the checks for them; outside phases that can be another member.
+Local models can read and write files in this folder but cannot run commands or tests. The team list says when they can open public links or search the web. Only the owner can allow this for a project. Give them small, clear To Dos that name the files. An agent with a shell runs the checks for them; outside phases that can be another member.
 
 ## Planning
 

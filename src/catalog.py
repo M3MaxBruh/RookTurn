@@ -192,7 +192,7 @@ class Catalog:
             d = self.models.details(c["id"], m["id"]) if m["usable"] else None
             if d:
                 efforts = self.local_efforts(c["type"], d)
-                out.append(dict(option(m["id"], m["label"], LOCAL[1], LOCAL[0], efforts, "low" if "low" in efforts else efforts[0] if efforts else None, m["warning"]), context=m["context"]))
+                out.append(dict(option(m["id"], m["label"], LOCAL[1].removesuffix(" or go online"), LOCAL[0], efforts, "low" if "low" in efforts else efforts[0] if efforts else None, m["warning"]), context=m["context"]))
         return out
 
     def local_efforts(self, type, d):
