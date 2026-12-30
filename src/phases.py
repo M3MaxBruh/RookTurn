@@ -311,6 +311,7 @@ class Phases:
         before = json.dumps(self.take(p))
         num = (b.one("SELECT MAX(num) n FROM batches WHERE project=?", pid)["n"] or 0) + 1
         bid = b.run("INSERT INTO batches(project,num,name,created,before,changes) VALUES(?,?,?,?,?,?)", pid, num, name, time.time(), before, json.dumps({"outside": [], "incomplete": before == "null"}))
+        b.web_source(pid, agent, "batch", bid)
         for t, title, who, task, files, check, _ in ready:
             if not t:
                 b.add_todos(pid, agent, [{"title": title, "owner": who}])

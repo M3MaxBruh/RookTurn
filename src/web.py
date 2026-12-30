@@ -8,6 +8,7 @@ import socket
 import threading
 import time
 import zlib
+from html import unescape
 from html.parser import HTMLParser
 from types import SimpleNamespace
 from urllib.parse import quote, urljoin, urlsplit
@@ -78,12 +79,33 @@ def target(address):
         raise Refused(PUBLIC) from None
 
 
+def nearby(addr):
+    """Ask the kernel for the IPv6 source address it would use. No datagram is sent."""
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as route:
+        try:
+            route.connect(addr)
+        except OSError:
+            return None    # No usable IPv6 route. Do not pass this address to Link.
+        return int(ipaddress.IPv6Address(route.getsockname()[0])) >> 64 == int(ipaddress.IPv6Address(addr[0])) >> 64
+
+
 def spots(at):
     rows = socket.getaddrinfo(at.host, at.port, 0, socket.SOCK_STREAM)
     if not rows or any(f not in (socket.AF_INET, socket.AF_INET6) or not public(addr[0])
                        for f, _, _, _, addr in rows):
         raise Refused(PUBLIC)
-    return [(f, addr) for f, _, _, _, addr in rows]
+    checked = []
+    for f, _, _, _, addr in rows:
+        if f == socket.AF_INET6 and not ipaddress.IPv6Address(addr[0]).ipv4_mapped:
+            local = nearby(addr)
+            if local:
+                raise Refused(PUBLIC)
+            if local is None:
+                continue
+        checked.append((f, addr))
+    if not checked:
+        raise Refused(PUBLIC)
+    return checked
 
 
 def unpack(response):
@@ -184,7 +206,7 @@ class Request:
             try:
                 link.connect()
                 self.sock = link.sock
-                headers = {"Accept-Encoding": "identity"}
+                headers = {"Accept-Encoding": "identity", "User-Agent": "RookTurn"}
                 body = None
                 if key:
                     headers["Authorization"] = "Bearer " + key
@@ -207,10 +229,12 @@ class Request:
                             raise Refused("That page has an invalid redirect or more than five redirects.")
                         address = urljoin(address, location).split("#", 1)[0]
                         continue
+                    if r.status in (401, 403):
+                        raise Refused("This site doesn't let programs read it. Use another source.")
                     if not 200 <= r.status < 300:
                         raise Refused("That page could not be read (HTTP %d)." % r.status)
                     media, text = unpack(r)
-                    return page_text(media, text, address)
+                    return page_text(media, text, address, self.guard)
             finally:
                 link.close()
                 self.sock = None
@@ -220,15 +244,53 @@ class Page(HTMLParser):
     """Plain text and actual anchors only. No subresources, active content, scripts or forms."""
     def __init__(self, address):
         super().__init__()
-        self.address, self.parts, self.links, self.skip = address, [], {}, 0
+        self.address, self.parts, self.links = address, [], {}
+
+    # A partial declaration or tag makes older HTMLParser versions rescan the rest of
+    # the document repeatedly. Walk forward once. Pass only complete, bounded anchors
+    # to the standard attribute parser, never comments, scripts or incomplete markup.
+    TOKEN = re.compile(r"<!--|<!\[CDATA\[|<\?|<[!/a-zA-Z][^<>]*>")
+    NAME = re.compile(r"<([a-zA-Z][a-zA-Z0-9:_-]*)")
+    SPECIAL = {"<!--": "-->", "<![CDATA[": "]]>", "<?": ">"}
+    HIDDEN = {name: re.compile(r"</" + name + r"\s*>", re.I) for name in ("script", "style", "template", "noscript")}
+
+    def read(self, text, guard):
+        pos, count = 0, 0
+        while pos < len(text):
+            if count % 2048 == 0:
+                guard()
+            count += 1
+            m = self.TOKEN.search(text, pos)
+            if not m:
+                self.parts.append(unescape(text[pos:]))
+                break
+            if m.start() != pos:
+                self.parts.append(unescape(text[pos:m.start()]))
+            pos = m.end()
+            end = self.SPECIAL.get(m[0])
+            if end:
+                stop = text.find(end, pos)
+                if stop < 0:
+                    break
+                pos = stop + len(end)
+                continue
+            name = self.NAME.match(m[0])
+            if not name:
+                continue
+            tag = name[1].lower()
+            if tag in self.HIDDEN:
+                close = self.HIDDEN[tag].search(text, pos)
+                if not close:
+                    break
+                pos = close.end()
+            elif tag in ("p", "br", "li", "div", "tr", "h1", "h2", "h3", "pre"):
+                self.parts.append("\n")
+            elif tag == "a" and len(m[0]) <= 8192 and "href" in m[0].lower() and len(self.links) < KNOWN:
+                self.feed(m[0])
+                self.reset()
+        guard()
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "template", "noscript"):
-            self.skip += 1
-        if self.skip:
-            return
-        if tag in ("p", "br", "li", "div", "tr", "h1", "h2", "h3", "pre"):
-            self.parts.append("\n")
         href = dict(attrs).get("href") if tag == "a" else None
         if href and not href.startswith("#") and len(self.links) < KNOWN:
             with contextlib.suppress(ValueError, Refused):
@@ -238,21 +300,15 @@ class Page(HTMLParser):
                     self.links[link] = None
                     self.parts.append(" [" + link + "] ")
 
-    def handle_endtag(self, tag):
-        if tag in ("script", "style", "template", "noscript") and self.skip:
-            self.skip -= 1
 
-    def handle_data(self, text):
-        if not self.skip:
-            self.parts.append(text)
-
-
-def page_text(media, text, address):
+def page_text(media, text, address, guard=lambda: None):
     if media in ("text/html", "application/xhtml+xml"):
         page = Page(address)
-        page.feed(text)
-        page.close()
-        return "\n".join(line.strip() for line in "".join(page.parts).splitlines() if line.strip()), list(page.links)
+        page.read(text, guard)
+        result = "\n".join(line.strip() for line in "".join(page.parts).splitlines() if line.strip())
+        if len(text) >= 4096 and len(result) < 160:
+            result = (result + "\nThis page shows little without a browser. Try another source.").strip()
+        return result, list(page.links)
     return text, []
 
 
@@ -435,12 +491,23 @@ class Turn:
           ((sender='owner' AND asks IS NOT NULL) OR EXISTS
           (SELECT 1 FROM agents a WHERE a.project=m.project AND a.id=m.sender AND a.kind!='local'))
           ORDER BY id DESC LIMIT 500""", self.pid)]
-        texts += [r["answer"] for r in self.b.q("SELECT answer FROM decisions WHERE project=? AND answered IS NOT NULL ORDER BY id DESC LIMIT 500", self.pid)]
+        # Clicking a choice a local agent supplied does not make the choice the owner's words.
+        texts += [r["answer"] for r in self.b.q("""
+          SELECT d.answer,d.options,a.kind FROM decisions d LEFT JOIN agents a
+          ON a.project=d.project AND a.id=d.asker WHERE d.project=? AND d.answered IS NOT NULL
+          ORDER BY d.id DESC LIMIT 500""", self.pid)
+                  if (r["kind"] and r["kind"] != "local") or r["answer"] not in json.loads(r["options"] or "[]")]
+        texts += [r["title"] for r in self.b.q("""
+          SELECT t.title FROM todos t JOIN web_sources s ON s.kind='title' AND s.item=t.id
+          WHERE t.project=? ORDER BY t.id DESC LIMIT 500""", self.pid)]
+        for card in self.b.q("""
+          SELECT c.task,c.checks FROM cards c JOIN batches b ON c.batch=b.id
+          JOIN web_sources s ON s.kind='batch' AND s.item=b.id
+          WHERE b.project=? ORDER BY c.id DESC LIMIT 500""", self.pid):
+            texts.extend((card["task"], card["checks"]))
         texts += [r["result"] for r in self.b.q("SELECT result FROM errands WHERE project=? AND finished IS NOT NULL ORDER BY id DESC LIMIT 500", self.pid)]
-        if any(url in addresses(t) for t in texts):
-            self.project.remember([url])
-            return True
-        return False
+        # Board text can be edited. Only search results and actual page links enter the memory list.
+        return any(url in addresses(t) for t in texts)
 
     def log(self, kind, text):
         with self.b.cond:
