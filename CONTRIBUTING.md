@@ -41,7 +41,7 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 | `src/hidden.py`, `src/keeper.py`, `src/screen.py` | agents without windows |
 | `src/approvals.py`, `src/permission_hook.py` | approvals |
 | `src/terminals.py` | finding and ending exactly the right processes |
-| `src/connections.py`, `src/local_agent.py` | local models |
+| `src/connections.py`, `src/local_agent.py`, `src/web.py` | local models and per-project internet access |
 | `src/accounts.py`, `src/catalog.py` | sign-in checks, and the models and effort levels to choose from |
 | `src/AGENTS.template.md` | the rules every agent gets |
 | `src/app.json` | the app's name, id, version and port. `build.sh` sets the build number in the finished app |
