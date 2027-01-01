@@ -266,7 +266,10 @@ class Flow(unittest.TestCase):
         a, b, link = (Path(self.tmp) / x for x in ("One", "Two", "way")); a.mkdir(); b.mkdir(); link.symlink_to(a); pid = post("/api/projects", path=str(link), agents=[{"kind": "claude"}, {"kind": "codex"}])["id"]; mine = lambda: next(p for p in everything()["projects"] if p["id"] == pid)
         self.assertEqual((mine()["path"], mine()["name"]), (os.path.realpath(a), "One")); link.unlink(); link.symlink_to(b)      # it goes by the real folder, so this changes nothing
         S = server(self.tmp); d = S.Board(":memory:"); d.check_choice = lambda c: dict({"provider": None, "provider_type": None, "model": None, "effort": None, "label": None}, **c); started = []
-        with mock.patch.object(S, "write_script", lambda p, a, *x: started.append(a["id"])), mock.patch.object(S, "open_script"), mock.patch.object(S, "SETTLE", -1), d.cond:
+        def record(p, agent, *args, extra_dirs):
+            self.assertEqual(extra_dirs, ())  # Neither Claude nor Codex should get a Gemini folder.
+            started.append(agent["id"])
+        with mock.patch.object(S, "write_script", record), mock.patch.object(S, "open_script"), mock.patch.object(S, "SETTLE", -1), d.cond:
             pid = S.start_project(d, str(a), "", [{"kind": "claude"}, {"kind": "codex"}])["id"]; self.assertEqual(started, ["claude", "codex"]); [d.run("UPDATE agents SET away=1"), started.clear(), d.live.clear()]
             shutil.move(a, Path(self.tmp) / "Moved"); a.symlink_to(b); self.assertEqual(d.restorable(pid)[0], ["claude", "codex"])
             for what in (lambda: S.restore(d, pid), lambda: S.restore_all(d), lambda: S.launch(d, d.project(pid), ["claude"], S.load_config())):

@@ -8,6 +8,7 @@ You need a Mac with Apple's command line tools and Python 3.9 or later. There is
 
 ```sh
 ./build.sh                      # builds dist/RookTurn.app offline (built-in search only)
+./build.sh --universal          # local build for Apple silicon and Intel, without release metadata
 tools/test.sh                   # runs every test, usually in under a minute
 tools/test.sh test_show         # only the tests with this in their name
 TEST_TIMES=1 tools/test.sh      # also shows each one as it ends, and how long it took

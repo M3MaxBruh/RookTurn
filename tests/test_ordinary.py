@@ -1,6 +1,8 @@
 """Everything a board without a running phase says, whom it wakes and how its clocks run, in one long walk: one agent, a pair and a team.
 
-tests/ordinary.json holds what version 0.11.0 said (dd07234). It was written with: python3 tests/test_ordinary.py SOURCE_FOLDER > tests/ordinary.json
+tests/ordinary.json starts with version 0.11.0 (dd07234) and includes the expected memory
+counts, withdrawal flag and labelled task context from 0.15.0. Regenerate it with
+python3 tests/test_ordinary.py SOURCE_FOLDER > tests/ordinary.json
 Change that file only when one of these words, wakings or clocks is meant to change.
 """
 import atexit, json, os, re, shutil, sys, tempfile, time, unittest, unittest.mock as mock

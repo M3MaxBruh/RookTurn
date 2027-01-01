@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Builds the Mac app in dist/. Needs Apple's command line tools: xcode-select --install
 # With --number it only says which build number the app would get.
+# With --universal it is a local build for both processor types, without marking it as a release.
 # With --release it is for both processor types and says that it may be replaced by an update. Only tools/release.py uses that.
 # Optional: set ROOKTURN_KIROKU_ARCHIVES to the local folder of both light archives (tools/kiroku.py).
 set -e
@@ -13,7 +14,9 @@ V=(${(s:.:)"$(about version)"}); BUILD=$(( V[1] * 10000 + V[2] * 100 + V[3] ))
 if [[ -e .git && "$(git rev-parse --is-shallow-repository 2>/dev/null)" == false ]]; then BUILD="$(git rev-list --count HEAD)"; fi
 [[ $1 == --number ]] && { echo $BUILD; exit 0 }
 /usr/bin/xcrun --find swiftc >/dev/null 2>&1 || { echo "Apple's command line tools are missing. Type xcode-select --install, then run this again."; exit 1 }
-RELEASE=false; KINDS=($(uname -m)); [[ $1 == --release ]] && { RELEASE=true; KINDS=(arm64 x86_64) }
+RELEASE=false; KINDS=($(uname -m))
+[[ $1 == --universal || $1 == --release ]] && KINDS=(arm64 x86_64)
+[[ $1 == --release ]] && RELEASE=true
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist/.build
 sed -e "s|{{name}}|$NAME|g" -e "s|{{id}}|$ID|g" -e "s|{{version}}|$(about version)|g" -e "s|{{build}}|$BUILD|g" src/Info.plist > "$APP/Contents/Info.plist"
 cp src/{app.json,server.py,board_mcp.py,accounts.py,approvals.py,catalog.py,changes.py,claims.py,connections.py,grok_agent.py,hidden.py,keeper.py,kiroku_search.py,limits.py,local_agent.py,local_server.py,memory.py,memory_text.py,openrouter.py,permission_hook.py,phases.py,screen.py,shell.py,terminals.py,updates.py,usage.py,vault.py,web.py,codex_notify.py,index.html,AGENTS.template.md,start.sh} "$APP/Contents/Resources/"

@@ -69,8 +69,11 @@ class Window(B.Flow):
             self.assertTrue(until(lambda: self.js("chatTest.following()") is True, 4), self.js("chatTest.gap()"))
 
         def scroll(pixels):
+            # Let WebKit commit the new scroll region after a resize or transcript replacement.
+            self.js("chatTest.painted=false;requestAnimationFrame(()=>requestAnimationFrame(()=>chatTest.painted=true));true")
+            self.assertTrue(until(lambda: self.js("chatTest.painted") is True, 4))
             for delta, phase in [(pixels, 1), (pixels, 2), (0, 4)]:
-                self.tell("wheel '#talk'|%d|%d|0" % (delta, phase))
+                self.assertEqual(self.tell("wheel '#talk'|%d|%d|0" % (delta, phase)), "sent")
                 time.sleep(.016)
             if pixels > 0:
                 self.assertTrue(until(lambda: self.js("chatTest.gap()>50&&!document.querySelector('#latest').hidden") is True, 4))
