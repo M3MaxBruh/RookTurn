@@ -27,6 +27,86 @@ class Window(B.Flow):
     def ready(self, num, what): return self.js("(() => { const b = document.querySelector('[data-request$=\"-%d\"] [data-permit=%s]'); return !!b && !b.disabled })()" % (num, what))
     def click(self, num, what): self.assertTrue(until(lambda: self.ready(num, what), 5), self.js("JSON.stringify({hidden: document.hidden, lost: $('#lost').hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id), at: document.querySelector('.request .response')?.getBoundingClientRect(), clip: $('#inboxBody').getBoundingClientRect()})")); self.assertEqual(self.tell("click " + json.dumps("[data-request$='-%d'] [data-permit=%s]" % (num, what))), "clicked")
 
+    def test_conversation_follows_replies_until_the_reader_scrolls_up(self):
+        import signal
+        self.new("claude")
+        post("/api/setup/done")
+        self.window()
+        # Pause only this test's server so a snapshot cannot replace the fixtures mid-scroll.
+        self.addCleanup(self.srv.send_signal, signal.SIGCONT)
+        self.srv.send_signal(signal.SIGSTOP)
+        # Feed the real renderer two fixed histories. The first slides on each reply.
+        self.assertEqual(self.js("""(() => {
+            const p=state.projects[0], q={...p,id:p.id+1,name:"Other"};
+            const talk=document.querySelector("#talk"), latest=document.querySelector("#latest");
+            const row=id=>({id,created:1700000000+id,sender:"claude",recipient:"owner",kind:"tell",body:"Reply "+id});
+            p.messages=Array.from({length:200},(_,i)=>row(i+1));
+            q.messages=Array.from({length:20},(_,i)=>row(i+501));
+            const show=project=>{state.projects=[p,q];selectProject(project.id)};
+            window.chatTest={
+                gap:()=>talk.scrollHeight-talk.clientHeight-talk.scrollTop,
+                following:()=>Math.abs(chatTest.gap())<=1&&latest.hidden,
+                position:()=>{
+                    const top=talk.getBoundingClientRect().top;
+                    const row=[...talk.querySelectorAll(".msg")].find(m=>m.getBoundingClientRect().bottom>top);
+                    return [row.dataset.msg,row.getBoundingClientRect().top-top];
+                },
+                reply:(n=1)=>{
+                    for(let i=0;i<n;i++){
+                        p.messages.shift();
+                        p.messages.push({...row(p.messages.at(-1).id+1),body:"Long reply. ".repeat(200)});
+                        show(p);
+                    }
+                    return talk.querySelector(".msg:last-child").dataset.msg;
+                },
+                switchTo:other=>{show(other?q:p);return talk.querySelector(".msg:last-child").dataset.msg}
+            };
+            show(p);
+            return [talk.scrollTop>0,chatTest.following()];
+        })()""".replace("\n", " ")), [True, True])
+
+        def follows():
+            self.assertTrue(until(lambda: self.js("chatTest.following()") is True, 4), self.js("chatTest.gap()"))
+
+        def scroll(pixels):
+            for delta, phase in [(pixels, 1), (pixels, 2), (0, 4)]:
+                self.tell("wheel '#talk'|%d|%d|0" % (delta, phase))
+                time.sleep(.016)
+            if pixels > 0:
+                self.assertTrue(until(lambda: self.js("chatTest.gap()>50&&!document.querySelector('#latest').hidden") is True, 4))
+            else:
+                follows()
+
+        # The pane shrinks and a message gets taller, without a wheel event.
+        self.assertIs(self.js("""(() => {
+            const t=document.querySelector("#talk"), h=t.clientHeight;
+            t.parentElement.style.flex="0 0 "+(h-80)+"px";
+            t.querySelector(".msg:last-child .bubble").style.paddingBottom="130px";
+            return t.clientHeight<h-60;
+        })()""".replace("\n", " ")), True)
+        follows()
+        self.assertEqual(self.js("chatTest.reply()"), "201")
+        follows()
+        scroll(100)
+        row, offset = self.js("chatTest.position()")
+        self.assertEqual(self.js("chatTest.reply(3)"), "204")
+        after, y = self.js("chatTest.position()")
+        self.assertEqual(after, row)
+        self.assertAlmostEqual(y, offset, delta=1)
+        self.assertEqual(self.tell("click '#latest'"), "clicked")
+        follows()
+        scroll(100)
+        scroll(-200)
+        self.assertEqual(self.js("chatTest.reply()"), "205")
+        follows()
+        scroll(100)
+        self.assertEqual(self.js("chatTest.switchTo(true)"), "520")
+        follows()
+        self.assertEqual(self.js("chatTest.switchTo(false)"), "205")
+        follows()
+        self.assertEqual(self.js("chatTest.reply()"), "206")
+        follows()
+
     def test_plan_rows_in_the_window(self):
         self.new("claude", "codex", "claude")
         post("/api/setup/done")
@@ -132,6 +212,170 @@ class Window(B.Flow):
         self.js("document.querySelector('#sheet').close();document.querySelector('#new').click()")
         self.assertIs(self.js("document.querySelector('#createWeb').checked"), False)
 
+    def memory_request(self, action, data, **extra):
+        request = json.dumps(dict(action=action, data=data, **extra))
+        self.assertIs(self.js("window.memoryReply=null;window.webkit.messageHandlers.memory.postMessage(%s).then(r=>window.memoryReply=r);true" % request), True)
+        self.assertTrue(until(lambda: self.js("!!window.memoryReply") is True, 8))
+        return self.js("window.memoryReply")
+
+    def test_private_memory_replies_and_limits(self):
+        pid = self.new("claude")
+        post("/api/setup/done")
+        self.window()
+        scope = dict(scope="project", project=pid)
+        # Only Memory actions can cross this bridge. Page keys never choose another socket operation.
+        for extra in ({"update": "stop"}, {"workspace": "add"}, {"once": "fake"}, {"answer": "allow"}):
+            self.assertIs(self.memory_request("add", dict(scope, text="Do not add"), **extra)["ok"], False)
+        self.assertIs(self.memory_request("other", {})["ok"], False)
+        self.assertIs(self.memory_request("list", dict(scope, query="a" * 257))["ok"], False)
+        self.assertEqual(self.memory_request("list", scope)["items"], [])
+        for flag in (True, False):
+            self.assertIs(self.memory_request("setup", {"kiroku": flag})["kiroku"], flag)
+        # This exceeds the ordinary socket limit even with unescaped UTF-8.
+        text = "🏔" * 950 + "\u2028</script>\u2029\"\\';window.unsafe=true;//"
+        for i in range(27):
+            value = str(i) + text
+            self.assertEqual(self.memory_request("add", dict(scope, text=value))["item"]["text"], value)
+        result = self.memory_request("list", dict(scope, limit=50))
+        self.assertGreater(len(json.dumps(result, ensure_ascii=False).encode()), 100_000)
+        self.assertCountEqual([m["text"] for m in result["items"]], [str(i) + text for i in range(27)])
+        self.assertIs(self.js("!!window.unsafe"), False)
+        self.assertEqual(self.memory_request("list", dict(scope="global"))["total"], 0)
+
+    def test_memory_window_recovers_from_incomplete_and_oversize_replies(self):
+        import socket
+        pid = self.new("claude")
+        post("/api/setup/done")
+        # Only this test window gets a separate, scripted socket. The test server's
+        # own Door and the app's normal handshake and read limits stay untouched.
+        folder = Path(self.tmp) / "scripted"
+        (folder / "run").mkdir(parents=True)
+        self.env["BOARD_DATA"] = str(folder)
+        listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(listener.close)
+        listener.settimeout(6)
+        listener.bind(str(folder / "run" / "answers.sock"))
+        listener.listen(2)
+        self.window()
+        self.js("document.querySelector('#more').click();document.querySelector('#openMemory').click();true")
+
+        def respond(reply):
+            with listener.accept()[0] as conn:
+                conn.settimeout(5)
+                conn.sendall(json.dumps(dict(port=B.PORT, once="test")).encode() + b"\n")
+                with conn.makefile("rb") as incoming:
+                    message = json.loads(incoming.readline(10001))
+                    if message == {"update": "started", "once": "test"}:
+                        conn.sendall(b'{"ok":true}\n')
+                        return respond(reply)
+                    self.assertEqual(set(message), {"memory", "once"})
+                    self.assertEqual(message["once"], "test")
+                    self.assertEqual(message["memory"]["action"], "list")
+                    self.assertEqual(message["memory"]["data"]["project"], pid)
+                # A suspended read must leave WebKit able to answer a UI event.
+                self.assertEqual(self.js("document.querySelector('#sheet .memoryRows').getAttribute('aria-busy')"), "true")
+                conn.sendall(reply)
+
+        def retry(words):
+            self.assertTrue(until(lambda: self.js("!!document.querySelector('#sheet .memoryRows:not([aria-busy]) .memoryRetry')") is True))
+            self.assertIn(words, self.js("document.querySelector('#sheet .memoryFeedback').textContent"))
+            self.js("document.querySelector('#sheet .memoryRetry').click();true")
+
+        respond(b" " * (4 * 1024 * 1024))
+        retry("too large")
+        respond(b'{"scope":"project"')
+        retry("confirm")
+        respond(json.dumps(dict(scope="project", project=pid, items=[], total=0, has_more=False, engine="native")).encode() + b"\n")
+        self.assertTrue(until(lambda: self.js("!!document.querySelector('#sheet .memoryEmpty')") is True))
+        self.assertIs(self.js("document.querySelector('#sheet .memoryFeedback').hidden"), True)
+
+    def test_memory_editor_and_separate_shared_copy(self):
+        pid = self.new("claude")
+        post("/api/setup/done")
+        note = "Map <img src=x onerror='window.unsafe=true'> & café"
+        self.window()
+        self.js("window.memoryHTTP=[];const f=window.fetch;window.fetch=(u,o)=>{if(String(u).includes('memory'))window.memoryHTTP.push(u);return f(u,o)};true")
+        def click(selector):
+            self.assertTrue(until(lambda: self.js("!!document.querySelector(%s)?.getClientRects().length" % json.dumps(selector)) is True), selector)
+            self.assertEqual(self.tell("click " + json.dumps(selector)), "clicked")
+        def fill(text):
+            self.assertIs(self.js("""(() => {const t=document.querySelector('#memoryText'); t.value=%s; t.dispatchEvent(new Event('input'));return true})()""" % json.dumps(text)), True)
+        def words(scope):
+            result = self.memory_request("list", dict(scope=scope, project=pid if scope == "project" else None))
+            return [m["text"] for m in result["items"]]
+
+        click("#more")
+        click("#openMemory")
+        click("#sheet [data-memory=add]")
+        self.assertTrue(until(lambda: self.js("!!document.querySelector('#memoryText')") is True))
+        fill(note)
+        click("#saveMemory")
+        self.assertTrue(until(lambda: self.js("document.querySelector('#sheet .memoryRows article p')?.textContent") == note))
+        self.assertIs(self.js("!!document.querySelector('#sheet .memoryRows img')||!!window.unsafe"), False)
+        click("#sheet [data-memory=edit]")
+        self.assertTrue(until(lambda: self.js("document.querySelector('#memoryText')?.value") == note))
+        fill("Use walking times.")
+        click("#saveMemory")
+        self.assertTrue(until(lambda: words("project") == ["Use walking times."]))
+        self.assertTrue(until(lambda: self.js("document.querySelector('#sheet .memoryRows article p')?.textContent") == "Use walking times."))
+        click("#sheet [data-memory=share]")
+        self.assertTrue(until(lambda: self.js("document.querySelector('#memoryText')?.value") == ""))
+        fill("  Use short labels.  ")
+        click("#saveMemory")
+        self.assertTrue(until(lambda: self.js("document.querySelector('.shareReview p')?.textContent") == "Use short labels."))
+        self.assertEqual(words("global"), [])
+        click("#saveMemory")
+        self.assertTrue(until(lambda: words("global") == ["Use short labels."]))
+        self.assertTrue(until(lambda: self.js("!document.querySelector('#memoryEditor').open") is True))
+        click("#sheet [data-memory=forget]")
+        self.assertTrue(until(lambda: self.js("document.querySelector('#memoryEditor').innerText.includes('Board history')") is True))
+        click("#saveMemory")
+        self.assertTrue(until(lambda: words("project") == []))
+        self.assertEqual(words("global"), ["Use short labels."])
+        self.assertTrue(until(lambda: self.js("!document.querySelector('#memoryEditor').open") is True))
+        click("#sheet header [data-close]")
+        self.assertTrue(until(lambda: self.js("!document.querySelector('#sheet').open") is True))
+        click("#settings")
+        click("#prefSteps [data-step='8']")
+        self.assertTrue(until(lambda: self.js("document.querySelector('#prefs .memoryRows article p')?.textContent") == "Use short labels."))
+        self.assertIs(self.js("!!document.querySelector('#prefs [data-memory=share]')"), False)
+        click("#prefSteps [data-step='4']")
+        self.assertTrue(until(lambda: self.js("!!document.querySelector('#ownerRules')") is True))
+        self.assertEqual(self.js("window.memoryHTTP"), [])
+
+    def test_working_folder_requests_use_the_mac_bridge(self):
+        pid = self.new("claude")
+        post("/api/setup/done")
+        self.window()
+        path = "/Example/<test> & notes"
+        self.js("document.querySelector('#more').click();document.querySelector('#workingFolders').click()")
+        self.assertTrue(until(lambda: self.js("!!document.querySelector('#addFolder')") is True))
+        def request(button, expected):
+            self.js("window.folderRequest=null")
+            self.assertEqual(self.tell("click " + json.dumps(button)), "clicked")
+            self.assertTrue(until(lambda: self.js("window.folderRequest") == expected))
+            self.assertIs(self.js("document.querySelector('#addFolder').disabled"), True)
+        def answer(**fields):
+            self.js("window.workspaceAnswered(%s)" % json.dumps(dict(project=pid, **fields)))
+            self.assertIs(self.js("document.querySelector('#addFolder').disabled"), False)
+        add = {"project": pid, "workspace": "add"}
+        request("#addFolder", add)
+        answer(cancelled=True, ok=False)
+        self.assertIs(self.js("document.querySelector('#workspaceStatus').hidden"), True)
+        request("#addFolder", add)
+        answer(ok=False, error="Couldn’t open <folder>.")
+        self.assertEqual(self.js("document.querySelector('#workspaceStatus').textContent"), "Couldn’t open <folder>.")
+        request("#addFolder", add)
+        answer(ok=True)
+        self.assertIs(self.js("!!document.querySelector('[data-remove-folder]')"), False)
+        # The grant arrives in a project snapshot. No file chooser or real grant is involved.
+        self.js("state.projects[0].gemini_folders=[%s];selectProject(%d)" % (json.dumps(path), pid))
+        self.assertEqual(self.js("document.querySelector('#workingList bdi')?.textContent"), path)
+        request("[data-remove-folder]", {"project": pid, "workspace": "remove", "path": path})
+        self.js("state.projects[0].gemini_folders=[];selectProject(%d)" % pid)
+        answer(ok=True)
+        self.assertIs(self.js("!!document.querySelector('#workingList bdi')"), False)
+
     def test_solo_page_setup_and_vault(self):
         self.new("claude")
         post("/api/setup/done")
@@ -145,6 +389,7 @@ class Window(B.Flow):
         self.assertTrue(until(lambda: self.js("document.querySelector('#vaultPlan')?.innerText.includes('The agent will record')") is True))
         self.js("document.querySelector('#sheet').close()")
         self.js("document.querySelector('#new').click()")
+        self.assertIs(self.js("!!document.querySelector('#createVault')"), False)
         self.js("window.folderChosen(" + json.dumps(str(self.tmp)) + ")")
         for size in (1, 2, 3):
             press("#startCatalog [data-kind=claude]")
@@ -244,12 +489,29 @@ class Window(B.Flow):
     def test_a_page_from_elsewhere(self):
         pid = self.new("claude", "codex"); self.ask("claude", 1, "make one"); self.one(pid, num=1)
         # a page that did not come from the board gets nothing sent, even by the right program
-        port = B.PORT + 5000; fake = "import http.server, socketserver\nhttp.server.HTTPServer.server_bind = socketserver.TCPServer.server_bind      # as in local_server.py\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self): open('%s', 'a').write(self.command + self.path + ' '); self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(b'<script>var state={projects:[1]};var told=null;function approvalAnswered(x){told=x}</script>')\n    do_POST = do_GET\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', %d), H).serve_forever()" % (self.tmp + '/heard', port)
+        port = int(os.environ.get("BOARD_TEST_PAGE_PORT", B.PORT + 5000))
+        fake = "import http.server, socketserver\nhttp.server.HTTPServer.server_bind = socketserver.TCPServer.server_bind      # as in local_server.py\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self): open('%s', 'a').write(self.command + self.path + ' '); self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(b'<script>var state={projects:[1]};var told=null;function approvalAnswered(x){told=x}</script>')\n    do_POST = do_GET\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', %d), H).serve_forever()" % (self.tmp + '/heard', port)
         f = subprocess.Popen([sys.executable, "-c", fake]); self.addCleanup(lambda: (f.kill(), f.wait()))
         def there():
             try: return b"told=null" in B.urllib.request.build_opener(B.urllib.request.ProxyHandler({})).open("http://127.0.0.1:%d/" % port).read()
             except OSError: return False
         self.assertTrue(until(there)); self.assertIsNone(f.poll()); mark = self.waits(pid)[0]["mark"]; self.env["BOARD_PORT"] = str(port); self.window(); self.js("(window.webkit.messageHandlers.approval.postMessage({project: %d, num: 1, answer: 'allow', mark: '%s'}), 1)" % (pid, mark)); self.assertTrue(until(lambda: self.js("told"))); self.assertEqual(self.js("told.ok"), False); self.assertEqual(len(self.waits(pid)), 1)
+        # The private connection checks the port even for a valid Memory request.
+        self.assertIs(self.memory_request("list", {"scope": "global"})["ok"], False)
+        # This fixture can embed frames. A child of the same origin is refused by
+        # WebKit's handler before it can attempt the private connection.
+        self.assertIs(self.js("""(() => {
+            const frame=document.createElement("iframe");
+            frame.onload=()=>{
+                const script=frame.contentDocument.createElement("script");
+                script.textContent="webkit.messageHandlers.memory.postMessage({action:'list',data:{scope:'global'}}).then(r=>parent.childReply=r)";
+                frame.contentDocument.body.appendChild(script);
+            };
+            frame.src="/child";document.body.appendChild(frame);return true;
+        })()""".replace("\n", " ")), True)
+        self.assertTrue(until(lambda: self.js("!!window.childReply") is True, 6))
+        self.assertIs(self.js("childReply.ok"), False)
+        self.assertIn("refused", self.js("childReply.error"))
         # nor is it loaded, asked to quit, or believed
         heard = Path(self.tmp) / "heard"; heard.write_text(""); [self.tell(x) for x in ("load", "poll")]; time.sleep(1.5); self.assertEqual(self.tell("quit YES"), [True, []]); self.tell("goodbye"); said = heard.read_text().split(); self.assertGreater(len(said), 3); self.assertEqual(set(said), {"GET/api/health", "GET/api/badge"})
 

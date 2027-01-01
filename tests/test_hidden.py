@@ -281,6 +281,40 @@ class Hidden(B.Flow):
         self.assertEqual(post("/api/act/remove-agent", project=pid, agent="codex-2"), {"ok": True}); self.assertTrue(until(lambda: [s["agent"] for s in self.open(pid)] == ["claude", "codex"])); self.assertNotIn("codex-2", every()[pid]["agents"])
         (self.term / "stubborn-claude").touch(); post("/api/act/remove-agent", project=pid, agent="ghost"); two = self.new("claude", "codex"); p, r = self.remove(two); self.assertFalse(r["removed"]); self.assertIn("Claude could not be closed", r["error"]); self.assertIn(two, every())
 
+    def test_gemini_trusted_working_folders_apply_on_reconnect_and_resume(self):
+        read = lambda what, a: (self.term / ("%s-%s" % (what, a))).read_text()
+        started = lambda a: json.loads(read("args", a).splitlines()[-1])
+        add_dirs = lambda argv: [argv[i + 1] for i, x in enumerate(argv) if x == "--add-dir" and i + 1 < len(argv)]
+        extra = Path(self.tmp) / "Trusted Extra Folder"; extra.mkdir(); real_extra = os.path.realpath(str(extra)); st = os.lstat(real_extra)
+        pid = self.new("claude", "gemini"); self.assertTrue(until(lambda: every()[pid]["agents"]["gemini"]["can"]["pick_up"]), every()[pid]["agents"])
+        board_dir = str(self.data / "launch" / ("%d-gemini" % pid))
+        self.assertEqual(add_dirs(started("gemini")), [board_dir]); self.assertNotIn("--add-dir", started("claude"))
+        talk = read("talk", "gemini")
+
+        # Add trusted folder while running: takes effect on next reconnect (both resumed and fresh), never on Claude.
+        db = sqlite3.connect(self.data / "board.db"); db.execute("INSERT INTO gemini_folders(project,path,dev,ino,added) VALUES(?,?,?,?,?)", (pid, real_extra, st.st_dev, st.st_ino, time.time())); db.commit(); db.close()
+        self.assertEqual(post("/api/end-all"), {"stuck": []}); self.srv.kill(); self.srv.wait(); self.boot(); self.assertTrue(until(lambda: every()[pid]["can"]["restore"]))
+        self.assertEqual(every()[pid]["gemini_folders"], [real_extra])
+        self.assertEqual(post("/api/act/reopen", project=pid, conversation="pick_up"), {"ok": True})
+        self.assertTrue(until(lambda: self.up(pid) and len(read("args", "gemini").splitlines()) == 2, 20), every()[pid]["agents"])
+        resumed_args = started("gemini")
+        self.assertEqual(add_dirs(resumed_args), [board_dir, real_extra]); self.assertIn(talk, resumed_args); self.assertNotIn(real_extra, resumed_args[-1]); self.assertNotIn("--add-dir", started("claude"))
+
+        # Fresh reconnect also passes the trusted folder.
+        self.assertEqual(post("/api/end-all"), {"stuck": []}); self.srv.kill(); self.srv.wait(); self.boot(); self.assertTrue(until(lambda: every()[pid]["can"]["restore"]))
+        self.assertEqual(post("/api/act/reopen", project=pid, conversation="fresh"), {"ok": True})
+        self.assertTrue(until(lambda: self.up(pid) and len(read("args", "gemini").splitlines()) == 3, 20), every()[pid]["agents"])
+        fresh_args = started("gemini")
+        self.assertEqual(add_dirs(fresh_args), [board_dir, real_extra]); self.assertNotIn("--conversation", fresh_args); self.assertNotIn(real_extra, fresh_args[-1])
+
+        # Removing the folder takes effect on next reconnect.
+        db = sqlite3.connect(self.data / "board.db"); db.execute("DELETE FROM gemini_folders WHERE project=?", (pid,)); db.commit(); db.close()
+        self.assertEqual(post("/api/end-all"), {"stuck": []}); self.srv.kill(); self.srv.wait(); self.boot(); self.assertTrue(until(lambda: every()[pid]["can"]["restore"]))
+        self.assertNotIn("gemini_folders", every()[pid])
+        self.assertEqual(post("/api/act/reopen", project=pid, conversation="pick_up"), {"ok": True})
+        self.assertTrue(until(lambda: self.up(pid) and len(read("args", "gemini").splitlines()) == 4, 20), every()[pid]["agents"])
+        self.assertEqual(add_dirs(started("gemini")), [board_dir])
+
 for n in dir(B.Flow):       # these belong to test_board.py
     if n.startswith("test_") and n not in Hidden.__dict__: setattr(Hidden, n, None)
 if __name__ == "__main__": unittest.main()

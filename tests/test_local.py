@@ -149,7 +149,7 @@ class Local(unittest.TestCase):
         """It may read for that, but changes nothing. If its model finds no words for the tool, what it wrote is the answer."""
         c = self.team(); n = len(self.m.asked); self.m.script = [("write_file", {"path": "x.txt", "content": "x"}), ("read_file", {"path": "notes.md"}), ("tell_owner", {"message": "Two lines."})]; self.act("note", to="local-1", body="How long is it?")
         reply = lambda s, body: next(m["reply"] for m in s["messages"] if m["body"] == body); s = self.until(lambda s: reply(s, "How long is it?")["state"] == "answered" and s["agents"]["local-1"]["state"] == "listening"); self.assertEqual(s["turn"], "claude"); self.assertFalse((self.dir / "x.txt").exists())
-        asked = self.m.asked[n:]; self.assertEqual({t["function"]["name"] for t in asked[0]["tools"]}, {"list_files", "read_file", "search", "tell_owner"}); self.assertIn("The owner wrote to you while you do not have control", asked[0]["messages"][0]["content"]); self.assertIn("no tool called write_file", asked[1]["messages"][-1]["content"]); self.assertEqual(len(asked), 3)
+        asked = self.m.asked[n:]; self.assertEqual({t["function"]["name"] for t in asked[0]["tools"]}, {"list_files", "read_file", "search", "search_memory", "tell_owner"}); self.assertIn("The owner wrote to you while you do not have control", asked[0]["messages"][0]["content"]); self.assertIn("no tool called write_file", asked[1]["messages"][-1]["content"]); self.assertEqual(len(asked), 3)
         self.m.script = [lambda req: (self.act("note", to="local-1", body="Found it?"), ("read_file", {"path": "notes.md"}))[1], ("tell_owner", {"message": "Not yet."}), ("report", {"report": "Two lines, no mistake."})]; c.do("ask_members", tasks=[{"member": "local-1", "task": "Check notes.md"}]); self.assertIn("Two lines, no mistake.", c.do("get_reports")); self.assertEqual(reply(state(), "Found it?")["state"], "answered")      # while it looks into something for another agent
         self.m.script = ["Only words."] * 3; self.act("note", to="local-1", body="Say something"); self.until(lambda s: reply(s, "Say something")["state"] == "answered"); self.assertEqual(state()["messages"][-1]["body"], "Only words."); self.act("stop", on=True); self.m.script = [("tell_owner", {"message": "I wait."})]
         self.act("note", to="local-1", body="Still there?"); self.until(lambda s: reply(s, "Still there?")["state"] == "answered"); self.act("stop", on=False); self.assertIn("YOU HAVE CONTROL", c.do("status"))
@@ -186,7 +186,7 @@ class Local(unittest.TestCase):
             if len(r["messages"]) == 2: both.wait(); names.append(sorted(t["function"]["name"] for t in r["tools"])); return [("read_file", {"path": "notes.md"}), ("write_file", {"path": "bad.txt", "content": "x"}), ("done", {"message": "x"})]
             self.said = json.dumps(r["messages"]); return ("report", {"report": "notes.md has 2 lines"})
         self.m.script = [look] * 8; c.do("ask_members", tasks=[{"member": i, "task": "Count the lines"} for i in ("local-1", "local-2")]); t = c.text(c.start("get_reports"), 20)      # the barrier proves they ran together
-        self.assertEqual(t.count("notes.md has 2 lines"), 2); self.assertEqual(names, [["list_files", "read_file", "report", "search"]] * 2); self.assertIn("no tool called write_file", self.said); self.assertIn("no tool called done", self.said)
+        self.assertEqual(t.count("notes.md has 2 lines"), 2); self.assertEqual(names, [["list_files", "read_file", "report", "search", "search_memory"]] * 2); self.assertIn("no tool called write_file", self.said); self.assertIn("no tool called done", self.said)
         self.assertFalse((self.dir / "bad.txt").exists()); self.assertEqual(state()["turn"], "claude"); self.m.script = ["Just text."] * 3; c.do("ask_members", tasks=[{"member": "local-1", "task": "Again"}]); self.assertIn("Just text.", c.text(c.start("get_reports"), 20))
 
     def test_local_director_asks_and_waits(self):
@@ -251,6 +251,31 @@ class Local(unittest.TestCase):
 
     def test_owner_cannot_drop_started_work(self):
         c = self.team(); c.do("add_todos", items=[{"title": "T"}]); c.do("start_todo", number=1); self.assertIn("in progress", self.act("edit-todo", num=1, status="dropped")["error"]); self.assertEqual(state()["todos"][0]["status"], "doing")
+
+    def test_local_agent_reads_memory_without_writes(self):
+        c = self.team()
+        B.seed_memory(Path(self.tmp) / "data", self.pid, "Local harbor convention: use cobalt ink")
+        B.seed_memory(Path(self.tmp) / "data", None, "Keep local explanations brief")
+        n = len(self.m.asked)
+        self.m.script = [
+            ("search_memory", {"query": "cobalt"}),
+            ("search_memory", {"query": "cobalt", "project": 999}),
+            ("add_memory", {"text": "blocked"}),
+            ("done", {"message": "Checked memory."}),
+        ]
+        t = c.text(c.start("done", message="Check conventions", to="local-1"), 20)
+        self.assertIn("Checked memory.", t)
+        msgs = json.dumps(self.m.asked[n:])
+        self.assertIn("use cobalt ink", msgs)
+        self.assertIn("only query", msgs)
+        self.assertIn("no tool called add_memory", msgs)
+        # Note replies without control can also search memory read-only.
+        n2 = len(self.m.asked)
+        self.m.script = [("search_memory", {"query": "brief"}), ("tell_owner", {"message": "Found global preference."})]
+        self.act("note", to="local-1", body="What is the global preference?")
+        reply = lambda s: next(m["reply"] for m in s["messages"] if m["body"] == "What is the global preference?")
+        self.until(lambda s: reply(s)["state"] == "answered")
+        self.assertIn("Keep local explanations brief", json.dumps(self.m.asked[n2:]))
 
 if __name__ == "__main__":
     unittest.main()

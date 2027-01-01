@@ -22,6 +22,19 @@ final class Quiet: WKWebView {
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) { menu.removeAllItems() }
 }
 
+/// Intercept working folder requests before they can display a picker or change a grant.
+@MainActor
+final class TestDashboard: NSObject, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], body["workspace"] != nil else {
+            return Test.app.userContentController(controller, didReceive: message)
+        }
+        guard message.frameInfo.isMainFrame else { return }
+        Test.app.web.callAsyncJavaScript("window.folderRequest = request", arguments: ["request": body],
+                                         in: nil, in: .page, completionHandler: nil)
+    }
+}
+
 @main
 @MainActor
 enum Test {
@@ -132,7 +145,9 @@ enum Test {
         Updater.withoutWindow()
         NSApplication.shared.setActivationPolicy(.prohibited)
         let config = WKWebViewConfiguration()
-        for name in ["dashboard", "approval", "update"] { config.userContentController.add(app, name: name) }
+        config.userContentController.add(TestDashboard(), name: "dashboard")
+        config.userContentController.addScriptMessageHandler(MemoryHandler(), contentWorld: .page, name: "memory")
+        for name in ["approval", "update"] { config.userContentController.add(app, name: name) }
         app.web = Quiet(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), configuration: config)
         app.web.navigationDelegate = app
         window = NSWindow(contentRect: app.web.frame, styleMask: [.borderless], backing: .buffered, defer: false)

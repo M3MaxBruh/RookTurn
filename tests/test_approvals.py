@@ -187,6 +187,50 @@ class Approvals(B.Flow):
         r = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(B.BASE + "/"); text, csp = r.read().decode(), dict(x.strip().split(" ", 1) for x in r.headers["Content-Security-Policy"].split(";")); scripts = re.findall(r"<script[^>]*>(.*?)</script>", text, re.S); self.assertEqual(len(scripts), 1); self.assertEqual(csp["script-src"], "'sha256-%s'" % base64.b64encode(hashlib.sha256(scripts[0].encode()).digest()).decode())
         self.assertEqual((csp["default-src"], csp["base-uri"], csp["form-action"], csp["frame-ancestors"], csp["connect-src"]), ("'none'",) * 4 + ("'self'",)); self.assertNotIn("unsafe", r.headers["Content-Security-Policy"]); self.assertEqual(re.findall(r"<[^>]*\s(?:on\w+|style)\s*=", re.sub(r"<script>.*?</script>", "", text, flags=re.S)), []); self.assertEqual(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(B.BASE + "/api/state").headers["Content-Security-Policy"], "default-src 'none'")
 
+    def test_gemini_prompt_and_codex_input_through_hidden_terminal(self):
+        """End-to-end hidden terminal: Codex input never creates a card; Gemini command prompts and post-denial interruptions alert safely and clear."""
+        pid = self.new("claude", "codex", "gemini")
+        self.screen("codex", "› You are back on the board as Codex, id codex. The app was closed in between…\n  responsible for replying.\nEnter to send")
+        time.sleep(A.STEADY + 0.8)
+        self.assertEqual(self.waits(pid), [])
+        self.screen("codex", "› You are back on the board as Codex, id codex. The app was closed in between…\n  responsible for replying.\nEsc to cancel")
+        time.sleep(A.STEADY + 0.8)
+        self.assertEqual(self.waits(pid), [])
+        # Live Gemini command prompt (no footer, col-0 wraps) creates a Show-only card and safe OS notice.
+        cmd_prompt = "\n".join([
+            "Reason: This program needs permission.",
+            "Requesting permission for:",
+            "   python3 -c '",
+            '   print("PRIVATE_CMD_77")',
+            "   ⋯ (71 lines hidden)",
+            "",
+            "Run this command?",
+            "> 1. Yes, run command",
+            "  2. Yes, and always allow in this conversation for commands that start with 'python3 -c '",
+            'print("PRIVATE_CMD_77")',
+            "...",
+            "  3. Yes, and always allow for commands that start with 'python3 -c '",
+            'print("PRIVATE_CMD_77")',
+            "...' (Persist to settings.json)",
+            "  4. No, cancel",
+        ])
+        self.screen("gemini", cmd_prompt)
+        card = self.one(pid, agent="gemini", kind="other")
+        self.assertEqual(card["can"], {"answer": False, "show": True})
+        self.assertFalse(self.answer(pid, card["num"], "allow")["ok"])
+        self.assertFalse(self.file("keys-gemini").exists())
+        self.assertEqual(B.badge()["waiting"], 1)
+        self.assertNotIn("PRIVATE_CMD_77", B.badge()["notices"][-1]["body"])
+        # Owner declines -> post-denial interruption shows a clear Show-only next-instruction card, then clears when Gemini moves on.
+        declined = "\n".join(["Command", "  ⎿  User declined the tool call", "  ⎿  Interrupted · What should Antigravity CLI do instead?", RULE, "? for shortcuts   auto · Gemini Neon · xhigh"])
+        self.screen("gemini", declined)
+        card2 = self.one(pid, agent="gemini", kind="other", title="Stopped after a declined action")
+        self.assertNotEqual(card2["num"], card["num"])
+        self.assertEqual(card2["can"], {"answer": False, "show": True})
+        self.screen("gemini", "Working on next step...")
+        self.assertTrue(until(lambda: not self.waits(pid)))
+        self.assertEqual(B.badge()["waiting"], 0)
+
 for n in dir(B.Flow):       # these belong to test_board.py
     if n.startswith("test_") and n not in Approvals.__dict__: setattr(Approvals, n, None)
 if __name__ == "__main__": unittest.main()

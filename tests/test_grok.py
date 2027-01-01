@@ -103,11 +103,19 @@ class Grok(B.Flow):
         what = lambda call: A.describe(G.wish(call)); r = what({"rawInput": {"variant": "SearchReplace", "file_path": "/p/a", "old_string": "x", "new_string": "y", "replace_all": True}}); self.assertEqual((r["title"], r["text"]), ("Change a file", "/p/a\n\n- x\n+ y\n\n[everywhere in the file]"))
         r = what({"kind": "delete", "title": "Delete /p/a", "rawInput": {"file_path": "/p/a"}}); self.assertEqual(r["kind"], "tool"); self.assertTrue("Delete" in r["text"] and "/p/a" in r["text"]); r = what({"rawInput": {"variant": "MCPTool", "tool_name": "mail__send", "tool_input": {"to": "all"}}}); self.assertIn('mail__send\n\n{\n  "to": "all"', r["text"])
         self.assertIn("timeout", what({"rawInput": {"variant": "Bash", "command": "ls", "timeout_ms": 5}})["text"]); self.assertIn("call_9", what({"toolCallId": "call_9"})["text"])      # nothing it was given stays unsaid
-        for name, own in (("board__wait", True), ("board__open_board", True), ("board__x__run", False), ("boards__wait", False), ("board__", False), ("board__wait x", False)): self.assertEqual(bool(G.BOARD_TOOL.fullmatch(name)), own, name)
+        for name, own in (("board__wait", True), ("board__open_board", True), ("board__search_memory", True), ("board__x__run", False), ("boards__wait", False), ("board__", False), ("board__wait x", False)): self.assertEqual(bool(G.BOARD_TOOL.fullmatch(name)), own, name)
         self.assertEqual(G.clean("a\x1b[2J\tb\u202ec\n👩‍💻é"), "a[2J\tbc\n👩‍💻é"); self.assertEqual(G.ways({"authMethods": [{"id": "grok.com"}, {"id": "xai.api_key"}, {"id": "cached_token"}]}), ["cached_token", "xai.api_key"]); self.assertEqual(G.ways({"authMethods": [{"id": "grok.com"}]}), [])
         e = G.Said({"code": -32603, "message": "Internal error", "data": {"message": "Unauthorized", "http_status": 401}}); self.assertEqual((e.status, str(e)), (401, "Unauthorized")); self.assertNotIn("--always-approve", Path(G.__file__).read_text())
         S = B.server(self.tmp); row = {"id": "grok-2", "kind": "grok", "label": "Grok 2", "provider": None, "model": None, "effort": None}; a, env, files = S.launch_plan({"id": 7, "name": "P", "path": "/tmp"}, row, ["Claude"], dict(S.DEFAULT_CONFIG, grok_args=["--reasoning-effort", "low"]), "", "hook", "11111111-2222-4333-8444-555555555555")
         self.assertEqual((a[2], a[-3:], files, list(env)), ("work", ["--", "--reasoning-effort", "low"], {}, ["BOARD_HOOK_URL"])); self.assertEqual(a[a.index("--resume") + 1], "11111111-2222-4333-8444-555555555555")
+
+    def test_grok_can_search_memory_without_permission_prompt(self):
+        pid = self.team()
+        B.seed_memory(self.data, pid, "Grok harbor note: keep margins wide")
+        n = len(self.heard("said"))
+        self.next(pid, {"tool": "search_memory", "args": {"query": "margins"}}, WAIT)
+        self.assertTrue(until(lambda: any("keep margins wide" in s for s in self.heard("said")[n:]) and self.state(pid) == "listening"))
+        self.assertEqual(self.waits(pid), [])
 
 
 def G_processes():

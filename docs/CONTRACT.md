@@ -985,6 +985,114 @@ The page sends one message at a time to `window.webkit.messageHandlers.update`, 
 Updates of parts only, choosing older versions, test versions, asking for a password, counting users, installing while the app is quitting (the next opening does it), installing for all users of a Mac, and Sparkle: it would be a framework inside a window that lets no other code in.
 A certificate of Apple's would end the warning at the first download and perhaps the repeated permissions. It costs money each year and shows a person's name to everyone.
 
+## Memory
+
+RookTurn owns the memory store in SQLite (`board.db`). Answered, non-withdrawn decisions appear in their project's memory by default, including after acknowledgement. Pending decisions, withdrawn decisions, approvals, owner To Dos (`Y#`) and chats stay out. Owner-added project notes and shared global preferences live in separate memory rows. Existing `setup.rules` ("My rules for every project") stay separate and authoritative.
+
+Memory changes never wake agents, never bypass Pause, never write private text into `AGENTS.md`, never count as approval or current permission, and never grant links to local web tools.
+
+### State fields (lean snapshots)
+
+The memory fields in `/api/state` and `/api/events` carry only counts, settings and a version number. Existing board history can still show the original decision questions and answers, even after a memory is edited or forgotten.
+
+- Top-level `state.memory`:
+
+      "memory": {"version": 1, "kiroku": false, "kiroku_available": false, "global_count": 0}
+
+  - `version`: integer that rises whenever any memory, decision answer/withdrawal or memory setting changes. Refresh open Memory panels when it changes.
+  - `kiroku`: boolean for the optional Kiroku search ranking switch in Settings (`false` by default).
+  - `kiroku_available`: boolean saying whether the bundled Kiroku helper (`Contents/Helpers/kiroku`) is available on this Mac.
+  - `global_count`: number of active shared preferences across all projects.
+
+- Per-project `project.memory_count`: integer count of active project memories (non-withdrawn, non-forgotten answered decisions plus owner-added project notes).
+
+### Memory record shape
+
+The Mac window receives the same record shape in list results and in replies to add, edit and share.
+
+    {"id": "d:4", "scope": "project", "project": 1, "text": "Dark or light theme?\nDark mode by default.",
+     "source": "decision", "decision": 1, "question": "Dark or light theme?", "edited": false,
+     "created": 1798303640.0, "updated": 1798303640.0, "revision": 1,
+     "can": {"edit": true, "forget": true, "share": true}}
+
+| field | meaning |
+| --- | --- |
+| `id` | opaque string (`d:<row_id>` for a decision-backed memory, `m:<row_id>` for an owner note or shared preference). Treat as opaque and always pass it back with `scope`, `project` and `revision` |
+| `scope` | `"project"` or `"global"` |
+| `project` | integer project id for `"project"`, `null` for `"global"` |
+| `text` | current memory wording (always escape as plain text). For an unedited decision this combines its question and answer; once edited it holds only the owner's corrected wording |
+| `source` | `"decision"` (backed by an answered board decision) or `"owner"` (owner-added project note or shared preference) |
+| `decision` | decision number (`1` for `D1`) when `source` is `"decision"`, else `null` |
+| `question` | original decision question for provenance when `source` is `"decision"`, else `""`. Never travels with a shared global copy |
+| `edited` | `true` once corrected by the owner, `false` otherwise |
+| `created`, `updated` | seconds since 1970 |
+| `revision` | positive integer, bumped on every edit. Required on `edit`, `forget` and `share` to block stale changes |
+| `can` | `{edit, forget, share}`. `share` is `true` for project memories and `false` for global preferences |
+
+### Owner memory controls in the Mac window
+
+The page calls `await window.webkit.messageHandlers.memory.postMessage({action, data})`. The Mac window checks the main frame and board origin. Off the main thread it connects to `run/answers.sock`, checks the port in Door's greeting and echoes the one-time value in a single JSON line.
+
+    {"once":"…","memory":{"action":"list","data":{"scope":"global"}}}
+
+`approvals.Door(..., memory=b.memory_order)` checks the Mac peer before and after receiving the request and verifies `once`. A failed peer or one-time check closes the connection. The envelope must contain exactly `once` and `memory`, and the memory object exactly `action` and `data`. Mixing in approvals, workspace changes or updates is refused. Only the fields of the selected action are accepted in `data`.
+
+On success the Promise returns the action's response object directly. Failures use `{"ok":false,"error":"…"}` with a user-facing message. A memory reply over 4 MiB (UTF-8 including the final line feed) returns an error instead of partial data. Other Door clients keep their existing reply limits.
+
+There is no HTTP fallback. `GET` and `POST` to `/api/setup/memory` and `/api/memory/*` return 403 even with `X-Board: 1`. This protects access to these six owner actions. Other processes running as the owner can still read ordinary board history or call agent routes, including memory search.
+
+- **`setup`** takes `{"kiroku": true}` or `{"kiroku": false}` to switch optional Kiroku search ranking on or off (default off). Returns `{"kiroku": bool, "kiroku_available": bool}`.
+
+- **`list`** browses or searches one scope. Optional Kiroku ranking runs outside the board lock. For example, this requests the first 25 project memories.
+
+      {"scope": "project", "project": 1, "query": "", "offset": 0, "limit": 25}
+
+  - `scope`: `"project"` or `"global"`. `project` is required (active project id) for `"project"`, and must be omitted or `null` for `"global"`.
+  - `query`: optional string (default `""`). Validated with `memory_text.search_terms`: at most 256 characters, at most 12 distinct folded terms of up to 64 characters each, no surrogates. Empty/whitespace returns newest-first browse results without invoking Kiroku. Punctuation-only non-empty queries return 0 hits without invoking Kiroku.
+  - `offset`: non-negative integer (default `0`). `limit`: integer from `1` to `50` (default `25`).
+  - Response:
+
+        {"scope": "project", "project": 1, "query": "", "terms": [], "offset": 0, "limit": 25,
+         "total": 2, "has_more": false, "engine": "native", "items": [...]}
+
+    `engine` is `"kiroku"` when Kiroku ranked the result without error or concurrent change, else `"native"`.
+
+- **`add`** saves a project note or shared preference. Pass `{"scope": "project", "project": 1, "text": "..."}` or `{"scope": "global", "text": "..."}`.
+  `text` is normalized and validated with `memory_text.clean_note` (1 to 1,000 characters after trimming, line breaks preserved, tabs to spaces, no control or surrogate characters).
+  Response: `{"item": {...}}`.
+
+- **`edit`** corrects a project memory or global preference. Pass `{"scope": "project", "project": 1, "id": "d:4", "revision": 1, "text": "..."}` (omit `project` or pass `null` when `scope` is `"global"`).
+  Guards against wrong scope, wrong project, missing/forgotten item (`"Memory not found."`) and stale `revision` (`"That memory changed since you opened it. Refresh and try again."`). Correcting a decision memory saves a separate override and never alters the historical board decision.
+  Response: `{"item": {...}}`.
+
+- **`forget`** removes a memory without deleting board history. Pass `{"scope": "project", "project": 1, "id": "d:4", "revision": 2}` (omit `project` or pass `null` when `scope` is `"global"`).
+  Guards against wrong scope, wrong project and stale `revision`. For a decision memory, records a persistent tombstone so the decision never resurrects on restart or acknowledgement while the historical board decision remains intact (`history_kept: true`). For an owner note or global preference, removes the row and never reuses its id (`history_kept: false`).
+  Response: `{"forgotten": "d:4", "scope": "project", "project": 1, "history_kept": true}`.
+  Make the distinction between forgetting a memory and deleting board history clear in the UI.
+
+- **`share`** creates a new global copy with the wording approved by the owner. Pass `{"project": 1, "id": "d:4", "revision": 1, "text": "Owner-approved wording only"}`.
+  Verifies that `id` is an active project memory in `project` with matching `revision`, then creates a brand-new global preference containing only `clean_note(text)`. The original project, question, decision number, source id and context never travel with the global copy, and the original project memory stays intact.
+  Response: `{"item": {...}}` (with `scope: "global"`, `project: null`, `source: "owner"`, `decision: null`, `question: ""`, `can.share: false`).
+
+### What agents receive
+
+- **Automatic context (always native).** Workers, local models, phase-card workers, report readers (`ask_members`) and directors receive a small, bounded, labelled memory selection for their current task when memories exist. Ranking prioritizes the agent's immediate active task and owed owner directions ahead of the broader project goal, and reserves space for both project memories and shared preferences within the total character cap. It is labelled as background only (the owner's current rules, goal and project directions take priority, and remembered answers are never approval or current permission). Unedited decisions already printed in the same brief or status are skipped to avoid duplicate long text.
+- **Read-only search (`search_memory`).** All board agents (MCP tools, Grok and local models — including solo, phase cards, report readers and note replies) have a read-only `search_memory(query)` tool. Project scope comes strictly from the board session; passing `project` or any argument other than `query` is refused. Space is protected for both project memories and shared preferences so a crowded scope cannot mask matching entries in the other; complete owner notes (up to 1,000 characters) are returned intact within the total cap, and any oversized entry or omitted overflow is clearly marked (`[truncated]` / match count). No agent tool can add, edit, forget or share memories.
+- **Optional Kiroku helper.** On explicit nonblank project searches when `kiroku` is on and `kiroku_search.available()` is true, the server calls `kiroku_search.rank(records, terms)` outside the board lock with at most 100 records (each text at most 2,000 characters) from that one project only. Returned ids are filtered to the submitted set, re-checked against current records under the lock, and merged with native project hits and (for agents) native global preferences. On helper error, timeout, missing helper or any concurrent memory change, the server uses the latest native result.
+
+## Trusted working folders for Gemini
+
+Each project can keep a list of extra trusted working folders for Gemini only, chosen deliberately by the owner in the Mac window. If no folders are chosen, launch and state behavior are unchanged.
+
+- **State:** each project carries `gemini_folders` as a list of canonical absolute folder path strings (omitted when empty; treat omitted as `[]`).
+- **Mac window only:** adding and removing are enabled only inside the Mac app, never in a plain browser, over HTTP, or from any agent tool.
+  - Add: `window.webkit.messageHandlers.dashboard.postMessage({workspace: "add", project: p.id})`. The Mac app opens `NSOpenPanel` for one existing folder, explains that Gemini may read, edit and load project settings or tools from the folder, ignores any path from JavaScript, lets the owner cancel, and stays usable if the selected project changes while choosing.
+  - Remove: `window.webkit.messageHandlers.dashboard.postMessage({workspace: "remove", project: p.id, path: chosen})`.
+  - Reply: the Mac app calls `window.workspaceAnswered({project, ok, error, cancelled})` using JSON-safe encoding with main-frame and origin checks, and the board pushes the updated `gemini_folders` over `/api/events`.
+- **Private native socket:** `Dashboard.swift` sends `{workspace, project, path}` over `answers.sock` (`approvals.Door`, callback `workspaces=b.workspace_order`) with the same macOS peer and one-time checks used for approvals and updates. Mixing workspace keys with approval, update or memory keys is refused.
+- **Validation and launch:** folders are normalized via `realpath`, must be existing absolute directories, and reject the home folder, whole volumes, system/temp roots, the project's own folder, and RookTurn's own data directory. Device and inode numbers are stored and re-verified off the board lock before every Gemini launch or reconnect (ordinary and resumed). Missing, symlink-retargeted, replaced or unavailable folders are skipped without widening access, and the owner is warned without placing folder paths into launch prompts, model messages, web activity or logs.
+- **Scope:** validated folders are passed only to Gemini agents as repeated separate `--add-dir` arguments after the board's own `--add-dir`, preserving selected model, effort, board settings and existing permissions. Changes take effect on next launch or reconnect; removing a folder does not revoke access for processes already running and never restarts agents automatically.
+
 ## The window's theme
 
 The page posts `{theme: "dark" | "light" | "auto"}` to `window.webkit.messageHandlers.dashboard` when it loads and when the choice changes. The title bar and

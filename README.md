@@ -45,7 +45,15 @@ Download or clone this repository. In Terminal, go to its folder and type:
 open dist/RookTurn.app
 ```
 
-You can drag `dist/RookTurn.app` to your Applications folder. macOS does not stop an app that was built on the same Mac.
+You can drag `dist/RookTurn.app` to your Applications folder. macOS does not stop an app that was built on the same Mac. Ordinary builds stay completely offline and use built-in search.
+
+**Optional Kiroku search helper.** Built-in search works on its own with nothing extra to download. To bundle the optional Kiroku v1.4.13 light helper in a local build, place both pinned macOS archives named in `tools/kiroku.py` in a private folder outside this repository and run:
+
+```sh
+ROOKTURN_KIROKU_ARCHIVES="/absolute/path/to/folder" ./build.sh
+```
+
+`tools/kiroku.py` checks each archive's SHA-256 digest and MIT license before packaging `Contents/Helpers/kiroku`. Kiroku is MIT-licensed (`tools/kiroku-license.txt`), and its prebuilt light binary statically links third-party dependencies. Audit and include all required third-party license notices before redistributing any build that includes Kiroku.
 
 ### The first time
 
@@ -209,6 +217,8 @@ Your message reaches an agent after the step it is on, or at once if it is waiti
 
 A Codex agent in a Terminal window of its own gets your message when it next uses the board.
 
+**Conversation scrolling** follows new replies automatically from the start, including across long replies and window resizes. Scrolling up holds your place and shows **Jump to latest** in the Conversation header. Click it or scroll back to the bottom to resume following.
+
 ### When an agent runs out of usage
 
 When RookTurn detects a usage limit, it closes the agent, keeps its conversation and tells you in **For you**. Its unfinished To Do reopens. In a phase, the director can reassign the stuck card. If the director reaches a limit, you can choose another director.
@@ -233,11 +243,30 @@ A closed agent uses nothing. You can still read the board, add To Dos and write 
 
 Long conversations fill up an agent’s context and use more of your plan. **Refresh all agents**, in the project’s **⋯** menu, gives the whole team a new start: every agent finishes its current To Do, closes and comes back by itself with an empty context. To Dos, messages and decisions stay on the board, and the agents read there what was done so far. What an agent only knew from its conversation is lost, so RookTurn asks once before it starts.
 
+### Memory
+
+RookTurn keeps a project memory for each active project and optional shared preferences for all projects. Viewing, searching, adding, editing, sharing, forgetting memories and switching Kiroku work only inside RookTurn's Mac app window over its private connection, not in a plain browser or over local HTTP.
+
+- **Project memory.** Open a project's **⋯** menu and choose **Memory** to browse, search, add, edit or forget memories for that project. Answered board decisions appear here automatically, including after acknowledgement. Pending decisions, withdrawn decisions, approvals, personal To Dos and chats stay out.
+- **Forgetting vs. history.** Editing or forgetting a decision-backed memory changes only what agents remember. Historical decisions stay intact on the board.
+- **Save a selection.** Select text on a project's board and click **Save to memory** to save it as a note for that project.
+- **Shared preferences and separate rules.** **Settings → Memory** lists shared preferences available across every project. Clicking **Share a copy** on a project memory asks you to write and review only the wording you want every project to see. The original project, question, decision number and context never travel with the copy, and the original stays in its project. **My rules for every project** (`Settings → My rules`) stays separate and takes priority over memories.
+- **What agents receive.** Workers, local models, phase-card workers, report readers and directors receive a small, bounded, labelled background selection for their current task, scoped to their own project plus shared preferences. They can also call read-only `search_memory` for more. Your current rules, goal and project directions take priority, and a remembered answer never counts as approval or current permission. Memory text given to an agent is sent to its model provider or remote local-model server, so keep secrets out of memories.
+- **Built-in search and optional Kiroku.** Built-in native search runs by default and always handles automatic context and shared-preference search. If your local build includes the optional Kiroku v1.4.13 light helper, turn on **Use Kiroku for project searches** in **Settings → Memory** (off by default). Each explicit project search then runs Kiroku inside a strict macOS sandbox that can read required system libraries and write only inside its disposable temporary folder, indexing at most 100 current records from that project. Any helper error, timeout or concurrent edit falls back cleanly to built-in search.
+
+### Working folders for Gemini
+
+In a project's **⋯** menu in the Mac app, choose **Working folders** to add or remove extra **Trusted folders for Gemini** for that project only.
+
+- Click **Add a folder…** to pick an existing folder through macOS's folder picker (**Trust Folder**). Whole volumes, your home folder, system or temporary roots, the project's own folder and RookTurn's data folder are refused.
+- Gemini may read, edit and load project settings or tools from any folder you trust. Only choose folders you trust. Other projects and other agent kinds are not affected.
+- Changes take effect the next time Gemini starts or reconnects, whether ordinary or resumed. Removing a folder does not revoke access for a Gemini process that is already running, does not restart agents automatically and never deletes files. Before each launch, RookTurn checks each folder's identity and skips missing or replaced folders with a warning.
+
 ### Give a project a vault
 
 A vault is a folder of notes inside the project's own folder. Agents look there before they search the internet, and before they hand over they write down what the next one needs: a decision and why, how something works, what didn't work. An agent that starts with an empty context then knows its way much sooner.
 
-Tick **Create a vault for this project** when you create one, or choose **Add a vault to this project** in the project's **⋯** menu later. Then the agents fill it with what the project has taught so far, which uses some of your plan. A single agent fills its own vault. In a pair, the two agree on who does it. In a larger team the director gets this To Do. **Open vault** shows it in Obsidian if you have it, or in Finder. The first time, choose **Open folder as vault** in Obsidian and pick the folder.
+Choose **Add a vault to this project** in the project's **⋯** menu. Existing vaults stay untouched, and RookTurn does not automatically import vault notes into Memory. When you add a vault with no notes yet, the agents fill it with what the project has taught so far, which uses some of your plan. A single agent fills its own vault. In a pair, the two agree on who does it. In a larger team the director gets this To Do. **Open vault** shows it in Obsidian if you have it, or in Finder. The first time, choose **Open folder as vault** in Obsidian and pick the folder.
 
 The notes are ordinary Markdown files, and you can write some yourself. Git leaves the folder out; if you want the notes in Git, delete the hidden files `.gitignore` and `.ignore` in it. Removing the project from RookTurn leaves the vault where it is.
 
@@ -272,7 +301,10 @@ When Claude, Codex, Grok or a model through OpenRouter wants to do something tha
 - The first time, Codex asks you to review its link to this app, and again if the command it runs changes. The card in For you lists the few keys to press in Codex's window. You don't need to run the command it shows.
 - Grok ends its turn after a no. RookTurn then tells it why, and it carries on with the rest. If its sign-in ends, follow the instructions in For you.
 - A model through OpenRouter asks the way Codex does, and needs the same review the first time. If OpenRouter refuses to go on, check For you for the reason and what to do next.
-- For Gemini, unusually long requests or prompts the app can’t answer, click Show and review the request in the agent’s own window.
+- For background Gemini sessions managed by RookTurn, RookTurn recognizes current command-permission prompts, file-creation prompts and post-denial interruptions (when Gemini stops after you decline a tool call and waits for your next instruction). It alerts you in **For you** and with a Mac notification. A background agent opened with **Show** can sit behind other Mac windows, so those alerts still fire once and **Show** brings that window forward. Review and answer in Gemini's own window. RookTurn never auto-types, retries a declined action or grants blanket approval for Gemini prompts.
+- Folder-trust prompts match only explicit folder-trust wording and choices before an agent joins, never a command or file path.
+- During a phase, when an active worker waits on your approval or window input, RookTurn wakes the waiting director once with a safe member and card summary, never the raw command or screen text. No agent can decide for you.
+- Screen-based prompt alerts work only for background sessions managed by RookTurn. Agents launched in standalone Terminal windows (`"windows": true` or **Start in Terminal**) cannot be monitored. Prompt recognition follows current CLI layouts rather than every possible future layout. For unusually long requests or anything the app can't answer directly, click **Show** and review the request in the agent's own window.
 
 Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give agents work that matters.
 
@@ -284,7 +316,8 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 - **Tried with the real thing:** Claude, from start to finish. Codex's own tool too, but its approvals only with a stand-in for its model. oMLX was found and asked for its key, but no oMLX model has done work in this version yet.
 - **Grok has been tried briefly with one account.** Signing in worked, and it worked in a project. That account offered only Auto, where Grok picks the model itself. Approvals, effort and picking up a conversation were tried with its own tool, versions 2.0.25 and 1.0.116, and a stand-in for its model. We’ve seen a usage limit on one account. Other plans may report it differently.
 - **OpenRouter has only been tried with free models.** One did a small job from start to finish. Smaller ones can mix up the board's tools. Paid models, and running out of credit, have only been tried with a stand-in.
-- **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, and Gemini's approvals. They follow the makers' documents, but expect surprises, and please report them.
+- **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, Gemini's prompt alerts and extra working folders. The folder picker and live Gemini launches still need an owner trial. Optional Kiroku light search was tried only with synthetic records in a locked-down sandbox. They follow the makers' documents, but expect surprises, and please report them.
+- **Screen-based prompt alerts** wait a few seconds for a prompt to settle and recognize current CLI layouts rather than every possible layout. A tool update can change how prompts appear. Gemini prompts stay Show-only, and agents launched in standalone Terminal windows (`"windows": true` or **Start in Terminal**) cannot be monitored.
 - **Messages in the middle of work** have been tried with the real tools of Claude, Codex and Grok and stand-ins for their models, and since then with a real Claude, which answered in the middle of its work. A real Gemini did too, in one short trial, which also went through its folder question, Pause work, and Resume work with the same conversation.
 - **Pausing an agent in the middle of its work** has been tried with Codex's own tool and a stand-in for its model: it heard of the pause as soon as the command it was on had ended. For Grok it has only been tried with a stand-in.
 - **How much is left of a plan** was compared with another app's readings for Claude and Codex, and agreed. Gemini's was only looked at once. A new version of a tool could word its answer differently. The card then shows no current number.

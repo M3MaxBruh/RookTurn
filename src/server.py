@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
@@ -28,6 +29,7 @@ import local_agent  # noqa: E402
 import accounts  # noqa: E402
 import approvals  # noqa: E402
 import catalog  # noqa: E402
+import memory  # noqa: E402
 import openrouter  # noqa: E402
 import phases  # noqa: E402
 import usage  # noqa: E402
@@ -55,6 +57,8 @@ TOO_SOON = float(os.environ.get("BOARD_TOO_SOON", "1"))      # seconds after an 
 REMINDERS = 3        # times an agent is told that the owner still waits for its answer, before it may go on without one
 NUDGES = 6           # reminders before the window says an agent has gone idle
 MAX_AGENTS = 8
+MAX_GEMINI_FOLDERS = 16
+WORKSPACE_WAIT = float(os.environ.get("BOARD_WORKSPACE_WAIT", "10"))
 CLOSING = "This project's Terminal windows are being closed."
 PAUSED = "Work is paused. Resume work to open the agents again."
 CLOSED = "Closed while work is paused"
@@ -117,7 +121,7 @@ NO_TOOLS = " If you don't have the board tools, say so and stop; don't reach the
 NOT_A_TOOL = "The board takes calls only from its own tools, not from a command. Don't try another way. If you don't have the board tools, say so in one sentence and stop; the owner sees it and can help."
 TOLD = "which you were told (status with show [\"%s\"] repeats it)"
 NEEDS = {"done": "message", "add_todos": "items", "start_todo": "number", "finish_todo": "number", "edit_todo": "number", "tell_owner": "message", "ask_owner": "question", "give_owner_todo": "title",
-         "acknowledge": "items", "ask_members": "tasks", "report": "report", "withdraw": "item", "start_phase": "cards", "check_cards": "cards"}      # what each board tool cannot do without
+         "acknowledge": "items", "ask_members": "tasks", "report": "report", "withdraw": "item", "start_phase": "cards", "check_cards": "cards", "search_memory": "query"}      # what each board tool cannot do without
 LOADS_RULES = ("claude", "codex", "gemini", "openrouter")      # their tools put AGENTS.md into the conversation by themselves, as their makers' documents say
 VERSION_TEXT = "\n\nVersion of this file: %s"
 VERSION_LINE = re.compile(r"^Version of this file: ([0-9a-f]{8})$", re.M)
@@ -192,7 +196,7 @@ CREATE TABLE IF NOT EXISTS messages(
 CREATE TABLE IF NOT EXISTS decisions(
   id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, asker TEXT, question TEXT,
   context TEXT, options TEXT, todo INTEGER, answer TEXT, created REAL, answered REAL,
-  acked REAL, shown INTEGER DEFAULT 0);
+  acked REAL, shown INTEGER DEFAULT 0, withdrawn INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS errands(
   id INTEGER PRIMARY KEY, project INTEGER, num INTEGER, asker TEXT, title TEXT,
   details TEXT, todo INTEGER, result TEXT DEFAULT '', created REAL, finished REAL,
@@ -213,7 +217,10 @@ CREATE TRIGGER IF NOT EXISTS forget_title AFTER UPDATE OF title ON todos BEGIN
 END;
 CREATE TABLE IF NOT EXISTS connections(
   seq INTEGER PRIMARY KEY, id TEXT UNIQUE, type TEXT, name TEXT, url TEXT, key_source TEXT, key_origin TEXT, consent TEXT);
-""" + phases.SCHEMA
+CREATE TABLE IF NOT EXISTS gemini_folders(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL, path TEXT NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL, added REAL NOT NULL, UNIQUE(project, path));
+CREATE INDEX IF NOT EXISTS gemini_folders_project ON gemini_folders(project, id);
+""" + phases.SCHEMA + memory.SCHEMA
 
 
 class Board:
@@ -224,6 +231,7 @@ class Board:
         self.db.executescript(SCHEMA)
         self.add_columns()
         self.phases = phases.Phases(self, BoardError, fits)
+        self.memory = memory.Memory(self, BoardError)
         for p in self.q("SELECT id FROM projects WHERE archived=0"):
             self.tidy_names(p["id"])
         self.db.execute("UPDATE projects SET since=NULL")
@@ -237,6 +245,7 @@ class Board:
         self.live = {}        # (project, agent) -> live connection facts, not saved
         self.folders = {}     # path -> whether it has opened since the app started, see folder_opens
         self.closing = set()  # projects whose Terminal windows are being closed
+        self.launching = {}   # (project, agent) -> token while launch waits off-lock on folder checks
         self.quitting = False # every agent is being ended, because the app quits
         self.models = None    # the local model connections, set by main
         self.always_windows = False      # config.json can ask for an ordinary Terminal window for every agent
@@ -376,6 +385,60 @@ class Board:
 
     def vault_view(self, p):
         return {"name": p["vault"], "there": bool(self.vault(p)), "opens": vault.opens(p["path"], p["vault"])} if p["vault"] else None
+
+    def gemini_folder_rows(self, pid):
+        return self.q("SELECT id, path, dev, ino FROM gemini_folders WHERE project=? ORDER BY id", pid)
+
+    def gemini_folders(self, pid):
+        return [r["path"] for r in self.gemini_folder_rows(pid)]
+
+    def memory_order(self, request):
+        """Called only after Door authenticates the window. BoardError holds owner-facing validation messages."""
+        try:
+            return self.memory.order(request)
+        except BoardError as error:
+            return {"ok": False, "error": str(error)}
+
+    def workspace_order(self, d):
+        """Add or remove a trusted working folder for Gemini on one project. Only called by Door from the Mac window."""
+        if not isinstance(d, dict) or any(k in d for k in ("update", "answer", "num", "mark", "memory")):
+            return {"project": None, "ok": False, "error": "Invalid workspace request.", "cancelled": False}
+        action, pid = d.get("workspace"), d.get("project")
+        if type(pid) is not int or pid <= 0:
+            return {"project": None, "ok": False, "error": "Choose a project first.", "cancelled": False}
+        if action not in ("add", "remove"):
+            return {"project": pid, "ok": False, "error": "Unknown workspace action.", "cancelled": False}
+        try:
+            if action == "add":
+                with self.cond:
+                    p = self.project(pid)
+                    proj_path = p["path"]
+                    if len(self.gemini_folder_rows(pid)) >= MAX_GEMINI_FOLDERS:
+                        raise BoardError("A project can have %d trusted working folders at most." % MAX_GEMINI_FOLDERS)
+                real, dev, ino = _inspect_workspace(d.get("path"), proj_path)
+                with self.cond:
+                    self.project(pid)
+                    rows = self.gemini_folder_rows(pid)
+                    if len(rows) >= MAX_GEMINI_FOLDERS:
+                        raise BoardError("A project can have %d trusted working folders at most." % MAX_GEMINI_FOLDERS)
+                    if any(r["path"] == real or (r["dev"], r["ino"]) == (dev, ino) for r in rows):
+                        raise BoardError("That folder is already trusted for this project.")
+                    self.run("INSERT INTO gemini_folders(project,path,dev,ino,added) VALUES(?,?,?,?,?)", pid, real, dev, ino, time.time())
+                    self.changed()
+                return {"project": pid, "ok": True, "error": "", "cancelled": False}
+            raw_path = _clean_workspace_path(d.get("path"))
+            with self.cond:
+                self.project(pid)
+                row = self.one("SELECT id FROM gemini_folders WHERE project=? AND path=?", pid, raw_path)
+                if not row:
+                    raise BoardError("That folder is not trusted on this project.")
+                self.run("DELETE FROM gemini_folders WHERE id=? AND project=?", row["id"], pid)
+                self.changed()
+            return {"project": pid, "ok": True, "error": "", "cancelled": False}
+        except BoardError as e:
+            return {"project": pid, "ok": False, "error": str(e), "cancelled": False}
+        except (OSError, sqlite3.Error):
+            return {"project": pid, "ok": False, "error": "The trusted folder list could not be updated.", "cancelled": False}
 
     # ---------- the team ----------
     def everyone(self, pid):
@@ -875,7 +938,11 @@ class Board:
         if row[done]:
             raise BoardError("The owner already finished %s. Read it and call acknowledge." % key)
         now = time.time()
-        self.run("UPDATE %s SET %s=?, acked=?, %s=? WHERE id=?" % (table, done, text), now, now, "withdrawn", row["id"])
+        if table == "decisions":
+            self.run("UPDATE decisions SET answered=?, acked=?, answer=?, withdrawn=1 WHERE id=?", now, now, "withdrawn", row["id"])
+            self.memory.bump()
+        else:
+            self.run("UPDATE errands SET finished=?, acked=?, result=? WHERE id=?", now, now, "withdrawn", row["id"])
         if self.unblock(row["todo"]) and self.solo(pid):
             self.ring_open_board(pid)
         self.say(pid, "system", "%s took back %s%s." % (self.name(pid, agent), key, ": " + str(reason).strip().rstrip(".")[:200] if reason else ""))
@@ -953,6 +1020,84 @@ class Board:
                 out.append(text)
         return out
 
+    def memory_active_hint(self, pid, agent, batch=None):
+        """Immediate active work and owner directions for this agent, prioritized ahead of project goal."""
+        p, d, parts = self.project(pid), self.director(pid), []
+        for m in self.owed(pid, agent):
+            parts.append(m["body"])
+        card = None
+        unsettled = []
+        if batch:
+            cards = self.phases.cards(batch)
+            if p["turn"] == agent:
+                unsettled = [c for c in cards if c["state"] in ("submitted", "stuck")]
+                parts += [c["title"] + " " + c["task"] + " " + c["checks"] for c in unsettled]
+            else:
+                card = self.phases.next(cards, agent)
+                if card:
+                    parts += [card["title"], card["task"], card["checks"]]
+        look = self.look_for(pid, agent)
+        if look and not card and not unsettled:
+            parts.append(look["task"])
+        elif not card and not unsettled:
+            order = {"doing": 0, "open": 1, "blocked": 2}
+            todos = sorted(self.todos(pid, None if d == agent else agent, "doing", "open", "blocked"), key=lambda t: (order.get(t["status"], 9), t["num"]))
+            parts += [t["title"] for t in todos[:8]]
+        return "\n".join(x for x in parts if x)
+
+    def memory_task_hint(self, pid, agent, batch=None):
+        """What this agent is working on right now, with active task and owner notes ahead of project goal."""
+        p = self.project(pid)
+        parts = [self.memory_active_hint(pid, agent, batch), p["goal"]]
+        return "\n".join(x for x in parts if x)
+
+    def memory_skip_decisions(self, pid, agent, full, batch, mail):
+        """Decision row ids already printed in this message so unedited ones are not duplicated."""
+        skip = {r["id"] for r in self.q("SELECT id FROM decisions WHERE project=? AND answered IS NOT NULL AND acked IS NULL", pid)}
+        jobs = self.todos(pid, agent, "open", "doing", "blocked")
+        acked = self.q("SELECT id, num, todo FROM decisions WHERE project=? AND acked IS NOT NULL ORDER BY num", pid)
+        for x in acked:
+            key = "D%d" % x["num"]
+            if any(t["id"] == x["todo"] or re.search(r"\b%s\b" % key, t["title"]) for t in jobs):
+                skip.add(x["id"])
+            if any(NEWS_OF.match(m) and NEWS_OF.match(m)[1] == key for m in mail):
+                skip.add(x["id"])
+        if full or (not batch and self.member(pid, agent)["kind"] == "local"):
+            skip |= {x["id"] for x in acked[-12:]}
+        return skip
+
+    def memory_block(self, pid, agent, why, full, batch, mail, text):
+        """Bounded, labelled, native-only automatic memory selection for the current task."""
+        p = self.project(pid)
+        active = bool(full or p["turn"] == agent or why in ("turn", "card", "look", "note") or self.look_for(pid, agent) or self.owed(pid, agent) or (batch and self.phases.next(self.phases.cards(batch), agent)))
+        if not active:
+            return ""
+        if batch and p["turn"] == agent and not full and not self.phases.unsettled(batch) and not self.owed(pid, agent):
+            return ""
+        return self.memory.auto_context(
+            pid,
+            self.memory_active_hint(pid, agent, batch),
+            self.memory_skip_decisions(pid, agent, full, batch, mail),
+            text,
+            goal_hint=p["goal"] or "",
+        )
+
+    def search_memory(self, pid, agent, args):
+        """Read-only search strictly scoped to this board session's project and global preferences. Never hold self.cond."""
+        if not isinstance(args, dict):
+            raise BoardError("search_memory needs query.")
+        extra = set(args) - {"query"}
+        if extra:
+            raise BoardError("search_memory takes only query; it always searches this project.")
+        if args.get("query") is None:
+            raise BoardError("search_memory needs query. Call search_memory again with query.")
+        result = self.memory.search_for_agent(pid, agent, args.get("query"))
+        with self.cond:
+            self.project(pid)
+            if agent not in self.ids(pid):
+                raise BoardError("You are no longer on this project's team. End your turn; there is nothing left to do here.")
+            return self.reply(pid, agent, result)
+
     def brief(self, pid, agent, why=None, full=False, knows=None):
         """What to do now. full: the whole board, for an agent that asked to see it. knows: the owner's answers that need no repeating."""
         p, d = self.project(pid), self.director(pid)
@@ -1010,7 +1155,9 @@ class Board:
         if batch and not full:      # a worker hears of its own card only, and the director what it has to check
             more = self.owner_lines(pid, agent, knows, full) if agent == d else self.rests_on(pid, agent, knows)
             more = ([self.team_line(pid, agent)] if agent == d and self.phases.unsettled(batch) else []) + more + [x for x in (self.ack_line(pid, agent, knows),) if x]
-            return "\n".join(lines + ([""] + more if more else []))
+            out_text = "\n".join(lines + ([""] + more if more else []))
+            mem = self.memory_block(pid, agent, why, full, batch, mail, out_text)
+            return out_text + ("\n\n" + mem if mem else "")
         short = bool(d) and d != agent and not full      # the director hands out the work, so a member needs only its own
         lines += ["", self.team_line(pid, agent, short), "Your To Dos: " + self.listing(pid, agent)]
         if short:
@@ -1023,7 +1170,9 @@ class Board:
             lines.append("Reports still out: " + "; ".join("R%d from %s" % (x["num"], self.name(pid, x["agent"])) for x in out) + ". Call get_reports to wait for them.")
         lines += self.owner_lines(pid, agent, knows, full)
         ack = self.ack_line(pid, agent, knows)
-        return "\n".join(lines + (["", ack] if ack else []))
+        out_text = "\n".join(lines + (["", ack] if ack else []))
+        mem = self.memory_block(pid, agent, why, full, batch, mail, out_text)
+        return out_text + ("\n\n" + mem if mem else "")
 
     def reply(self, pid, agent, text):
         """A tool answer, plus anything that arrived since the agent last checked in."""
@@ -1377,7 +1526,12 @@ class Board:
         t = self.todo(pid, num)
         batch, card = self.phases.card(pid, num)
         if card:
-            return self.phases.submit(pid, agent, batch, card, note)
+            out = self.phases.submit(pid, agent, batch, card, note)
+            if "Your next card:" in out:
+                mem = self.memory_block(pid, agent, "card", False, batch, (), out)
+                if mem:
+                    out += "\n\n" + mem
+            return out
         if t["owner"] != agent:
             raise BoardError("#%d is %s's To Do." % (num, self.name(pid, t["owner"])))
         if t["status"] != "doing":
@@ -1643,6 +1797,8 @@ class Board:
             raise BoardError("%s needs %s. %s Call %s again with %s." % (tool, need, "You sent only %s." % ", ".join(" ".join(str(k).split())[:40] for k in list(a)[:6]) if a else "You sent nothing.", tool, need))
         if tool == "status":
             return {"text": self.status(pid, agent, str(a.get("full")).lower() == "true", a.get("show"))}
+        if tool == "search_memory":
+            return {"text": self.search_memory(pid, agent, a)}
         if tool == "take_control":
             return {"text": self.take_control(pid, agent)}
         if tool == "done":
@@ -2102,6 +2258,7 @@ class Board:
         if not answer:
             raise BoardError("Choose an option or write an answer.")
         self.run("UPDATE decisions SET answer=?, answered=? WHERE id=?", answer, time.time(), d["id"])
+        self.memory.bump()
         self.pass_on(pid, "D%d" % num, "The owner decided D%d (%s): " % (num, d["question"]), answer, d)      # before the To Do that waited for it is freed
         self.unblock(d["todo"])
         self.say(p["id"], "owner", self.as_message("D%d" % num, dict(d, answer=answer)), d["asker"], "note")
@@ -2528,6 +2685,8 @@ class Board:
         if asks:
             return asks
         if not on:
+            if (pid, a["id"]) in self.launching:
+                return "starting", "Starting"
             if f["failed"]:
                 return "failed", f["failed"]
             if time.time() - f["launched"] < STARTING:
@@ -2724,7 +2883,7 @@ class Board:
                         "turn": p["turn"], "stop": bool(p["stop"]), "stopped": bool(p["stop"]) and all(a["pause"]["state"] in ("closed", "here") for a in agents.values()),
                         "refresh": bool(p["refresh"]), "closes_at": self.paused_at[pid] + PAUSE_AFTER if p["stop"] and self.paused_at.get(pid) else None,
                         "closing": pid in self.closing, "mode": "director" if d else "solo" if len(team) == 1 else "pair", "director": d, "planners": self.planners(p),
-                        "can": {k: k not in why for k in ("open_board", "add_agent", "restore", "refresh", "vault", "open_vault")}, "why": why, "vault": notes,
+                        "can": {k: k not in why for k in ("open_board", "add_agent", "restore", "refresh", "vault", "open_vault")}, "why": why, "vault": notes, "memory_count": self.memory.project_count(pid),
                         "roster": [a["id"] for a in team], "agents": agents,
                         "names": {a["id"]: {"label": a["label"], "kind": a["kind"], "provider": a["provider"], "provider_type": a["provider_type"], "removed": bool(a["removed"])} for a in self.everyone(pid)},
                         "looks": [{k: x[k] for k in ("num", "asker", "agent", "task", "created", "started")} for x in self.looks(pid)],
@@ -2732,11 +2891,15 @@ class Board:
                         "messages": [self.message_view(m) for m in self.q("SELECT * FROM (SELECT * FROM messages WHERE project=? ORDER BY id DESC LIMIT 200) ORDER BY id", pid)]})
             if p["internet"]:
                 out[-1]["internet"] = True
+            folders = self.gemini_folders(pid)
+            if folders:
+                out[-1]["gemini_folders"] = folders
             if pid in self.web and self.web[pid].events:
                 out[-1]["web_activity"] = list(self.web[pid].events)
             if batch:
                 out[-1]["batch"] = batch
         return {"version": self.version, "app": {"name": APP_NAME, "version": ABOUT["version"]}, "projects": out, "update": self.updates.view(), "setup": {"done": self.setting("setup_done") == "1", "owner_name": self.owner(), "rules": self.rules()},
+                "memory": self.memory.snapshot(),
                 "accounts": self.accounts.snapshot() if self.accounts else [], "connections": self.models.snapshot() if self.models else [], "connection_types": connections.TYPES,
                 "web_search": self.search.snapshot() if self.search else None, "openrouter": self.router.snapshot() if self.router else None, "usage": self.usage.snapshot() if self.usage else {"on": False, "sources": {}}, "catalog": self.catalog.snapshot(), "lean": LEAN, "local_agents": LOCAL_AGENTS}
 
@@ -2881,11 +3044,12 @@ def usual_args(args, *drop):
     return out
 
 
-def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
+def launch_plan(p, a, others, cfg, owner="", asks=None, resume="", extra_dirs=()):
     """The exact command for one Claude, Codex, Gemini, Grok or model of OpenRouter. Returns (argv, env, files to write).
 
     asks: the command that asks the owner through the app, for an agent without a window. In a window the tool asks there.
     resume: the conversation to pick up. The agent knows the project from it, so it gets a few words only.
+    extra_dirs: validated trusted working folders applied only to Gemini via repeated --add-dir arguments.
     """
     pid, agent, label = p["id"], a["id"], a["label"]
     folder = DATA / "launch"
@@ -2932,7 +3096,10 @@ def launch_plan(p, a, others, cfg, owner="", asks=None, resume=""):
         files[side / "hooks.json"] = json.dumps({"board": {"Stop": hook("stop", 20), "PreInvocation": hook("seen", 5)}}, indent=1)      # seen: which conversation it is in
         # Never pay for more once the plan's own quota runs out, whatever the owner's usual setting is.
         rules = {"useG1Credits": False, "notifications": True, "permissions": {"allow": ["mcp(board/*)"]}}
-        argv = [cfg["gemini_command"], "--no-server", "--add-dir", str(side.parent), "--settings", json.dumps(rules)] + usual_args(cfg["gemini_args"], *(["--model", "--effort"] if a["model"] else []))
+        add_dirs = ["--add-dir", str(side.parent)]
+        for extra in extra_dirs:
+            add_dirs += ["--add-dir", str(extra)]
+        argv = [cfg["gemini_command"], "--no-server"] + add_dirs + ["--settings", json.dumps(rules)] + usual_args(cfg["gemini_args"], *(["--model", "--effort"] if a["model"] else []))
         argv += ["--model", a["model"] + ("-" + a["effort"] if a["effort"] else "")] if a["model"] else []
         return argv + (["--conversation", resume] if resume else []) + ["-i", prompt], {}, files
     if a["kind"] == "grok":      # through the program that speaks Grok's protocol and asks the owner on its behalf
@@ -3002,32 +3169,122 @@ def launch(board, p, ids, cfg, pick_up=False, window=False):
 
     pick_up: each goes on with its earlier conversation, if it has one. window: this one time in an ordinary Terminal window.
     """
-    board.folder_opens(p["path"], p["id"])
-    team = board.team(p["id"])
-    if board.quitting:
-        raise BoardError(QUITTING)
-    board.updates.refuse()
-    check_folder(p)
+    if board.db.in_transaction:
+        raise BoardError("Agents cannot be started while another board change is in progress.")
+    pid, proj_path = p["id"], p["path"]
+    was_stopped, was_stop_epoch, was_refresh = bool(p["stop"]), p["stop_epoch"], bool(p["refresh"])
+    want = list(dict.fromkeys(ids))
+    team = board.team(pid)
+    # Snapshot exact target agent identities and live state before any lock-dropping I/O wait.
+    snap = {}
+    for a in team:
+        if a["id"] not in want:
+            continue
+        if (pid, a["id"]) in board.launching:
+            raise BoardError("%s is already starting." % a["label"])
+        f = board.facts(pid, a["id"])
+        lim = board.limit(pid, a["id"])
+        snap[a["id"]] = {
+            "seq": a["seq"],
+            "kind": a["kind"],
+            "launched": f["launched"],
+            "seen": f["seen"],
+            "connected": board.connected(pid, a["id"]),
+            "hidden": board.runs_hidden(pid, a["id"]),
+            "trying_limit": bool(lim and lim["trying"]),
+            "conversation": a["conversation"],
+        }
+    if not snap:
+        return 0
+    token = object()
+    reserved = [(pid, aid) for aid in snap]
+    for key in reserved:
+        board.launching[key] = token
     try:
-        for a in team:
-            if a["id"] in ids:
-                a["own_window"] = int(window)
-                board.run("UPDATE agents SET away=0, own_window=? WHERE seq=?", a["own_window"], a["seq"])
-                resume = board.conversation(a)[0] if pick_up else ""
-                if a["kind"] != "local":
-                    near = board.window_of(a)
-                    script = write_script(p, a, [o["label"] for o in team if o["id"] != a["id"]], cfg, board.owner(), near, None if near else board.hook_command, resume)
-                    if near:
-                        open_script(script)
-                    elif board.hidden and not os.environ.get("BOARD_NO_TERMINAL"):
-                        threading.Thread(target=start_hidden, args=(board, p["id"], a["id"], script), daemon=True).start()
-                # only once it has opened, so one that failed can be tried again at once
-                board.facts(p["id"], a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, tools=0.0, first=a["kind"] == "gemini", again=0.0, blind=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0, window=None, shut="", reopened=0.0)
-                board.forget(p["id"], a["id"])
-                if not resume:      # it starts another one, so the old one is not offered again
-                    board.facts(p["id"], a["id"])["warned"] = {}
-                    board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
+        board.folder_opens(proj_path, pid)
+        cur_p = board.project(pid)
+        if cur_p["path"] != proj_path:
+            raise BoardError("This project's folder changed, so nothing was started.")
+        if board.quitting:
+            raise BoardError(QUITTING)
+        if pid in board.closing:
+            raise BoardError(CLOSING)
+        board.updates.refuse()
+        check_folder(cur_p)
+
+        has_gemini = any(info["kind"] == "gemini" for info in snap.values())
+        gemini_extra, gemini_skipped = _resolve_launch_gemini_folders(board, cur_p) if has_gemini else ((), 0)
+
+        # Recheck project and every reserved agent after all off-lock waits.
+        cur_p = board.project(pid)
+        if cur_p["path"] != proj_path:
+            raise BoardError("This project's folder changed, so nothing was started.")
+        if board.quitting:
+            raise BoardError(QUITTING)
+        if pid in board.closing:
+            raise BoardError(CLOSING)
+        board.updates.refuse()
+        if (not was_stopped and cur_p["stop"]) or cur_p["stop_epoch"] != was_stop_epoch or bool(cur_p["refresh"]) != was_refresh:
+            raise BoardError(REFRESHING if cur_p["refresh"] else PAUSED)
+        check_folder(cur_p)
+
+        team = board.team(pid)
+        cur_by_id = {a["id"]: a for a in team}
+        eligible = []
+        for aid, before in snap.items():
+            a = cur_by_id.get(aid)
+            if not a or a["seq"] != before["seq"] or a["kind"] != before["kind"] or a["leaving"]:
+                continue
+            f = board.facts(pid, aid)
+            if f["closing"] or f["now"]:
+                continue
+            if f["launched"] != before["launched"] or f["seen"] != before["seen"]:
+                continue
+            if (not before["connected"] and board.connected(pid, aid)) or (not before["hidden"] and board.runs_hidden(pid, aid)):
+                continue
+            lim = board.limit(pid, aid)
+            if lim and not (lim["trying"] and before["trying_limit"]):
+                continue
+            if before["trying_limit"] and not (lim and lim["trying"]):
+                continue
+            if pick_up and a["conversation"] != before["conversation"]:
+                continue
+            eligible.append(a)
+        if not eligible:
+            raise BoardError("Launch was cancelled because the agent state changed.")
+
+        if gemini_skipped and any(a["kind"] == "gemini" for a in eligible):
+            noun = "1 trusted working folder" if gemini_skipped == 1 else "%d trusted working folders" % gemini_skipped
+            verb = "was" if gemini_skipped == 1 else "were"
+            if gemini_skipped == 1:
+                msg = "Skipped %s for Gemini because it is missing, replaced, or unavailable. Review Trusted folders in the project menu." % noun
+            else:
+                msg = "Skipped %s for Gemini because they are missing, replaced, or unavailable. Review Trusted folders in the project menu." % noun
+            board.say(pid, "system", msg)
+            notify("Trusted folder skipped for Gemini", "%s: %s %s unavailable or changed and skipped." % (cur_p["name"], noun, verb), pid)
+
+        for a in eligible:
+            a["own_window"] = int(window)
+            board.run("UPDATE agents SET away=0, own_window=? WHERE seq=?", a["own_window"], a["seq"])
+            resume = board.conversation(a)[0] if pick_up else ""
+            if a["kind"] != "local":
+                near = board.window_of(a)
+                script = write_script(cur_p, a, [o["label"] for o in team if o["id"] != a["id"]], cfg, board.owner(), near, None if near else board.hook_command, resume, extra_dirs=gemini_extra if a["kind"] == "gemini" else ())
+                if near:
+                    open_script(script)
+                elif board.hidden and not os.environ.get("BOARD_NO_TERMINAL"):
+                    threading.Thread(target=start_hidden, args=(board, pid, a["id"], script), daemon=True).start()
+            # only once it has opened, so one that failed can be tried again at once
+            board.facts(pid, a["id"]).update(launched=time.time(), met=True, idle=False, nudges=0, last_call=0.0, failed="", reached=False, tools=0.0, first=a["kind"] == "gemini", again=0.0, blind=False, needs="", resuming=resume, pick_up=pick_up, closing=False, now=False, kept="", kept_at=0.0, window=None, shut="", reopened=0.0)
+            board.forget(pid, a["id"])
+            if not resume:      # it starts another one, so the old one is not offered again
+                board.facts(pid, a["id"])["warned"] = {}
+                board.run("UPDATE agents SET conversation=NULL WHERE seq=?", a["seq"])
+        return len(eligible)
     finally:
+        for key in reserved:
+            if board.launching.get(key) is token:
+                del board.launching[key]
         board.changed()
         board.on_team()
 
@@ -3142,8 +3399,7 @@ def restore(board, pid, agent=None, pick_up=False, seen=None, paused=False):
         write_agents_md(p["path"], p["goal"], board.owner(), board.rules(), board.vault(p))
     except OSError as e:
         raise BoardError("Could not open the project folder %s (%s)." % (p["path"], e.strerror or e))
-    launch(board, p, gone, cfg, pick_up)
-    return len(gone)
+    return launch(board, p, gone, cfg, pick_up)
 
 
 def resume(board, pid, choice=None, seen=None, said=None):
@@ -3305,9 +3561,9 @@ def restore_all(board, pick_up=False, seen=None):
     return {"restored": count, "problems": problems}
 
 
-def write_script(p, a, others, cfg, owner, window, asks=None, resume=""):
+def write_script(p, a, others, cfg, owner, window, asks=None, resume="", extra_dirs=()):
     """The script that runs one agent in the person's own login shell. terminals.py knows its session by this file."""
-    argv, env, files = launch_plan(p, a, others, cfg, owner, asks)
+    argv, env, files = launch_plan(p, a, others, cfg, owner, asks, extra_dirs=extra_dirs)
     line = lambda argv: "  " + " ".join(shlex.quote(x) for x in argv)
     agent, name = a["id"], a["label"]
     folder = DATA / "launch"
@@ -3322,7 +3578,7 @@ def write_script(p, a, others, cfg, owner, window, asks=None, resume=""):
     script += [shell.prepare(), "if ! command -v %s >/dev/null; then" % shlex.quote(cmd)]
     script += ["  echo %s" % shlex.quote("%s could not start: the '%s' command is not installed on this Mac. Install it from %s, then click Reconnect agents in %s." % (name, cmd, install, APP_NAME))] if window else ["  exit 127"]
     script += ["else"] + ["  export %s=%s" % (k, shlex.quote(v)) for k, v in env.items()] + ([
-        line(launch_plan(p, a, others, cfg, owner, asks, resume)[0]), "  code=$?",
+        line(launch_plan(p, a, others, cfg, owner, asks, resume, extra_dirs=extra_dirs)[0]), "  code=$?",
         # Only an error from the tool itself (121 and up mean something else, see grok_agent.py and hidden_ended), and only if the board never heard from it: then the app forgets that conversation and says so.
         "  if (( code > 0 && code < 121 )) && [[ $(/usr/bin/curl -q --noproxy '*' -s -m 20 -X POST -H 'X-Board: 1' -H 'Content-Type: application/json' -d '{}' %s) == *fresh* ]]; then"
         % shlex.quote("http://127.0.0.1:%d/api/hook/not-resumed?project=%d&agent=%s" % (PORT, p["id"], agent)),
@@ -3356,6 +3612,153 @@ def too_wide(folder):
     """Whether this is a disk, the home folder or something above it, which no project may be."""
     home = Path(os.path.realpath(Path.home()))
     return os.path.ismount(os.path.realpath(folder)) or any(same_folder(folder, up) for up in (home, *home.parents))
+
+
+def _is_system_root(folder):
+    """Reject root, system and temp root directories while permitting working subfolders inside them."""
+    real = os.path.realpath(folder)
+    roots = {"/", "/tmp", "/private", "/private/tmp", "/var", "/private/var", "/etc", "/private/etc",
+             "/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/Volumes"}
+    return any(real == os.path.realpath(r) for r in roots) or real == os.path.realpath(tempfile.gettempdir())
+
+
+def _touches_board_data(real):
+    """Never allow RookTurn's own data directory or any ancestor containing it."""
+    data_real = os.path.realpath(str(DATA))
+    return local_agent.inside(real, data_real) or local_agent.inside(data_real, real)
+
+
+def _clean_workspace_path(path):
+    if not isinstance(path, str) or not path or len(path) > 4096:
+        raise BoardError("Choose a valid folder.")
+    for ch in path:
+        code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF or code < 0x20 or code == 0x7F:
+            raise BoardError("Choose a valid folder.")
+    if not os.path.isabs(path):
+        raise BoardError("Choose an absolute folder path.")
+    return path
+
+
+def _inspect_workspace(path, project_path):
+    """Validate and canonicalize one extra working folder outside the board lock."""
+    raw = _clean_workspace_path(path)
+    if not os.path.isdir(raw):
+        raise BoardError("Choose a folder that exists.")
+    real = _clean_workspace_path(os.path.realpath(raw))
+    if not os.path.isdir(real):
+        raise BoardError("Choose a folder that exists.")
+    try:
+        st = os.lstat(real)
+    except OSError:
+        raise BoardError("That folder could not be opened.")
+    if not stat.S_ISDIR(st.st_mode):
+        raise BoardError("Choose a folder that exists.")
+    if too_wide(real) or _is_system_root(real):
+        raise BoardError("Choose a working folder, not your home folder, a system folder, or a whole disk.")
+    if same_folder(real, project_path):
+        raise BoardError("That is already this project's own folder.")
+    if _touches_board_data(real):
+        raise BoardError("That folder belongs to %s and cannot be added." % APP_NAME)
+    try:
+        with os.scandir(real) as it:
+            next(it, None)
+        st2 = os.lstat(real)
+    except OSError:
+        raise BoardError("That folder could not be opened.")
+    if not stat.S_ISDIR(st2.st_mode) or (st2.st_dev, st2.st_ino) != (st.st_dev, st.st_ino) or os.path.realpath(real) != real:
+        raise BoardError("That folder changed while it was being checked. Try again.")
+    return real, st2.st_dev, st2.st_ino
+
+
+def _verify_workspace_row(row, project_path):
+    """Re-verify one saved folder against missing, symlink retargeting, or directory replacement."""
+    path = row["path"]
+    if not isinstance(path, str) or not path or len(path) > 4096 or not os.path.isabs(path):
+        return False
+    if any(0xD800 <= ord(ch) <= 0xDFFF or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path):
+        return False
+    if local_agent.moved(path):
+        return False
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode) or (st.st_dev, st.st_ino) != (row["dev"], row["ino"]):
+        return False
+    if too_wide(path) or _is_system_root(path) or same_folder(path, project_path) or _touches_board_data(path):
+        return False
+    try:
+        with os.scandir(path) as it:
+            next(it, None)
+        st2 = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st2.st_mode) and (st2.st_dev, st2.st_ino) == (row["dev"], row["ino"]) and os.path.realpath(path) == path
+
+
+def _resolve_launch_gemini_folders(board, p):
+    """Verify saved Gemini working folders off the board lock, then recheck current project and grant identity.
+
+    Returns (usable_paths_tuple, skipped_still_current_count). Caller emits any skip warning only if a live Gemini launch proceeds.
+    """
+    if board.db.in_transaction:
+        raise BoardError("Trusted working folders cannot be checked while another board change is in progress.")
+    pid, proj_path = p["id"], p["path"]
+    rows = board.gemini_folder_rows(pid)
+    if not rows:
+        return (), 0
+    done = threading.Event()
+    verified = set()
+    failed = set()
+
+    def check():
+        for row in rows:
+            grant = (row["id"], row["path"], row["dev"], row["ino"])
+            try:
+                ok = _verify_workspace_row(row, proj_path)
+            except Exception:
+                ok = False
+            if ok:
+                verified.add(grant)
+            else:
+                failed.add(grant)
+        done.set()
+        with board.cond:
+            board.cond.notify_all()
+
+    threading.Thread(target=check, daemon=True).start()
+    end = time.monotonic() + WORKSPACE_WAIT
+    while not done.is_set():
+        left = end - time.monotonic()
+        if left <= 0:
+            break
+        board.cond.wait(min(0.2, left))
+
+    cur_p = board.one("SELECT * FROM projects WHERE id=? AND archived=0", pid)
+    if not cur_p or cur_p["path"] != proj_path:
+        raise BoardError("This project is no longer on the board. End your turn; there is nothing left to do here.")
+
+    cur_rows = board.gemini_folder_rows(pid)
+    cur_grants = {(r["id"], r["path"], r["dev"], r["ino"]) for r in cur_rows}
+    snap_grants = {(r["id"], r["path"], r["dev"], r["ino"]) for r in rows}
+
+    if not done.is_set():
+        return (), len(cur_grants & snap_grants)
+
+    usable = []
+    seen_ino = set()
+    skipped = 0
+    for r in cur_rows:
+        grant = (r["id"], r["path"], r["dev"], r["ino"])
+        if grant in verified:
+            ino_key = (r["dev"], r["ino"])
+            if ino_key not in seen_ino and r["path"] not in usable:
+                seen_ino.add(ino_key)
+                usable.append(r["path"])
+        elif grant in failed:
+            skipped += 1
+    return tuple(usable), skipped
 
 
 def check_folder(p):
@@ -3672,6 +4075,7 @@ def remove_project(board, pid, close=False, token=""):
     def archive():
         board.run("UPDATE projects SET archived=1 WHERE id=?", pid)
         board.run("UPDATE agents SET conversation=NULL WHERE project=?", pid)
+        board.memory.bump()
         board.changed()
         board.on_team()
     with board.cond:
@@ -3775,9 +4179,13 @@ class Handler(BaseHTTPRequestHandler):
         self.board.cond.release()
         return True
 
+    @staticmethod
+    def private_memory(path):
+        return path == "/api/setup/memory" or path == "/api/memory" or path.startswith("/api/memory/")
+
     def do_GET(self):
         u = urlparse(self.path)
-        if not self.local():
+        if not self.local() or self.private_memory(u.path):
             return self.send(403, {"error": "Not allowed."})
         if u.path in ("/api/badge", "/api/state", "/api/events") and not self.in_turn():
             return
@@ -3832,7 +4240,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        if not self.local() or not self.headers.get("X-Board"):
+        if not self.local() or not self.headers.get("X-Board") or self.private_memory(u.path):
             return self.send(403, {"error": "Not allowed."})
         if u.path not in ("/api/quit", "/api/end-all") and not self.in_turn():      # those two count also when nobody waits for the answer
             return
@@ -4145,7 +4553,9 @@ class Handler(BaseHTTPRequestHandler):
                 return {"text": b.wait(pid, agent, 20, lambda: not self.hung_up())}
             if tool == "get_reports":
                 return {"text": b.get_reports(pid, agent, 20, lambda: not self.hung_up())}
-            return b.use(tool, pid, agent, a)
+            if tool != "search_memory":
+                return b.use(tool, pid, agent, a)
+        return {"text": b.search_memory(pid, agent, a)}
 
 
 def note_limit(kind, reason, found):
@@ -4227,7 +4637,9 @@ def main():
             return bool(b.one("SELECT 1 x FROM projects p JOIN agents a ON a.project=p.id WHERE p.id=? AND p.archived=0 AND a.id=? AND a.removed IS NULL", pid, agent))
     b.hidden.find_again(wanted)
     try:
-        threading.Thread(target=approvals.Door(DATA / "run" / "answers.sock", window_program(), PORT, b.approvals.answer, b.updates.order).serve, daemon=True).start()
+        door = approvals.Door(DATA / "run" / "answers.sock", window_program(), PORT, b.approvals.answer,
+                              b.updates.order, workspaces=b.workspace_order, memory=b.memory_order)
+        threading.Thread(target=door.serve, daemon=True).start()
     except OSError as e:      # such as a data folder with too long a path: requests show, and are answered in the agents' windows
         print("Approvals cannot be answered in the app: %s" % e, file=sys.stderr)
     if not os.environ.get("BOARD_NO_LOCAL_AGENTS"):

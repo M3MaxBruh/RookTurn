@@ -115,8 +115,58 @@ def describe(d):
 
 # ---------- reading a question from a screen ----------
 MARK = re.compile(r"^([\s│|]*)([❯›>])(\s+)(\S.*?)\s*$")
-HINT = re.compile(r"\b(enter|esc(?! to interrupt)|navigate|confirm|cancel)\b", re.I)      # "esc to interrupt" stands below a message while the agent works
+OPT_NUM = re.compile(r"^(\d+)[.)]\s+(\S.*)$")
+SEND_HINT = re.compile(r"\benter(?: to)? send\b|[↵⏎]\s*send\b", re.I)
+MENU_HINT = re.compile(
+    r"\b(enter(?: to)? (?:confirm|continue|select|submit|choose|review|details)|"
+    r"enter (?:confirm|review|details)|"
+    r"tab to amend|navigate|↑/↓|↓/↑|"
+    r"esc(?: to)? (?:cancel|quit|skip|close|back))\b",
+    re.I,
+)
+STRONG_MENU_HINT = re.compile(
+    r"\b(enter(?: to)? (?:confirm|continue|select|submit|choose|review|details)|"
+    r"enter (?:confirm|review|details)|"
+    r"tab to amend|navigate|↑/↓|↓/↑|"
+    r"esc(?: to)? (?:quit|skip|close|back))\b",
+    re.I,
+)
+STATUS_BAR = re.compile(
+    r"^(?:\?\s*for shortcuts\b|shift\+tab\b|ctrl\+|auto\s*·|.*·\s*gemini\b|.*context left\b|↑|↓)",
+    re.I,
+)
+WORKING_LINE = re.compile(r"\besc to interrupt\b|^[•⏺■⎿✗]", re.I)
+PERM_YES = re.compile(r"^(?:\d+[.)]\s*)?(yes|allow|approve|run|proceed|continue|trust|accept|confirm|wait here)\b", re.I)
+PERM_NO = re.compile(r"^(?:\d+[.)]\s*)?(no|deny|cancel|reject|exit|quit|skip|decline|abort|don['’]t|stop and wait)\b", re.I)
+PERM_ASK = re.compile(r"(\?\s*$|requesting permission\b|needs permission\b|^reason:|allow\b|run this\b|do you want\b|would you like\b|trust\b)", re.I)
+GEMINI_PERM_ASK = re.compile(
+    r"(?:^reason:|requesting permission\b|needs permission\b|run this command\??$|"
+    r"allow (?:creation|editing|modification|deletion|writing|reading|changes|access|execution|running|this (?:command|file|action|tool))\b)",
+    re.I,
+)
+REQUESTING_PERM = re.compile(
+    r"(?:^reason:|^bash command$|\b(?:requesting permission|needs permission|run this command|run command|allow creation|deny creation|allow edit|allow write|"
+    r"would you like to run|do you want to proceed|allow this host|always allow|persist to)\b)",
+    re.I,
+)
+TRUST_ASK = re.compile(
+    r"^(?:trust this (?:folder|directory|workspace)\??|"
+    r"do you trust (?:the (?:contents|files) of )?this (?:folder|directory|workspace)\??|"
+    r"quick safety check:.*\btrust\b.*\??)$",
+    re.I,
+)
+TRUST_YES = re.compile(
+    r"^(?:\d+[.)]\s*)?yes,\s*(?:i trust this (?:folder|directory|workspace)|trust this (?:folder|directory|workspace)|continue|proceed)\.?$",
+    re.I,
+)
+TRUST_NO = re.compile(
+    r"^(?:\d+[.)]\s*)?no,\s*(?:exit|quit|don['’]t trust.*)\.?$",
+    re.I,
+)
 LIMIT = re.compile(r"automatically (?:block|deny|reject|cancel)\b.*?\bin (\d+):(\d\d)", re.I)
+DECLINED_LINE = re.compile(r"^\s*⎿\s+User (?:declined|cancelled|canceled|rejected)\b", re.I)
+INTERRUPTED_LINE = re.compile(r"^\s*⎿\s+Interrupted\s*[·•\-—]\s*What should\b.*\bdo instead\?\s*$", re.I)
+EMPTY_PROMPT = re.compile(r"^\s*[>❯›]\s*(?:Type your message.*)?$", re.I)
 
 
 def squeeze(text):
@@ -130,11 +180,14 @@ def ruled(line, what="─"):
 
 class Menu:
     """A choice between lines, one of them marked: how all three tools ask."""
-    def __init__(self, above, options, chosen, line):
+    def __init__(self, above, options, chosen, line, numbered=False, strong_hint=False):
         self.above, self.options, self.chosen, self.line = above, options, chosen, line      # line: the marked one as it is on the screen
+        self.numbered, self.strong_hint = numbered, strong_hint
         self.at = time.time()      # a countdown counts from when it was read
         self.ask = next((x.strip() for x in reversed(above) if x.strip()), "")
-        self.id = (self.ask if not LIMIT.search(self.ask) else "", tuple(options))
+        body = [x.strip(" │|") for x in above if x.strip(" │|") and not ruled(x, "─╌") and not LIMIT.search(x)][-20:]
+        self.body_hash = hashlib.sha256(squeeze("".join(body)).encode()).hexdigest()[:16]
+        self.id = (self.ask if not LIMIT.search(self.ask) else "", tuple(options), self.body_hash)
         self.text = squeeze("".join(above))
 
     def option(self, word):
@@ -143,16 +196,232 @@ class Menu:
         return found[0] if len(found) == 1 else None
 
 
+def _trust_places(above, folder):
+    """Folder paths appearing as the explicit subject of a folder-trust dialog (never inside commands or subpaths)."""
+    raw_lines = [x.strip(" │|") for x in above if x.strip(" │|") and not ruled(x, "─╌")]
+    found = []
+    for target in dict.fromkeys((folder, os.path.realpath(folder))):
+        sq = squeeze(target)
+        if not sq:
+            continue
+        for i, line in enumerate(raw_lines):
+            cleaned = re.sub(r"^(?:you are in|folder:|directory:|workspace:)\s+", "", line, flags=re.I)
+            if any(squeeze(cleaned + "".join(raw_lines[i + 1:i + k])) == sq for k in range(1, min(5, len(raw_lines) - i + 1))):
+                found.append(target)
+                break
+    return found
+
+
+def _is_folder_trust(m, folder):
+    """True only for an explicit, known folder-trust prompt for this project folder (never commands or file edits)."""
+    if not isinstance(m, Menu) or not m.strong_hint:
+        return []
+    yes, no = m.option("yes"), m.option("no")
+    if yes is None or no is None or len(m.options) > 3:
+        return []
+    if not (TRUST_YES.match(m.options[yes]) and TRUST_NO.match(m.options[no])):
+        return []
+    raw_above = [x.strip(" │|") for x in m.above if x.strip(" │|") and not ruled(x, "─╌")]
+    if any(REQUESTING_PERM.search(x) for x in raw_above) or any(REQUESTING_PERM.search(x) for x in m.options):
+        return []
+    places = _trust_places(m.above, folder)
+    if not places:
+        return []
+    if not any(TRUST_ASK.match(x) for x in raw_above):
+        return []
+    return places
+
+
+def _is_gemini_permission(m):
+    """True for a genuine Gemini command or file permission menu (not an ambiguous generic menu)."""
+    if not isinstance(m, Menu) or not m.numbered:
+        return False
+    has_perm_pair = any(PERM_YES.match(x) for x in m.options) and any(PERM_NO.match(x) for x in m.options)
+    if not has_perm_pair:
+        return False
+    above_tail = [x.strip(" │|") for x in m.above if x.strip(" │|") and not ruled(x, "─╌")][-6:]
+    return any(GEMINI_PERM_ASK.search(x) for x in above_tail)
+
+
+class Interrupted:
+    """Gemini stopped after the owner declined a tool call and waits at its idle prompt for the next instruction."""
+    def __init__(self, key_id):
+        self.id = key_id
+        self.above, self.options, self.chosen, self.line, self.ask, self.text = (), (), 0, "", "", ""
+        self.at = time.time()
+
+
+def _footer_info(lines_after):
+    """Inspect lines below a candidate menu: (is_live_at_bottom, has_menu_hint, has_strong_hint)."""
+    non_empty = []
+    for raw in lines_after:
+        s = raw.strip(" │|")
+        if not s or ruled(raw, "─╌╰╯╭╮"):
+            continue
+        if SEND_HINT.search(s) or WORKING_LINE.search(s) or MARK.match(raw):
+            return False, False, False
+        non_empty.append(s)
+    if len(non_empty) > 4:
+        return False, False, False
+    has_hint = False
+    has_strong = False
+    for s in non_empty:
+        if MENU_HINT.search(s):
+            has_hint = True
+            if STRONG_MENU_HINT.search(s):
+                has_strong = True
+        elif STATUS_BAR.match(s):
+            continue
+        else:
+            return False, False, False
+    return True, has_hint, has_strong
+
+
+def _above_block(lines, first_opt):
+    above = []
+    for x in reversed(lines[max(0, first_opt - 45):first_opt]):
+        if ruled(x):
+            break
+        above.insert(0, x)
+    return above
+
+
+def _parse_numbered(lines, at, m, left, num_m):
+    """Parse consecutive numbered options (1., 2., ...) around line at, supporting column-zero wrapped continuations."""
+    at_num = int(num_m[1])
+
+    def at_opt(i):
+        if not (0 <= i < len(lines)):
+            return None
+        x = lines[i]
+        if i == at:
+            return at_num, m[4]
+        if x[:left].strip(" │|") != "" or ruled(x, "─╌"):
+            return None
+        rest = x[left:].rstrip()
+        nm = OPT_NUM.match(rest)
+        return (int(nm[1]), rest) if nm else None
+
+    opt_starts = [(at, at_num, m[4])]
+    want, cur = at_num - 1, at - 1
+    while want >= 1 and cur >= 0:
+        found, blanks = None, 0
+        for j in range(cur, max(-1, cur - 20), -1):
+            raw = lines[j]
+            s = raw.strip(" │|")
+            if ruled(raw, "─╌") or (j != at and MARK.match(raw)):
+                break
+            if not s:
+                blanks += 1
+                if blanks > 1:
+                    break
+                continue
+            got = at_opt(j)
+            if got:
+                if got[0] == want:
+                    found = (j, got[0], got[1])
+                break
+        if not found:
+            break
+        opt_starts.insert(0, found)
+        cur = found[0] - 1
+        want -= 1
+
+    want, cur = at_num + 1, at + 1
+    while cur < len(lines):
+        found, blanks = None, 0
+        for j in range(cur, min(len(lines), cur + 20)):
+            raw = lines[j]
+            s = raw.strip(" │|")
+            if ruled(raw, "─╌") or MARK.match(raw):
+                break
+            if not s:
+                blanks += 1
+                if blanks > 1:
+                    break
+                continue
+            got = at_opt(j)
+            if got:
+                if got[0] == want:
+                    found = (j, got[0], got[1])
+                break
+        if not found:
+            break
+        opt_starts.append(found)
+        cur = found[0] + 1
+        want += 1
+
+    if len(opt_starts) < 2 or opt_starts[0][1] != 1:
+        return None
+
+    last = opt_starts[-1][0]
+    had_col0_wrap = any(
+        any(lines[k].strip(" │|") and lines[k][:left].strip(" │|") != "" for k in range(opt_starts[p][0] + 1, opt_starts[p + 1][0]))
+        for p in range(len(opt_starts) - 1)
+    )
+    j = last + 1
+    while j < len(lines) and j <= opt_starts[-1][0] + 6:
+        raw = lines[j]
+        s = raw.strip(" │|")
+        if not s or ruled(raw, "─╌╰╯╭╮") or MARK.match(raw) or SEND_HINT.search(s) or WORKING_LINE.search(s) or MENU_HINT.search(s) or STATUS_BAR.match(s):
+            break
+        if raw[:left].strip(" │|") == "" and raw[left:].startswith(" "):
+            last = j
+            j += 1
+            continue
+        if had_col0_wrap and _footer_info(lines[j + 1:])[0]:
+            last = j
+            j += 1
+            continue
+        break
+
+    live, has_hint, has_strong = _footer_info(lines[last + 1:])
+    if not live:
+        return None
+
+    options = []
+    for idx, (start_i, _, first_text) in enumerate(opt_starts):
+        end_i = opt_starts[idx + 1][0] if idx + 1 < len(opt_starts) else last + 1
+        parts = [first_text]
+        for k in range(start_i + 1, end_i):
+            seg = lines[k].strip(" │|")
+            if seg:
+                parts.append(seg)
+        options.append((start_i, " ".join(parts)))
+
+    above = _above_block(lines, options[0][0])
+    above_tail = [x.strip(" │|") for x in above if x.strip(" │|") and not ruled(x, "─╌")][-4:]
+    has_perm_pair = any(PERM_YES.match(x) for _, x in options) and any(PERM_NO.match(x) for _, x in options)
+    has_ask = any(PERM_ASK.search(x) for x in above_tail)
+    if not (has_strong or (has_hint and (has_perm_pair or has_ask)) or (not has_hint and has_perm_pair and has_ask)):
+        return None
+    chosen = next(i for i, (row_i, _) in enumerate(options) if row_i == at)
+    return Menu(above, [x for _, x in options], chosen, lines[at].strip(" │|"), numbered=True, strong_hint=has_strong)
+
+
 def menu(lines):
-    """The question on this screen, or None. The box for typing has the same mark, but no second line and no word about keys."""
+    """The live question at the bottom of this screen, or None. Input boxes and quoted transcript menus never count."""
     for at in range(len(lines) - 1, -1, -1):
         m = MARK.match(lines[at])
         if not m:
             continue
         left = len(m[1]) + len(m[2]) + len(m[3])      # where the text of every option begins
+        num_m = OPT_NUM.match(m[4])
+        if num_m:
+            parsed = _parse_numbered(lines, at, m, left, num_m)
+            if parsed:
+                return parsed
+            continue
+
         def text(i):
             x = lines[i] if 0 <= i < len(lines) else ""
-            return x[left:].rstrip() if x[:left].strip(" │|") == "" and x[left:].strip() and not ruled(x, "─╌") else None
+            if x[:left].strip(" │|") != "" or not x[left:].strip() or ruled(x, "─╌"):
+                return None
+            s = x.strip(" │|")
+            if i != at and (SEND_HINT.search(s) or MENU_HINT.search(s) or STATUS_BAR.match(s) or WORKING_LINE.search(s) or MARK.match(x)):
+                return None
+            return x[left:].rstrip()
+
         first, last = at, at
         while text(first - 1):
             first -= 1
@@ -160,17 +429,78 @@ def menu(lines):
             last += 1
         rows = [m[4] if i == at else text(i) for i in range(first, last + 1)]
         options = [(i, x) for i, x in enumerate(rows, first) if not x.startswith(" ")]      # further in: the rest of the option above it
-        if any(re.match(r"\d+[.)]", x) for _, x in options):
-            options = [(i, x) for i, x in options if re.match(r"\d+[.)]", x)]
-        if len(options) < 2 or not HINT.search(" ".join(x for x in lines[last + 1:last + 5])) or not any(i == at for i, _ in options):
+        if any(OPT_NUM.match(x) for _, x in options):
             continue
-        above = []
-        for x in reversed(lines[max(0, options[0][0] - 45):options[0][0]]):
-            if ruled(x):
-                break
-            above.insert(0, x)
-        return Menu(above, [x for _, x in options], [i for i, _ in options].index(at), lines[at].strip(" │|"))
+        if len(options) < 2 or not any(i == at for i, _ in options):
+            continue
+        live, has_hint, has_strong = _footer_info(lines[last + 1:])
+        if not (live and has_hint):
+            continue
+        above = _above_block(lines, options[0][0])
+        above_tail = [x.strip(" │|") for x in above if x.strip(" │|") and not ruled(x, "─╌")][-4:]
+        all_start_cap = all(x[:1].isupper() or x[:1] == "[" for _, x in options)
+        is_hook_rows = all(ROWS.match(x) for _, x in options)
+        is_limit_menu = any(re.search("wait for limit to reset|wait here, then continue", x, re.I) for _, x in options)
+        has_perm_pair = any(PERM_YES.match(x) for _, x in options) and any(PERM_NO.match(x) for _, x in options)
+        has_ask = any(PERM_ASK.search(x) for x in above_tail)
+        if not (all_start_cap and (is_hook_rows or is_limit_menu or (has_perm_pair and (has_strong or has_ask)) or (has_strong and has_ask and all(len(x) <= 80 for _, x in options)))):
+            continue
+        return Menu(above, [x for _, x in options], [i for i, _ in options].index(at), lines[at].strip(" │|"), numbered=False, strong_hint=has_strong)
     return None
+
+
+def interrupted(lines):
+    """Live Gemini post-denial interruption waiting at its idle prompt for the next instruction, or None."""
+    i = len(lines) - 1
+    saw_chrome = False
+    saw_empty_prompt = False
+    chrome_lines = 0
+    while i >= 0:
+        raw = lines[i]
+        s = raw.strip(" │|")
+        if not s:
+            i -= 1
+            continue
+        if WORKING_LINE.search(s) and not INTERRUPTED_LINE.match(raw) and not DECLINED_LINE.match(raw):
+            return None
+        if ruled(raw, "─╌"):
+            saw_chrome = True
+            chrome_lines += 1
+            i -= 1
+            continue
+        if STATUS_BAR.match(s) and chrome_lines < 6:
+            saw_chrome = True
+            chrome_lines += 1
+            i -= 1
+            continue
+        if not saw_empty_prompt and EMPTY_PROMPT.match(raw) and chrome_lines < 6:
+            saw_empty_prompt = True
+            saw_chrome = True
+            chrome_lines += 1
+            i -= 1
+            continue
+        break
+    if not saw_chrome or i < 1 or not INTERRUPTED_LINE.match(lines[i]):
+        return None
+    above = []
+    found_declined = False
+    for j in range(i - 1, max(-1, i - 6), -1):
+        s = lines[j].strip(" │|")
+        if not s:
+            if found_declined:
+                break
+            continue
+        if ruled(lines[j], "─╌"):
+            break
+        above.insert(0, s)
+        if DECLINED_LINE.match(lines[j]):
+            found_declined = True
+        elif found_declined:
+            break
+    if not found_declined:
+        return None
+    key_hash = hashlib.sha256(squeeze("".join(above + [lines[i].strip()])).encode()).hexdigest()[:16]
+    return ("interrupted", key_hash)
 
 
 HEADS = re.compile(r"hooks need review$|lifecycle hooks from\b", re.I)      # the first page on which Codex has its hooks reviewed, and the list
@@ -322,6 +652,12 @@ class Approvals:
         self.tries.pop((pid, agent), None)
         for r in self.of(pid, agent, "notice"):
             self.settle(pid, r)
+        for r in self.of(pid, agent, "screen"):
+            if isinstance(r.id, tuple) and r.id[:1] == ("interrupted",):
+                self.settle(pid, r, "window")
+        had_screen = self.screens.get((pid, agent))
+        if had_screen and isinstance(had_screen[0], Interrupted):
+            had_screen[0] = None
         for r in self.of(pid, agent, "hook") if d else ():
             if r.given == (d.get("tool_name"), d.get("tool_input")):
                 self.settle(pid, r, "window")
@@ -352,6 +688,10 @@ class Approvals:
                     self.hits[(pid, agent)] = [hit, time.time()]
             if agent in self.board.ids(pid) and self.board.member(pid, agent)["kind"] == "grok":      # it asks through grok_agent.py. A menu on its screen is only something it wrote
                 m, page = None, False
+            elif m is None and agent in self.board.ids(pid) and self.board.member(pid, agent)["kind"] == "gemini":
+                halt = interrupted(lines)
+                if halt:
+                    m = Interrupted(halt)
             had = self.screens.get((pid, agent))
             if had and m and had[0] and had[0].id == m.id:
                 had[0] = m
@@ -460,7 +800,9 @@ class Approvals:
         if m and not had:
             what = self.sort(pid, agent, m, reached)
             link = b.hidden.link(pid, agent)
-            if now - since >= (0.5 if what["kind"] != "other" else STEADY) and not (what["kind"] == "other" and link and link.shown):      # whoever has the window open sees it there
+            kind = b.member(pid, agent)["kind"]
+            always_alert = kind == "gemini" and (isinstance(m, Interrupted) or _is_gemini_permission(m))
+            if now - since >= (0.5 if what["kind"] != "other" else STEADY) and not (what["kind"] == "other" and not always_alert and link and link.shown):      # whoever has the window open sees ambiguous notices there; genuine Gemini prompts still alert once
                 for r in slow + self.of(pid, agent, "notice"):
                     self.settle(pid, r)
                 places = what.pop("places", ())
@@ -473,10 +815,17 @@ class Approvals:
 
     def sort(self, pid, agent, m, reached):
         """What this question is about."""
+        if isinstance(m, Interrupted):
+            return {
+                "kind": "other",
+                "title": "Stopped after a declined action",
+                "text": "Gemini stopped after you declined a tool call and is waiting for your next instruction.\nClick Show and tell it what to do instead.",
+                "why": "Click Show and tell it what to do instead.",
+            }
         folder = self.board.project(pid)["path"]
-        places = [x for x in {folder, os.path.realpath(folder)} if squeeze(x) in m.text]
-        # Only before it is on the board. Later the agent itself could have written this on its screen.
-        if not reached and places and m.option("yes") is not None and m.option("no") is not None and "trust" in (m.text + m.options[m.option("yes")]).lower():
+        # Only before it is on the board, and only for explicit known folder-trust wording and choices.
+        places = _is_folder_trust(m, folder) if not reached else []
+        if places:
             text, odd = plain(folder, True)
             return {"kind": "trust", "title": "Trust this folder?", "text": text, "odd": odd, "places": places[:1]}
         last = next(iter(self.settled[pid]), None)
@@ -634,15 +983,27 @@ def peer(conn):
     return n[5], n[7], os.fsdecode(path.value)
 
 
+MEMORY_REPLY_LIMIT = 4 * 1024 * 1024
+
+
+def distinct_keys(pairs):
+    """A repeated field must not change which order the window sent."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Repeated field.")
+    return result
+
+
 class Door:
-    """Takes answers, and the orders of an update, from one program only: the app's own window.
+    """Takes answers, updates, workspace and memory requests from the app's own window.
 
     macOS says which program is at the other end. It is asked again after the answer, so that nobody can connect, answer and
     then turn into the app. The window is told the port, and answers only if that is where its page came from, so that it
     cannot be pointed at a page of someone else's.
     """
-    def __init__(self, path, program, port, answer, update=None):
-        self.path, self.program, self.port, self.answer, self.update = str(path), program, port, answer, update
+    def __init__(self, path, program, port, answer, update=None, workspaces=None, memory=None):
+        self.path, self.program, self.port, self.answer, self.update, self.workspaces = str(path), program, port, answer, update, workspaces
+        self.memory = memory
         os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
         os.chmod(os.path.dirname(self.path), 0o700)
         if os.path.exists(self.path):
@@ -666,6 +1027,24 @@ class Door:
         except OSError:
             return False
 
+    def memory_reply(self, d):
+        """One private request, one bounded UTF-8 reply. Never send exception details."""
+        request = d["memory"]
+        if (not callable(self.memory) or set(d) != {"once", "memory"} or not isinstance(request, dict)
+                or set(request) != {"action", "data"} or not isinstance(request["data"], dict)
+                or request["action"] not in ("list", "add", "edit", "share", "forget", "setup")):
+            return b'{"ok":false,"error":"Not allowed."}\n'
+        try:
+            result = self.memory(request)
+            if isinstance(result, dict):
+                line = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode() + b"\n"
+                if len(line) <= MEMORY_REPLY_LIMIT:
+                    return line
+                return b'{"ok":false,"error":"That memory reply is too large. Try a narrower search."}\n'
+        except Exception:
+            pass
+        return b'{"ok":false,"error":"The board could not complete that memory request."}\n'
+
     def one(self, c):
         try:
             with c:
@@ -680,13 +1059,24 @@ class Door:
                     if not more:
                         return
                     got += more
-                d = json.loads(got)
-                if d.get("once") != once or peer(c) != who:
+                d = json.loads(got, object_pairs_hook=distinct_keys)
+                if not isinstance(d, dict) or d.get("once") != once or peer(c) != who:
                     return
-                if self.update and "update" in d:      # an update of the app, see updates.py
+                if "memory" in d:
+                    return c.sendall(self.memory_reply(d))
+                has_workspace = "workspace" in d
+                has_update = "update" in d
+                has_approval = any(k in d for k in ("num", "answer", "mark"))
+                if has_workspace:
+                    if not callable(self.workspaces) or has_update or has_approval:
+                        return c.sendall(json.dumps({"ok": False, "error": "Not allowed."}).encode() + b"\n")
+                    return c.sendall(json.dumps(self.workspaces(d)).encode() + b"\n")
+                if has_update:      # an update of the app, see updates.py
+                    if not callable(self.update) or has_approval:
+                        return c.sendall(json.dumps({"ok": False, "error": "Not allowed."}).encode() + b"\n")
                     return c.sendall(json.dumps(self.update(d)).encode() + b"\n")
                 pid, num = int(d["project"]), int(d["num"])
                 ok, error = self.answer(pid, num, d.get("answer"), d.get("mark"))
                 c.sendall(json.dumps({"project": pid, "num": num, "ok": ok, "error": error}).encode() + b"\n")
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             pass

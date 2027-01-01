@@ -52,7 +52,7 @@ class Phases:
     """Everything here runs under the board's lock."""
 
     def __init__(self, board, error, fits):
-        self.b, self.error, self.fits, self.gone_since = board, error, fits, {}
+        self.b, self.error, self.fits, self.gone_since, self.owner_told = board, error, fits, {}, {}
 
     def on(self, pid):
         """The phase that is running, or None."""
@@ -98,16 +98,46 @@ class Phases:
         return ["%s%d" % (letter, x["num"]) for letter, table, end in (("D", "decisions", "answered"), ("Y", "errands", "finished")) for tid in ids
                 for x in self.b.q("SELECT num FROM %s WHERE todo=? AND %s IS NULL ORDER BY num" % (table, end), tid)]
 
+    def owner_holds(self, pid, cards):
+        """(card, request) pairs for active phase workers currently waiting on the owner."""
+        active = some(cards, "running", "queued")
+        out = []
+        for agent in dict.fromkeys(c["agent"] for c in active):
+            reqs = self.b.approvals.of(pid, agent)
+            if not reqs:
+                continue
+            mine = [c for c in active if c["agent"] == agent]
+            card = next((c for c in mine if c["state"] == "running"), mine[0])
+            for r in reqs:
+                out.append((card, r))
+        return out
+
+    def hold_summary(self, pid, c, r):
+        """Safe director-facing summary of an owner-attention hold. Never exposes commands or screen text."""
+        if r.kind == "trust":
+            what = "needs the owner to decide whether to trust the project folder"
+        elif r.kind == "setup":
+            what = "needs the owner to finish setup in its window"
+        elif r.why:
+            what = "needs the owner in its window"
+        else:
+            what = "needs the owner's approval"
+        return "#%d %s (%s) · %s · %s." % (c["num"], self.b.name(pid, c["agent"]), c["agent"], c["title"], what)
+
     # ---------- who is woken ----------
     def wakes(self, p, batch, agent):
-        """A worker for its next card. The director once all cards are in, once for each stuck one, and for what the owner answered it."""
+        """A worker for its next card. The director once all cards are in, once for each stuck one, once per worker owner hold, and for what the owner answered it."""
+        if p["stop"]:
+            return None
         cards, f = self.cards(batch), self.b.facts(p["id"], agent)
         if p["turn"] != agent:
             return "card" if self.next(cards, agent) else None
         if f["gave_up"]:
             return None
         new = [c for c in some(cards, "stuck") if (c["id"], c["attempt"], c["stuck"]) not in f["stuck_told"]]
-        return "turn" if self.reviewing(cards) or new or any(not r[5] for r in self.b.pending(p["id"], agent)) else None
+        told = self.owner_told.get((p["id"], batch["id"], agent), ())
+        holds = [(c, r) for c, r in self.owner_holds(p["id"], cards) if (r.num, c["id"], c["attempt"]) not in told]
+        return "turn" if self.reviewing(cards) or new or holds or any(not r[5] for r in self.b.pending(p["id"], agent)) else None
 
     def came_back(self, pid, agent):
         """A card is about to be given to this worker. One that only listens again each time would go round in circles."""
@@ -153,6 +183,10 @@ class Phases:
         pid, n, stuck, named = p["id"], batch["num"], some(cards, "stuck"), lambda c: "#%d %s · %s · " % (c["num"], self.b.name(p["id"], c["agent"]), c["title"])
         lost = [named(c) + "Stuck: " + c["stuck"] for c in stuck]
         self.b.facts(pid, agent)["stuck_told"].update((c["id"], c["attempt"], c["stuck"]) for c in stuck)
+        holds = self.owner_holds(pid, cards)
+        if holds:
+            self.owner_told.setdefault((pid, batch["id"], agent), set()).update((r.num, c["id"], c["attempt"]) for c, r in holds)
+        hold_lines = [self.hold_summary(pid, c, r) for c, r in holds]
         if self.reviewing(cards):
             under, outside, incomplete = self.compare(p, batch, cards)
             out = ["Phase %d · %s Check each yourself." % (n, "Every card is in or stuck." if stuck else "All %d cards are in." % len(cards))]
@@ -167,8 +201,16 @@ class Phases:
             return "\n".join(out + ["File changes do not identify the writer.", "Use check_cards. Accept with what you checked, return with what to fix, or drop with a reason. status with show [\"#%d\"] has the whole card." % some(cards, "submitted")[0]["num"]])
         wait, busy = self.waits_for(cards), some(cards, *BUSY)
         if stuck:
-            return "\n".join(["Phase %d · %s stuck.%s" % (n, numbers(stuck) + (" is" if len(stuck) == 1 else " are"), " The others go on." if busy else "")] + lost + [
+            extra = (["Waiting for the owner:"] + hold_lines + ["Only the owner can answer those; do not decide for them."]) if hold_lines else []
+            return "\n".join(["Phase %d · %s stuck.%s" % (n, numbers(stuck) + (" is" if len(stuck) == 1 else " are"), " The others go on." if busy else "")] + lost + extra + [
                 "Use check_cards to return it, to the same member or another one, with other files if needed, or drop it with a reason. If it can only wait, call wait."])
+        if hold_lines:
+            return "\n".join(
+                ["Phase %d is running: %d of %d cards are in.%s Needs the owner's attention:" % (
+                    n, len(cards) - len(busy), len(cards), " It waits for the owner to answer %s." % ", ".join(wait) if wait else "")]
+                + hold_lines
+                + ["Only the owner can answer or approve this in RookTurn. Do not decide for them. Call wait to keep listening until the phase finishes or another card needs you."]
+            )
         return "Phase %d is running: %d of %d cards are in.%s Call wait. You are woken when all are in, when one is stuck, and when the owner writes." % (
             n, len(cards) - len(busy), len(cards), " It waits for the owner to answer %s." % ", ".join(wait) if wait else "")
 
@@ -415,6 +457,8 @@ class Phases:
 
     def close(self, batch):
         self.b.run("UPDATE batches SET finished=?, before=NULL WHERE id=?", time.time(), batch["id"])
+        for key in [k for k in self.owner_told if k[1] == batch["id"]]:
+            del self.owner_told[key]
 
     # ---------- a worker's card ----------
     def begin(self, pid, agent, batch, num):

@@ -7,11 +7,19 @@ Thank you for helping. Small, focused changes are the easiest to review. For a b
 You need a Mac with Apple's command line tools and Python 3.9 or later. There is nothing else to install.
 
 ```sh
-./build.sh                      # builds dist/RookTurn.app
+./build.sh                      # builds dist/RookTurn.app offline (built-in search only)
 tools/test.sh                   # runs every test, usually in under a minute
 tools/test.sh test_show         # only the tests with this in their name
 TEST_TIMES=1 tools/test.sh      # also shows each one as it ends, and how long it took
 ```
+
+Ordinary builds stay offline and need no Kiroku archives. To opt in locally to the pinned Kiroku v1.4.13 light helper, place both macOS archives listed in `tools/kiroku.py` in a private folder outside the repository and run:
+
+```sh
+ROOKTURN_KIROKU_ARCHIVES="/absolute/path/to/folder" ./build.sh
+```
+
+For `tools/release.py`, staging both archives in `Kiroku VERSION` inside the release folder opts that single version in. Never commit Kiroku archives or binaries to Git, and do not add implicit downloads to builds. `tools/kiroku-license.txt` holds Kiroku's MIT notice. Because the prebuilt light binary statically links third-party dependencies, audit and include all third-party dependency license notices before redistributing any build that bundles Kiroku.
 
 Always run tests through `tools/test.sh`. Each test gets its own port and data folder. The tests use stand-ins for the agents and the models, so they need no account and spend nothing. They never use your real board.
 
@@ -39,7 +47,11 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 | `src/index.html` | the whole interface, in one file |
 | `src/Dashboard.swift` | the Mac window |
 | `src/hidden.py`, `src/keeper.py`, `src/screen.py` | agents without windows |
-| `src/approvals.py`, `src/permission_hook.py` | approvals |
+| `src/approvals.py`, `src/permission_hook.py` | approvals, screen prompt/interruption detection, and the private Mac window socket (`Door`) for approvals, updates, memory and Gemini working folders |
+| `src/memory.py`, `src/memory_text.py`, `src/kiroku_search.py` | project and global memory store, text validation, built-in search and optional sandboxed Kiroku ranking |
+| `src/phases.py`, `src/changes.py`, `src/claims.py` | parallel phases, file claims and review comparison |
+| `src/vault.py` | optional per-project Markdown vault |
+| `tools/kiroku.py`, `tools/kiroku-license.txt` | opt-in offline verification and packaging of the pinned Kiroku light helper |
 | `src/terminals.py` | finding and ending exactly the right processes |
 | `src/connections.py`, `src/local_agent.py`, `src/web.py` | local models and per-project internet access |
 | `src/accounts.py`, `src/catalog.py` | sign-in checks, and the models and effort levels to choose from |
@@ -54,7 +66,7 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 
 - Python's standard library only, and no packages for the page.
 - Write for people. Say what happened and what to do next, in plain words.
-- An agent must never be able to approve its own request. No answer means no.
+- An agent must never be able to approve its own request. No answer means no. Owner memory actions, approvals, updates and Gemini working-folder changes belong on the authenticated Mac window connection (`Door`), never on HTTP routes or agent tools.
 - Never put a key in a command, a log, an error, the page or the database. Tests use made-up keys.
 - Do not edit anyone's own Claude, Codex, Gemini or Grok settings.
 - End only programs that the app itself started, and check that it is really them.

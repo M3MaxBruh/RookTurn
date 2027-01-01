@@ -2,6 +2,7 @@
 # Builds the Mac app in dist/. Needs Apple's command line tools: xcode-select --install
 # With --number it only says which build number the app would get.
 # With --release it is for both processor types and says that it may be replaced by an update. Only tools/release.py uses that.
+# Optional: set ROOKTURN_KIROKU_ARCHIVES to the local folder of both light archives (tools/kiroku.py).
 set -e
 cd "${0:A:h}"
 about() { /usr/bin/plutil -extract "$1" raw src/app.json }
@@ -15,7 +16,10 @@ if [[ -e .git && "$(git rev-parse --is-shallow-repository 2>/dev/null)" == false
 RELEASE=false; KINDS=($(uname -m)); [[ $1 == --release ]] && { RELEASE=true; KINDS=(arm64 x86_64) }
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist/.build
 sed -e "s|{{name}}|$NAME|g" -e "s|{{id}}|$ID|g" -e "s|{{version}}|$(about version)|g" -e "s|{{build}}|$BUILD|g" src/Info.plist > "$APP/Contents/Info.plist"
-cp src/{app.json,server.py,board_mcp.py,accounts.py,approvals.py,catalog.py,changes.py,claims.py,connections.py,grok_agent.py,hidden.py,keeper.py,limits.py,local_agent.py,local_server.py,openrouter.py,permission_hook.py,phases.py,screen.py,shell.py,terminals.py,updates.py,usage.py,vault.py,web.py,codex_notify.py,index.html,AGENTS.template.md,start.sh} "$APP/Contents/Resources/"
+cp src/{app.json,server.py,board_mcp.py,accounts.py,approvals.py,catalog.py,changes.py,claims.py,connections.py,grok_agent.py,hidden.py,keeper.py,kiroku_search.py,limits.py,local_agent.py,local_server.py,memory.py,memory_text.py,openrouter.py,permission_hook.py,phases.py,screen.py,shell.py,terminals.py,updates.py,usage.py,vault.py,web.py,codex_notify.py,index.html,AGENTS.template.md,start.sh} "$APP/Contents/Resources/"
+if (( ${+ROOKTURN_KIROKU_ARCHIVES} )); then
+  /usr/bin/python3 -I -B tools/kiroku.py "$ROOKTURN_KIROKU_ARCHIVES" "$APP/Contents"
+fi
 /usr/bin/plutil -replace build -integer $BUILD -r "$APP/Contents/Resources/app.json"
 $RELEASE && /usr/bin/plutil -replace release -bool true -r "$APP/Contents/Resources/app.json"
 [[ -f src/icon.icns ]] && cp src/icon.icns "$APP/Contents/Resources/"
@@ -28,6 +32,6 @@ for f in $made; do [[ -f $f ]] || { echo "The window could not be built."; exit 
 /usr/bin/lipo -create $made -output "$APP/Contents/MacOS/$NAME"
 # The hardened runtime keeps other programs' code out of the window, which is the only one that may answer approvals.
 /usr/bin/codesign --force --sign - --identifier "$ID" --options runtime --entitlements src/app.entitlements "$APP"
-/usr/bin/codesign --verify --strict "$APP" && /usr/bin/codesign -d --verbose=2 "$APP" 2>&1 | grep -q 'flags=.*runtime' || { echo "The app was not signed as it should be."; exit 1 }
+/usr/bin/codesign --verify --strict --deep --all-architectures "$APP" && /usr/bin/codesign -d --verbose=2 "$APP" 2>&1 | grep -q 'flags=.*runtime' || { echo "The app was not signed as it should be."; exit 1 }
 rm -rf dist/.build
 echo "Built $APP, version $(about version), build $BUILD. Open it from there, or drag it to Applications."

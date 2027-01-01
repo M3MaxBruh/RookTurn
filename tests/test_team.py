@@ -346,6 +346,30 @@ class Team(B.Flow):
         same(sample["openrouter"], real["openrouter"], "openrouter"); same(real["openrouter"], sample["openrouter"], "the sample of openrouter")
         self.assertEqual(set(w["agents"]["claude"]["can"]), set(g["agents"]["claude"]["can"]))
 
+    def test_gemini_working_folders_scope_and_http_denial(self):
+        f = Path(self.tmp) / "home/.local/bin/agy"; f.write_text("#!/bin/sh\n[ $1 = models ] && echo 'gemini-helium-high  Gemini Helium (High)'\nexit 0\n"); f.chmod(0o755); self.srv.kill(); self.srv.wait(); self.boot()
+        for _ in range(200):
+            if "gemini-helium" in json.dumps(B.everything()["catalog"][2]): break
+            time.sleep(0.1)
+        folder = Path(self.tmp) / "gem-team"; extra = Path(self.tmp) / "Extra Folder"; folder.mkdir(); extra.mkdir()
+        g = {"kind": "gemini", "model": "gemini-helium", "effort": "high"}
+        self.pid = post("/api/projects", path=str(folder), goal="", agents=[g, {"kind": "claude"}], gemini_folders=[str(extra)])["id"]
+        self.assertNotIn("gemini_folders", state())
+        self.assertIn("error", post("/api/act/workspace", project=self.pid, workspace="add", path=str(extra)))
+        self.assertIn("Unknown board tool", post("/api/agent/workspace", project=self.pid, agent="gemini", args={"path": str(extra)})["error"])
+        # Persist a validated trusted folder and verify only Gemini gets it on next launch, keeping model and board args intact.
+        real_extra = os.path.realpath(str(extra)); st = os.lstat(real_extra)
+        db = sqlite3.connect(self.tmp + "/data/board.db"); db.execute("INSERT INTO gemini_folders(project,path,dev,ino,added) VALUES(?,?,?,?,?)", (self.pid, real_extra, st.st_dev, st.st_ino, time.time())); db.commit(); db.close()
+        self.env["BOARD_SETTLE"] = "0"; self.srv.kill(); self.srv.wait(); self.boot()
+        self.assertEqual(state()["gemini_folders"], [real_extra])
+        self.assertEqual(post("/api/act/reopen", project=self.pid), {"ok": True})
+        gem_run = (Path(self.tmp) / "data/launch" / ("%d-gemini.command" % self.pid)).read_text()
+        claude_run = (Path(self.tmp) / "data/launch" / ("%d-claude.command" % self.pid)).read_text()
+        import shlex
+        self.assertIn("--add-dir " + shlex.quote(real_extra), gem_run)
+        self.assertIn("gemini-helium-high", gem_run); self.assertNotIn(real_extra, claude_run)
+        self.assertNotIn(real_extra, gem_run.split(" -i ", 1)[1])
+
 for n in dir(B.Flow):       # these belong to test_board.py
     if n.startswith("test_") and n not in Team.__dict__: setattr(Team, n, None)
 del B.Flow

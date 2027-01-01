@@ -202,6 +202,7 @@ TOOLS = [
          tasks={"type": "array", "items": {"type": "object", "properties": {"member": {"type": "string"}, "task": {"type": "string"}}, "required": ["member", "task"]}}),
     tool("get_reports", "Wait for every report you asked for, then read them."),
     tool("status", "Read the whole board again. Older texts can be shortened: full gives all of them, and show only the items you name, such as D4, #41, R2 or M231.", full={"type": "boolean"}, show=list),
+    tool("search_memory", "Search remembered decisions and notes for this project, plus shared owner preferences. Read-only and scoped to this project.", ["query"], query=str),
     tool("done", "End your turn: hand control over with a message saying what you did, how you checked it and what comes next. If you direct the team, to is the id of who goes next. In a pair's planning, first_control is the id of who should start.",
          ["message"], message=str, to=str, first_control=str),
     tool("open_board", "End your turn without a message, when nobody has anything left to do."),
@@ -217,7 +218,7 @@ SOLO_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ("done", "ask_mem
 CARD_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ("add_todos", "edit_todo", "ask_members", "get_reports", "open_board")]
 ENDS = ("done", "open_board", "report")
 ANSWERING = {"id": 0}      # in place of a request to look: answer what the owner wrote, without control
-NOTE_TOOLS = [t for t in TOOLS if t["function"]["name"] in ("list_files", "read_file", "search", "tell_owner")]
+NOTE_TOOLS = [t for t in TOOLS if t["function"]["name"] in ("list_files", "read_file", "search", "search_memory", "tell_owner")]
 LOOK_TOOLS = [t for t in NOTE_TOOLS if t["function"]["name"] != "tell_owner"] + [
     tool("report", "Give your answer and end.", ["report"], report=str)]
 
@@ -548,7 +549,12 @@ class LocalAgent:
                             raise Refused("No files are changed while planning.")
                         return getattr(files, name)(**a), False
                 return self.short(getattr(files, name)(**a)), False
-            self.show("Waiting for reports" if name == "get_reports" else "Using the board")
+            self.show("Searching memory" if name == "search_memory" else "Waiting for reports" if name == "get_reports" else "Using the board")
+            if name == "search_memory":
+                with self.b.cond:
+                    if self.stopped or (look and not self.mine(look)):
+                        return "", True
+                return self.told(self.b.search_memory(self.pid, self.id, a)), False
             text = None
             while name == "get_reports" and text is None:
                 if not self.mine():

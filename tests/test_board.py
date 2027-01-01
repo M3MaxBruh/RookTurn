@@ -19,6 +19,17 @@ def badge(): return get("/api/badge")
 def everything(): return get("/api/state")
 def state(): return everything()["projects"][0]
 
+def seed_memory(data, project, text):
+    """Populate just the temporary database of a subprocess fixture, without an owner API."""
+    path = (Path(data) / "board.db").resolve(strict=True)
+    db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
+    try:
+        now = time.time()
+        return db.execute("INSERT INTO memories(project,text,created,updated) VALUES(?,?,?,?)",
+                          (project, text, now, now)).lastrowid
+    finally:
+        db.close()
+
 class Agent:
     """Talks to board_mcp.py the way Claude Code and Codex do."""
     def __init__(self, pid, who):
@@ -327,6 +338,26 @@ class Flow(unittest.TestCase):
         for least in (3, 1500):
             low, far = socket.socketpair(); near = socket.socket(fileno=fcntl.fcntl(low, fcntl.F_DUPFD, least)); low.close(); self.assertGreaterEqual(near.fileno(), least); h = S.Handler.__new__(S.Handler); h.connection = near
             self.assertFalse(h.hung_up()); far.sendall(b"x"); self.assertFalse(h.hung_up()); near.recv(1); far.close(); self.assertTrue(h.hung_up()); near.close(); self.assertTrue(h.hung_up())
+
+    def test_mcp_search_memory_is_readonly_and_does_not_wake(self):
+        cw, aw = self.plan(); c, a = self.c, self.a; c.text(cw)
+        tools = {t["name"]: t for t in c.ask("tools/list", {})["result"]["tools"]}
+        self.assertIn("search_memory", tools); self.assertEqual(set(tools["search_memory"]["inputSchema"]["properties"]), {"query"})
+        self.assertTrue(a.pending(aw))
+        data = Path(self.tmp) / "data"
+        added = seed_memory(data, self.pid, "Use plain oak panels")
+        seed_memory(data, None, "Prefer short commit notes")
+        self.assertTrue(a.pending(aw))
+        self.assertIn("Use plain oak panels", c.do("search_memory", query="oak"))
+        self.assertIn("Prefer short commit notes", c.do("search_memory", query="commit"))
+        self.assertIn("only query", c.do("search_memory", query="oak", project=999))
+        self.assertIn("Unknown board tool", post("/api/agent/add_memory", project=self.pid, agent="claude", args={"text": "x"})["error"])
+        db = sqlite3.connect(data / "board.db", isolation_level=None)
+        try:
+            db.execute("DELETE FROM memories WHERE id=?", (added,))
+        finally:
+            db.close()
+        self.assertIn("No matching memories", c.do("search_memory", query="oak"))
 
 if __name__ == "__main__":
     unittest.main()

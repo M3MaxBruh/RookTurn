@@ -26,6 +26,8 @@ document.addEventListener("DOMContentLoaded",function startDashboard(){
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const paths = {
+  memory:"M5 4a2 2 0 0 1 2-2h12v20l-7-5-7 5ZM9 7h6M9 11h4",
+  share:"M8 12h8m-4-4 4 4-4 4M5 5H3v14h2M19 5h2v14h-2",
   globe:"M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM2 12h20M12 2c5 5 5 15 0 20C7 17 7 7 12 2Z",
   settings:"M4 5h8m4 0h4M4 12h3m4 0h9M4 19h9m4 0h3M16 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM11 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM17 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
   external:"M10 4H5q-2 0-2 2v13q0 2 2 2h13q2 0 2-2v-5M14 3h7v7m0-7L10 14",
@@ -134,7 +136,7 @@ function drawer(name,part) {
   show(box);
 }
 $$("dialog").forEach(box=>box.addEventListener("click",e=>{
-  if(e.target!==box||box.id==="prefs")return;
+  if(e.target!==box||box.id==="prefs"||box.id==="memoryEditor")return;
   const r=box.getBoundingClientRect();
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)box.close();
 }));
@@ -354,13 +356,14 @@ function openPrefs(n=0,first=false){
 function prefStep(n){
   step=n;
   $("#prefs .error").hidden=true;
-  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project","OpenRouter","Updates","Web search"][step];
+  $("#prefsTitle").textContent=[firstRun?"Welcome to {{name}}":"Your name","Accounts","Local models","Your first project","My rules for every project","OpenRouter","Updates","Web search","Memory"][step];
   $("#prefsClose").setAttribute("aria-label",firstRun?"Skip setup":"Close settings");
   $("#prefSteps").innerHTML=[0,1,2,firstRun?3:4].map((page,i)=>`<button data-step="${page}" aria-current="${page===step?"step":"false"}"><span>${i+1}</span>${sections[page]}</button>`).join("");
   const body=$("#prefsBody");
+  if(!firstRun&&state.memory)$("#prefSteps").insertAdjacentHTML("beforeend",`<button data-step="8" aria-current="${step===8?"step":"false"}">${icon("memory")}Memory</button>`);
   if(state.openrouter)$("#prefSteps").insertAdjacentHTML("beforeend",`<button data-step="5" aria-current="${step===5?"step":"false"}">${avatar("openrouter")}OpenRouter${firstRun?"<small>Optional</small>":""}</button>`);
   if(!firstRun)$("#prefSteps").insertAdjacentHTML("beforeend",`<button data-step="7" aria-current="${step===7?"step":"false"}">${icon("globe")}Web search</button>`);
-  body.innerHTML=n===7?webSettings():n===6?'<div id="updatePrefs"></div>':n===5?routerSettings():[
+  body.innerHTML=n===8?memoryPage():n===7?webSettings():n===6?'<div id="updatePrefs"></div>':n===5?routerSettings():[
     `<p>${firstRun?"Give your agents a shared board. They collaborate in one folder. You see their progress and decide what to approve.":"Choose how the agents address you on the board."}</p>
       <label for="ownerName">Display name <small>Optional</small></label><input id="ownerName" maxlength="40" placeholder="You" autocomplete="off" value="${esc(state.setup.owner_name)}">
       <p class="sub">This name is shared with agents and appears in the project’s AGENTS.md file. Leave it blank to use “You” on the board.</p>${firstRun?'<p class="sub" id="updateWelcome" hidden>{{name}} looks on GitHub once a day for a new version.</p>':""}`,
@@ -397,6 +400,7 @@ function prefStep(n){
   }
   updatePrefs();refreshPrefs();
   if(n===7)wireWebSettings();
+  if(n===8&&canUseMemory())wireMemory(body.querySelector(".memoryPage"));
   $("#prefsTitle").focus({preventScroll:true});
 }
 async function navigatePrefs(n,skip=false,start=false){
@@ -654,7 +658,7 @@ function updateSetup(){
     $("#lead").disabled=creating;
   }
   $("#start").disabled=creating||!!setupChoice||!folder||invalid||size<1||(size>2&&!directorChoice);
-  $("#choose").disabled=$("#goal").disabled=$("#createVault").disabled=$("#createWeb").disabled=creating;
+  $("#choose").disabled=$("#goal").disabled=$("#createWeb").disabled=creating;
 }
 function resetSetup(){
   folder="";team.length=0;directorChoice=null;setupChoice=null;editing=null;
@@ -663,9 +667,386 @@ function resetSetup(){
 function options(p,selected) {
   return p.roster.map(id=>`<option value="${esc(id)}" ${id===selected?"selected":""}>${esc(label(p,id))}</option>`).join("");
 }
+// Project memories and shared preferences use the same browser. Every request
+// belongs to its original view, query and page, including after a board event.
+const memoryEditor=$("#memoryEditor"), saveSelection=$("#saveSelection");
+const memoryLimit=12;
+const memoryBridge=window.webkit?.messageHandlers?.memory;
+const canUseMemory=()=>!!state.memory&&typeof memoryBridge?.postMessage==="function";
+const macMemory="Open this board in the {{name}} Mac app to review notes, share preferences or change what agents remember.";
+async function requestMemory(action,data,onError){
+  if(!canUseMemory()){onError(macMemory);return null}
+  let result;
+  try{result=await memoryBridge.postMessage({action,data})}
+  catch{} // A closed window or unavailable bridge cannot confirm a write.
+  if(!result||typeof result!=="object"||result.ok===false){
+    onError(typeof result?.error==="string"&&result.error||"Couldn’t confirm the result. Check Memory in the Mac app before trying again.");
+    return null;
+  }
+  return result;
+}
+function backToProject(p,control){
+  return `<button class="ghost backProject" data-back-to-project="${control}" title="${esc(p.name)}">${icon("left")}<span class="cut">${esc(p.name)}</span></button>`;
+}
+function openMemory(p){
+  if(!state.memory)return;
+  sheet("Project memory",memoryPage(p));
+  if(!canUseMemory())return;
+  wireMemory($("#sheet .memoryPage"),p.id);
+  $("#sheet .memoryQuery").focus();
+}
+function memoryPage(p){
+  if(!canUseMemory())return `<div class="stack">${p?backToProject(p,"openMemory"):""}
+    <div class="memoryMac">${icon("memory")}<div><h3>Available in the Mac app</h3>
+      <p>${macMemory}</p><p class="sub">Board history, including past decisions, stays available here.</p></div></div></div>`;
+  const title=p?"Project memory":"Shared preferences";
+  return `<div class="memoryPage">
+    <div class="memoryIntro">
+      ${p?backToProject(p,"openMemory"):`<h3>${title}</h3>`}
+      <p class="sub">${p?"Only this project’s agents see these notes and past answers. A remembered answer never grants permission.":"Agents in every project can use these preferences. Your directions and My rules take priority."}</p>
+    </div>
+    <div class="row memoryTools">
+      <div class="grow">${icon("search")}<input type="search" class="memoryQuery" autocomplete="off" aria-label="Search ${title.toLowerCase()}" placeholder="Search ${title.toLowerCase()}"></div>
+      <button class="primary" data-memory="add">${icon("plus")}${p?"Add note":"Add preference"}</button>
+    </div>
+    <div class="memoryFeedback" role="status" hidden></div>
+    <div class="memoryRows scroll" role="region" tabindex="0" aria-label="${title}"></div>
+    <div class="row memoryPages">
+      <span class="sub grow" role="status"></span>
+      <button class="mini ghost" aria-label="Previous page" data-page="-1">${icon("left")}</button>
+      <button class="mini ghost" aria-label="Next page" data-page="1">${icon("right")}</button>
+    </div>
+    ${p?"":`<label class="planSetting">
+      <span class="grow"><span id="kirokuTitle">Use Kiroku for project searches</span>
+      <span class="sub" id="kirokuStatus"></span></span>
+      <input id="kirokuSwitch" type="checkbox" role="switch" aria-labelledby="kirokuTitle" aria-describedby="kirokuStatus">
+    </label>`}
+  </div>`;
+}
+function memoryFeedback(view,text,error=false){
+  const el=view.querySelector(".memoryFeedback");
+  el.classList.toggle("error",error);
+  el.textContent=text;el.hidden=!text;
+}
+function currentMemory(view){
+  return canUseMemory()&&view.isConnected&&view.closest("dialog").open&&
+    (view._scope.project===null||view._scope.project===cur()?.id);
+}
+function showKiroku(toggle,setting){
+  toggle.checked=!!setting.kiroku;
+  toggle.disabled=!toggle.checked&&!setting.kiroku_available;
+  $("#kirokuStatus").textContent=!setting.kiroku_available?"Kiroku is unavailable. Built-in search is in use.":
+    toggle.checked?"On. Kiroku ranks matches locally. Built-in search takes over if needed.":"Off. Searches use built-in matching. Turn on to rank project results locally.";
+}
+function refreshMemory(view){
+  const setting=state.memory;
+  if(!setting){
+    view._request++;
+    view.hidden=true;
+    if(memoryEditor.open)memoryEditor.close();
+    return;
+  }
+  view.hidden=false;
+  const toggle=view.querySelector("#kirokuSwitch");
+  if(toggle&&!toggle.hasAttribute("aria-busy"))showKiroku(toggle,setting);
+  if(view._version!==setting.version)loadMemory(view,view._offset,true);
+}
+function wireMemory(view,project=null){
+  view._scope={scope:project===null?"global":"project",project};
+  view._offset=0;view._request=0;
+  const input=view.querySelector(".memoryQuery"), toggle=view.querySelector("#kirokuSwitch");
+  input.oninput=()=>{
+    view._request++;
+    view._offset=0;
+    clearTimeout(view._delay);
+    memoryFeedback(view,"");
+    view._delay=setTimeout(()=>loadMemory(view,0),180);
+  };
+  input.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.isComposing){e.preventDefault();memoryFeedback(view,"");loadMemory(view,0)}
+    if(e.key==="Escape"&&input.value){e.preventDefault();input.value="";memoryFeedback(view,"");loadMemory(view,0)}
+  };
+  view.onclick=e=>{
+    const b=e.target.closest("button");
+    if(!b||b.disabled)return;
+    if(b.dataset.page){
+      memoryFeedback(view,"");
+      view.querySelector(".memoryRows").focus({preventScroll:true});
+      loadMemory(view,view._offset+Number(b.dataset.page)*memoryLimit);
+    }
+    if(b.dataset.memory){
+      const item=view._items?.[b.closest("[data-row]")?.dataset.row];
+      editMemory(view._scope,b.dataset.memory,item,view);
+    }
+  };
+  if(toggle)toggle.onchange=async()=>{
+    const kiroku=toggle.checked;
+    toggle.disabled=true;toggle.setAttribute("aria-busy","true");
+    memoryFeedback(view,"");
+    const result=await requestMemory("setup",{kiroku},m=>memoryFeedback(view,m,true));
+    toggle.removeAttribute("aria-busy");
+    if(currentMemory(view))showKiroku(toggle,result||state.memory);
+  };
+  refreshMemory(view);
+}
+function memoryRow(m,i){
+  const source=m.source==="decision"?"Past decision D"+m.decision:m.scope==="global"?"Shared preference":"Your note";
+  const date=new Date(m.created*1000), stamp=dayFormat.format(date);
+  const what=source+", "+stamp;
+  return `<article data-row="${i}" aria-label="${esc(what)}">
+    <div class="row memorySource">${icon(m.source==="decision"?"check":"memory")}<strong>${esc(source)}</strong>
+      ${m.edited?`<span title="${esc(new Date(m.updated*1000).toLocaleString())}">Edited</span>`:""}
+      <time title="${esc(date.toLocaleString())}">${esc(stamp)}</time>
+    </div>
+    <p class="preserve">${esc(m.text)}</p>
+    <div class="row memoryActions">
+      <span class="grow">${m.scope==="global"?"All projects":"This project"}</span>
+      ${m.can.edit?`<button class="ghost" data-memory="edit" aria-label="Edit ${esc(what)}">Edit</button>`:""}
+      ${m.scope==="project"&&m.can.share?`<button class="ghost" data-memory="share" aria-label="Share a copy of ${esc(what)}">${icon("share")}Share a copy</button>`:""}
+      ${m.can.forget?`<button class="ghost" data-memory="forget" aria-label="Forget ${esc(what)}">Forget</button>`:""}
+    </div>
+  </article>`;
+}
+async function loadMemory(view,offset,keep=false){
+  clearTimeout(view._delay);
+  if(!currentMemory(view))return;
+  const request=++view._request, query=view.querySelector(".memoryQuery").value;
+  view._version=state.memory.version;
+  const rows=view.querySelector(".memoryRows"), status=view.querySelector(".memoryPages span");
+  const [prev,next]=view.querySelectorAll("[data-page]");
+  const current=()=>currentMemory(view)&&view._request===request;
+  const fail=msg=>{
+    if(!current())return;
+    rows.removeAttribute("aria-busy");
+    rows.innerHTML='<button class="memoryRetry">Try again</button>';
+    rows.firstElementChild.onclick=()=>{memoryFeedback(view,"");loadMemory(view,offset)};
+    status.textContent="";memoryFeedback(view,msg,true);
+  };
+  rows.setAttribute("aria-busy","true");
+  prev.disabled=next.disabled=true;
+  status.textContent="Loading…";
+  const result=await requestMemory("list",{...view._scope,query,offset,limit:memoryLimit},fail);
+  if(!result||!current())return;
+  const valid=m=>m.scope===view._scope.scope&&m.project===view._scope.project;
+  if(!valid(result)||!Array.isArray(result.items)||!result.items.every(valid))return fail("Couldn’t verify which memories belong here.");
+  const {total,items,has_more,engine}=result;
+  if(!items.length&&offset)return loadMemory(view,0);
+  view._offset=offset;
+  const focused=document.activeElement, action=focused.dataset.memory;
+  const active=view._items?.[focused.closest("[data-row]")?.dataset.row]?.id;
+  const top=keep?rows.scrollTop:0;
+  view._items=items;
+  const shared=view._scope.scope==="global";
+  const empty=query.trim()?"No matches. Try a different search.":shared?"Add a preference to use across your projects.":"Your notes and answered decisions will appear here.";
+  rows.innerHTML=items.map(memoryRow).join("")||`<div class="memoryEmpty">${icon("memory")}<p>${empty}</p></div>`;
+  rows.scrollTop=top;
+  rows.removeAttribute("aria-busy");
+  prev.disabled=offset===0;next.disabled=!has_more;
+  prev.hidden=next.hidden=total<=memoryLimit;
+  const range=total>memoryLimit?(offset+1)+"–"+(offset+items.length)+" of "+total:
+    total+" "+(query.trim()?(total===1?"match":"matches"):shared?(total===1?"preference":"preferences"):(total===1?"memory":"memories"));
+  status.textContent=range+(query.trim()?" · "+(engine==="kiroku"?"Kiroku":"Built-in search"):"");
+  if(active){
+    const index=items.findIndex(m=>m.id===active);
+    (rows.querySelector('[data-row="'+index+'"] [data-memory="'+action+'"]')||rows).focus({preventScroll:true});
+  }
+}
+
+function editMemory(scope,action,item,view,selection=""){
+  const shared=scope.scope==="global", sharing=action==="share", forgetting=action==="forget";
+  if(!canUseMemory()||(!shared&&scope.project!==cur()?.id))return;
+  if(action!=="add"&&!item?.can[action])return;
+  const box=memoryEditor;
+  const title=sharing?"Share a copy":forgetting?"Forget this "+(shared?"preference?":"memory?"):
+    action==="edit"?(shared?"Edit shared preference":"Edit project memory"):shared?"Add shared preference":"Add project note";
+  const decision=item?.source==="decision";
+  const context=shared?"All projects":cur().name;
+  const hint=sharing?"Write only what agents in every project may see. The original stays in this project.":
+    forgetting?(shared?"This removes the preference from every project. Separate project memories stay unchanged.":
+      "Agents will no longer receive this memory. Board history and any shared copies stay unchanged."):
+    decision?"This changes what agents remember. Decision D"+item.decision+" stays in board history.":
+    shared?"Agents in every project can use this wording.":"Only agents in this project can use this note.";
+  box._project=scope.project;
+  box.innerHTML=`<header class="row"><h2 class="grow" id="memoryTitle">${title}</h2>
+      <button type="button" class="mini ghost" data-close aria-label="Close">${icon("x")}</button></header>
+    <form class="stack">
+      <div class="memoryIntro"><div class="memoryScope">${icon("memory")}<strong class="cut">${esc(context)}</strong></div>
+        <p>${esc(hint)}</p></div>
+      ${sharing?`<details><summary>View original memory</summary><p class="info preserve" tabindex="0">${esc(item.text)}</p></details>`:""}
+      ${forgetting?`<p class="info preserve" tabindex="0">${esc(item.text)}</p>`:`
+        <div class="memoryDraft"><label for="memoryText">${sharing?"Wording for all projects":shared?"Preference":"Memory"}</label>
+          <textarea id="memoryText" rows="5" aria-describedby="memoryCount" autocomplete="off" spellcheck="false"></textarea>
+          <p class="sub" id="memoryCount"></p></div>`}
+      <div class="shareReview" hidden><strong>All projects will receive this wording</strong><p class="info preserve" tabindex="0"></p>
+        <p class="sub">Only this text is copied. You can change the copy separately in Settings → Memory.</p></div>
+      <p class="error" role="alert" hidden></p>
+      <div class="actions"><button type="button" data-close>Cancel</button>
+        <button type="button" id="changeWording" hidden>Change wording</button>
+        <button id="saveMemory" class="${forgetting?"danger":"primary"}">${sharing?"Review copy":forgetting?"Forget":action==="edit"?"Save changes":shared?"Save preference":"Save note"}</button></div>
+    </form>`;
+  const form=box.querySelector("form"), text=$("#memoryText"), count=$("#memoryCount");
+  const save=$("#saveMemory"), change=$("#changeWording"), review=form.querySelector(".shareReview");
+  const live=()=>box.open&&form.isConnected&&(shared||scope.project===cur()?.id);
+  // Match clean_note before counting or showing the exact copy to approve.
+  const wording=()=>text.value.replaceAll("\t"," ").split("\n").map(line=>line.trimEnd()).join("\n").trim();
+  if(text){
+    text.value=action==="edit"?item.text:selection;
+    text.oninput=()=>{
+      const n=Array.from(wording()).length;
+      count.textContent=n.toLocaleString()+" / 1,000 characters";
+      text.setAttribute("aria-invalid",String(n>1000));
+      save.disabled=n===0||n>1000;
+    };
+    text.oninput();
+  }
+  change.onclick=()=>{
+    review.hidden=change.hidden=true;
+    form.querySelector("details").hidden=false;
+    form.querySelector(".memoryIntro").hidden=false;
+    form.querySelector(".memoryDraft").hidden=false;
+    save.textContent="Review copy";text.focus();
+  };
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(!live()||save.disabled||!state.memory)return;
+    if(sharing&&review.hidden){
+      review.querySelector(".preserve").textContent=wording();
+      form.querySelector(".memoryDraft").hidden=true;
+      form.querySelector("details").hidden=true;
+      form.querySelector(".memoryIntro").hidden=true;
+      review.hidden=change.hidden=false;
+      save.textContent="Share with all projects";
+      review.querySelector(".preserve").focus();
+      return;
+    }
+    // Share only the reviewed text. Never submit the original record or fill
+    // a shared preference from a project decision automatically.
+    const body=sharing?{project:scope.project}:{...scope};
+    if(item)Object.assign(body,{id:item.id,revision:item.revision});
+    if(!forgetting)body.text=sharing?review.querySelector(".preserve").textContent:wording();
+    for(const el of box.querySelectorAll("button,textarea"))el.disabled=true;
+    box.oncancel=event=>event.preventDefault();
+    const result=await requestMemory(action,body,message=>{if(live())prefError(box,message)});
+    if(!live())return;
+    box.oncancel=null;
+    for(const el of box.querySelectorAll("button,textarea"))el.disabled=false;
+    if(!result)return;
+    box.close();
+    const receipt=sharing?"Copy saved in Settings → Memory.":forgetting?(shared?"Preference forgotten.":"Memory forgotten. Board history is unchanged."):
+      action==="edit"?"Changes saved.":shared?"Preference saved.":"Project note saved.";
+    if(!view||!currentMemory(view))return notice(receipt);
+    memoryFeedback(view,receipt);
+    if(action==="add")view.querySelector(".memoryQuery").value="";
+    if(!sharing)loadMemory(view,action==="add"?0:view._offset,action!=="add");
+    if(!view.contains(document.activeElement))view.querySelector('[data-memory="add"]').focus();
+  };
+  box.oncancel=null;
+  show(box);
+  (text||form.querySelector("[data-close]")).focus();
+}
+memoryEditor.onclose=()=>{
+  if(!memoryEditor.open){memoryEditor.replaceChildren();memoryEditor.oncancel=null}
+};
+for(const box of [prefs,$("#sheet")])box.addEventListener("close",()=>{
+  if(!box.open)box.querySelector(".memoryPage,#folderPanel")?.remove();
+});
+// Offer an explicit action only for text the owner selects on this project's board.
+function offerSelection(){
+  saveSelection.hidden=true;
+  const selected=window.getSelection();
+  if(!canUseMemory()||!cur()||$("dialog[open]")||!selected?.rangeCount||selected.isCollapsed)return;
+  const range=selected.getRangeAt(0);
+  if(!$("#main").contains(range.commonAncestorContainer)||!selected.toString().trim())return;
+  if(selected.anchorNode.parentElement?.closest("input,textarea,select"))return;
+  const r=range.getBoundingClientRect();
+  if(!r.width||r.bottom<0||r.top>innerHeight)return;
+  saveSelection._project=pick;
+  saveSelection.hidden=false;
+  saveSelection.style.left=Math.max(8,Math.min(r.left,innerWidth-saveSelection.offsetWidth-8))+"px";
+  saveSelection.style.top=(r.bottom+48<innerHeight?r.bottom+5:Math.max(8,r.top-saveSelection.offsetHeight-5))+"px";
+}
+document.addEventListener("selectionchange",offerSelection);
+document.addEventListener("scroll",()=>saveSelection.hidden=true,true);
+saveSelection.onmousedown=e=>e.preventDefault();
+saveSelection.onclick=()=>{
+  if(saveSelection.hidden||pick!==saveSelection._project)return;
+  const s=window.getSelection(), selected=s?.toString().trim();
+  if(!selected||!$("#main").contains(s.getRangeAt(0).commonAncestorContainer))return;
+  saveSelection.hidden=true;
+  s.removeAllRanges();
+  editMemory({scope:"project",project:pick},"add",null,null,selected);
+};
+
+// Only the Mac window can choose a directory or change the project's grants.
+// Paths on this page come from board events, never from a text field.
+const workspaceRequests=new Map();
+function workingFolders(p){
+  sheet("Working folders",`<div id="folderPanel" class="stack">
+    ${backToProject(p,"workingFolders")}
+    <div class="memoryIntro"><div class="row">${avatar("gemini")}<h3>Trusted folders for Gemini</h3></div>
+      <p>Gemini may read and edit files and load settings or tools from folders you trust. These choices apply only to this project.</p></div>
+    <p class="sub">Changes take effect when Gemini next starts or reconnects. Removing a folder won’t revoke access for a running agent or delete files.</p>
+    <div class="scroll" id="workingList" aria-label="Additional folders"></div>
+    <p id="workspaceStatus" role="status" hidden></p>
+    ${native?"":'<p class="sub">Open this project in the Mac app to add or remove folders.</p>'}
+    <button id="addFolder" class="primary">${icon("plus")}Add a folder…</button>
+  </div>`);
+  const panel=$("#folderPanel");
+  panel._project=p.id;
+  panel.onclick=e=>{
+    const b=e.target.closest("button");
+    if(!native||!b||b.disabled||pick!==p.id||workspaceRequests.has(p.id))return;
+    const adding=b.id==="addFolder";
+    if(!adding&&b.dataset.removeFolder===undefined)return;
+    const payload={workspace:adding?"add":"remove",project:p.id};
+    if(!adding){
+      const path=panel._paths[+b.dataset.removeFolder];
+      if(!path||!cur().gemini_folders?.includes(path))return;
+      payload.path=path;
+    }
+    workspaceRequests.set(p.id,{panel,b});
+    $("#workspaceStatus").hidden=true;
+    refreshFolders(cur());
+    try{native.postMessage(payload)}
+    catch{workspaceAnswered({project:p.id,error:"The Mac app couldn’t update working folders. Try again."})}
+  };
+  refreshFolders(p);
+  (native?$("#addFolder"):panel.querySelector(".backProject")).focus({preventScroll:true});
+}
+function refreshFolders(p){
+  const panel=$("#folderPanel"), list=$("#workingList");
+  const paths=p.gemini_folders||[];
+  const pending=workspaceRequests.has(p.id);
+  panel._paths=paths;
+  put(list,paths.map((path,i)=>`<div class="row">
+    ${icon("folder")}<bdi class="grow">${esc(path)}</bdi>
+    <button data-remove-folder="${i}" aria-label="Remove ${esc(path)}">Remove</button>
+    </div>`).join("")||`<p class="sub">No additional folders.</p>`);
+  panel.setAttribute("aria-busy",String(pending));
+  for(const b of panel.querySelectorAll("#addFolder,[data-remove-folder]"))b.disabled=!native||pending;
+}
+function workspaceAnswered({project,ok,error,cancelled}){
+  const request=workspaceRequests.get(project);
+  if(!request)return;
+  workspaceRequests.delete(project);
+  if(pick!==project||!$("#sheet[open] #folderPanel"))return;
+  refreshFolders(cur());
+  if(!request.panel.isConnected)return;
+  const status=$("#workspaceStatus");
+  status.hidden=!!cancelled;
+  status.classList.toggle("error",!ok);
+  status.textContent=cancelled?"":ok?"Saved. The change applies next time Gemini starts.":error||"Couldn’t update working folders.";
+  (request.b.isConnected?request.b:$("#addFolder")).focus({preventScroll:true});
+}
+window.workspaceAnswered=workspaceAnswered;
+
 function projectSheet(p,receipt="") {
   sheet(p.name,`<div id="projectControls" class="stack">
     <div><p class="sub">${esc(p.path)}</p>${p.goal?`<p class="info preserve" tabindex="0">${esc(p.goal)}</p>`:""}</div>
+    <div class="projectLibraries">
+      <button id="openMemory" ${state.memory?"":"hidden"}>${icon("memory")}Memory<span class="count"></span>${icon("right")}</button>
+      <button id="workingFolders">${icon("folder")}Working folders${icon("right")}</button>
+    </div>
     <section id="vaultPanel" aria-label="Project vault">
       <p class="vaultReceipt" role="status" tabindex="-1" ${receipt?"":"hidden"}>${esc(receipt)}</p>
       <div id="vaultTools"></div>
@@ -679,6 +1060,9 @@ function projectSheet(p,receipt="") {
   if(receipt)$("#vaultPanel .vaultReceipt").focus();
 }
 function projectControls(p){
+  $("#openMemory").hidden=!state.memory;
+  $("#openMemory .count").hidden=!canUseMemory();
+  $("#openMemory .count").textContent=p.memory_count??0;
   vaultControls(p);
   put($("#projectActions"),`<div>
       <button data-give="open" ${p.can.open_board?"":"disabled"}>Open the board</button>
@@ -1975,16 +2359,59 @@ const drafts=new Map();
 let pickedRecipient=null;
 const timeFormat=new Intl.DateTimeFormat([],{hour:"numeric",minute:"2-digit"});
 const dayFormat=new Intl.DateTimeFormat([],{month:"short",day:"numeric",year:"numeric"});
-const atEnd=()=>$("#talk").scrollHeight-$("#talk").scrollTop-$("#talk").clientHeight<40;
-function jump(){
-  $("#talk").scrollTop=$("#talk").scrollHeight;
-  $("#latest").hidden=true;
+const talk=$("#talk"), transcript=$("#transcript"), latest=$("#latest");
+// A null bookmark means follow replies. Reflow can open a gap at the bottom
+// without the reader moving at all, so only a scroll can set a bookmark.
+let bookmark=null, lastTop=0;
+function showPosition(){
+  lastTop=talk.scrollTop;
+  if(!bookmark&&document.activeElement===latest)talk.focus({preventScroll:true});
+  latest.hidden=!bookmark;
 }
-$("#talk").onscroll=()=>$("#latest").hidden=atEnd();
+function readPosition(){
+  if(talk.scrollTop===lastTop||!talk.clientHeight)return;
+  const end=talk.scrollHeight-talk.clientHeight;
+  if(lastTop>end+1&&talk.scrollTop>=end-1)return; // Layout clamped the old position.
+  markPosition();
+}
+function markPosition(){
+  bookmark=null;
+  if(talk.scrollTop<talk.scrollHeight-talk.clientHeight-1){
+    const top=talk.getBoundingClientRect().top;
+    const row=[...transcript.querySelectorAll(".msg")].find(e=>e.getBoundingClientRect().bottom>top);
+    if(row){
+      const box=row.getBoundingClientRect();
+      bookmark={id:row.dataset.msg,offset:box.top-top,height:box.height};
+    }
+  }
+  showPosition();
+}
+function jump(){
+  bookmark=null;
+  talk.scrollTop=talk.scrollHeight;
+  showPosition();
+}
+function restorePosition(){
+  if(!talk.clientHeight)return;
+  if(!bookmark)return jump();
+  const row=transcript.querySelector(`[data-msg="${bookmark.id}"]`);
+  if(row){
+    const box=row.getBoundingClientRect();
+    // Keep the same part of a long reply visible when its lines wrap.
+    const offset=bookmark.offset<0?bookmark.offset*box.height/bookmark.height:bookmark.offset;
+    talk.scrollTop+=box.top-talk.getBoundingClientRect().top-offset;
+  }else talk.scrollTop=0; // The history window has passed the bookmarked message.
+  if(!row||talk.scrollHeight-talk.clientHeight-talk.scrollTop<=1)markPosition();
+  else showPosition();
+}
+talk.onscroll=readPosition;
+const conversationSize=new ResizeObserver(()=>{readPosition();restorePosition()});
+conversationSize.observe(talk);
+conversationSize.observe(transcript);
 const expandedReports=new Set();
 function reportBody(p,m,body){
   const request=p.messages.find(a=>a.kind==="ask"&&a.round===m.round);
-  const quote=request?`<p class="quote" title="${esc(request.body)}">${esc(request.body)}</p>`:"";
+  const quote=request?`<p class="quote" data-ask="${request.id}" title="${esc(request.body)}">${esc(request.body)}</p>`:"";
   const long=m.body.length>370||m.body.split("\n").length>5, key=p.id+"-"+m.id;
   const folded=long&&!expandedReports.has(key);
   const button=long?`<button data-report="${key}" aria-expanded="${!folded}">${folded?"Read full report":"Show less"}</button>`:"";
@@ -2030,30 +2457,46 @@ function message(p,m,notes){
     ${m.sender==="owner"&&m.reply?'<div class="replyMark" role="status" aria-atomic="true"></div>':""}</div></div>`;
 }
 function conversation(p){
-  const el=$("#talk"),query=$("#search").value.trim().toLowerCase();
+  const el=transcript,query=$("#search").value.trim().toLowerCase();
   // Activity and clocks change frequently. Keep the transcript and any text selection intact.
   const notes=p.messages.filter(m=>m.sender==="owner"&&m.reply);
   const names=JSON.stringify(p.names);
   const key=JSON.stringify([p.id,query,p.messages.length,p.messages.at(-1)?.id,names,notes.map(m=>[m.id,m.reply])]);
   if(el._key===key)return;
   const fresh=el._project!==p.id||el._query!==query;
-  const low=fresh||el.scrollHeight-el.scrollTop-el.clientHeight<2;
-  const top=el.getBoundingClientRect().top;
-  const anchor=!low&&[...el.querySelectorAll(".msg")].find(e=>e.getBoundingClientRect().bottom>top);
-  const offset=anchor&&anchor.getBoundingClientRect().top;
+  if(fresh)bookmark=null;
+  else readPosition(); // A wheel event can precede its scroll notification.
   el._key=key; el._project=p.id; el._query=query;
   const rows=query?p.messages.filter(m=>[m.body,label(p,m.sender),label(p,m.recipient),["ask","report"].includes(m.kind)?"R"+m.round:""].join(" ").toLowerCase().includes(query)):p.messages;
   $("#matches").textContent=rows.length;
   const tells=new Map(p.messages.filter(m=>m.kind==="tell").map(m=>[m.id,[]]));
   for(const m of notes)if(m.reply.state==="answered")tells.get(m.reply.message)?.push(m);
-  // Keep the existing nodes on a receipt update or append. A changed search, name or
-  // sliding history window needs a new transcript at the same reading position.
-  const start=!fresh&&names===el._names&&el._ids?.every((id,i)=>rows[i]?.id===id)?el._ids.length:0;
+  // Keep focus and selected text on surviving messages, even when the oldest
+  // drop out of the 200-message window. Rebuild if the remaining IDs differ.
+  const drop=!fresh&&names===el._names?el._ids.indexOf(rows[0]?.id):-1;
+  const kept=drop<0?[]:el._ids.slice(drop);
+  const start=kept.every((id,i)=>rows[i]?.id===id)?kept.length:0;
   el._names=names;el._ids=rows.map(m=>m.id);
-  let last=start?dayFormat.format(rows[start-1].created*1000):"", today=dayFormat.format(new Date());
+  const today=dayFormat.format(new Date());
+  const day=date=>`<div class="day">${date===today?"Today":esc(date)}</div>`;
+  if(start&&drop){
+    const first=el.querySelector(`[data-msg="${rows[0].id}"]`);
+    while(el.firstElementChild!==first)el.firstElementChild.remove();
+    first.insertAdjacentHTML("beforebegin",day(dayFormat.format(rows[0].created*1000)));
+  }
+  if(start){
+    // Quotes and links can expire even when the search hides the older rows.
+    const oldest=p.messages[0].id;
+    for(const quote of el.querySelectorAll(".quote"))if(+quote.dataset.ask<oldest)quote.remove();
+    for(const links of el.querySelectorAll(".originals")){
+      if(+links.querySelector("button").dataset.locate<oldest)
+        links.outerHTML=originals(tells.get(+links.closest(".msg").dataset.msg));
+    }
+  }
+  let last=start?dayFormat.format(rows[start-1].created*1000):"";
   const html=rows.slice(start).map(m=>{
     const date=dayFormat.format(new Date(m.created*1000));
-    const divider=last===date?"":`<div class="day">${date===today?"Today":esc(date)}</div>`;
+    const divider=last===date?"":day(date);
     last=date;return divider+message(p,m,tells.get(m.id));
   }).join("");
   if(!start)el.innerHTML=html||`<p class="empty">${query?"No matching messages.":"The conversation will appear here."}</p>`;
@@ -2063,16 +2506,10 @@ function conversation(p){
     const r=marks.get(mark.closest(".msg").dataset.msg);
     if(r)put(mark,replyMark(p,r,r.state==="answered"&&tells.has(r.message)));
   }
-  if(low)jump();
-  else if(anchor){
-    const same=el.querySelector(`[data-msg="${anchor.dataset.msg}"]`);
-    if(same)el.scrollTop+=same.getBoundingClientRect().top-offset;
-  }
-  $("#latest").hidden=atEnd();
+  restorePosition();
 }
 let highlighted,highlightTimer;
 function locateMessage(id){
-  const talk=$("#talk");
   const target=()=>[...talk.querySelectorAll(".msg")].find(row=>row.dataset.msg===id);
   if(!target()&&$("#search").value)search(false);
   const row=target();
@@ -2083,6 +2520,7 @@ function locateMessage(id){
   row.tabIndex=-1;
   row.focus({preventScroll:true});
   talk.scrollTop+=row.getBoundingClientRect().top-talk.getBoundingClientRect().top-16;
+  markPosition();
   row.classList.add("located");
   highlightTimer=setTimeout(()=>row.classList.remove("located"),1800);
 }
@@ -2143,10 +2581,9 @@ function recipients(p,changed){
   compose(p);
 }
 function fitNote(){
-  const input=$("#notetext"), low=atEnd();
+  const input=$("#notetext");
   input.style.height="";
   if(input.scrollHeight>input.clientHeight)input.style.height=input.scrollHeight+"px";
-  if(low)jump();
 }
 $("#search").oninput=()=>conversation(cur());
 $("#to").onchange=()=>{pickedRecipient=$("#to").value;compose(cur())};
@@ -2365,6 +2802,8 @@ function render(){
   }
   if(changed){
     if(displayed)drafts.set(displayed,{body:$("#notetext").value,to:pickedRecipient});
+    if(memoryEditor.open&&memoryEditor._project!==null)memoryEditor.close();
+    saveSelection.hidden=true;
     displayed=pick;
     try{localStorage.setItem("project",pick)}catch{}
     $("#reconnect").close();$("#closeNow").close();$("#sheet").close(); filter=""; $("#taskScroll").scrollTop=0;
@@ -2372,6 +2811,8 @@ function render(){
   }
   if(updateBox.open)drawUpdate();
   syncRouter();syncWeb();sidebar(p);restoreButtons(p);
+  for(const view of $$("dialog[open] .memoryPage"))refreshMemory(view);
+  if(p&&$("#sheet[open] #folderPanel"))refreshFolders(p);
   if(p&&$("#sheet[open] #internetActivity"))webEvents(p);
   if($("#setup").open)updateSetup();
   if(state.setup&&!state.setup.done&&!presented)openPrefs(0,true);
@@ -2443,15 +2884,16 @@ document.addEventListener("click",async e=>{
     b.setAttribute("aria-expanded",String(!folded));
     b.textContent=folded?"Read full report":"Show less";
     b.closest(".msg").scrollIntoView({block:"start"});
+    markPosition();
   }
   else if(b.id==="latest")jump();
   else if(b.id==="find")search($("#searchBar").hidden);
   else if(b.id==="clearSearch")search(false);
   else if(b.id==="wide"){
-    const low=atEnd(), wide=$(".cols").classList.toggle("focus");
+    const wide=$(".cols").classList.toggle("focus");
     b.innerHTML=icon(wide?"shrink":"expand");
     b.title=wide?"Restore board":"Expand conversation";
-    b.setAttribute("aria-label",b.title); fitNote();if(low)jump();
+    b.setAttribute("aria-label",b.title); fitNote();
   }
   else if(d.hold){
     const scope=d.hold.startsWith("D")?"#decisions":"#errands";
@@ -2511,6 +2953,9 @@ document.addEventListener("click",async e=>{
   else if(d.removeAgent)removeAgent(p,d.removeAgent);
   else if(d.tasks){if($(".cols.focus"))$("#wide").click();filter=d.tasks;$("#sheet").close();tasks(p);$("#taskScroll").scrollTop=0}
   else if(b.id==="more")projectSheet(p);
+  else if(b.id==="openMemory")openMemory(p);
+  else if(b.id==="workingFolders")workingFolders(p);
+  else if(d.backToProject){projectSheet(p);$("#"+d.backToProject).focus()}
   else if(b.id==="addVault")askVault(p);
   else if(b.id==="confirmVault")await addVault(p);
   else if(b.id==="openVault"&&p.vault?.opens==="obsidian_first")vaultIntro(p);
@@ -2587,7 +3032,6 @@ document.addEventListener("submit",async e=>{
     if($("#start").disabled)return;
     const data={path:folder,goal:$("#goal").value,agents:team.map(choiceData)};
     data.internet=$("#createWeb").checked;
-    if($("#createVault").checked)data.vault=true;
     if(directorChoice)data.director=team.indexOf(directorChoice);
     creating=true;updateSetup();
     const r=await send("/api/projects",data);
@@ -3486,8 +3930,6 @@ button.guidance{display:inline-flex;font-size:var(--type-caption);min-height:20p
 .vaultChoice{padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--soft)}
 .vaultChoice:has(:checked){background:var(--tint);border-color:var(--accentUI)}
 .vaultChoice label{cursor:pointer;gap:8px}
-.vaultChoice #createVault{flex:none;width:16px;height:16px;margin:0;accent-color:var(--mint)}
-#createVault:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .vaultChoice .sub{margin:4px 0 0 24px;font-size:var(--type-caption);line-height:1.4}
 .setupInfo #teamHint{margin-top:6px}
 .setupInfo #teamHint.invalid{color:var(--red)}
@@ -3534,6 +3976,7 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 #searchBar input{font-size:var(--type-label);padding:6px 9px}
 .thread{min-height:0;flex:1;position:relative}
 #talk{height:100%;overflow-anchor:none;outline-offset:-3px}
+#transcript{display:flow-root}
 .day{display:flex;align-items:center;gap:12px;color:var(--muted);font-weight:550;font-size:var(--type-small);letter-spacing:.12px;margin:8px 0 15px}
 .day:first-child{margin-top:0}
 .day::before,.day::after{content:"";flex:1;height:1px;background:var(--line)}
@@ -3544,8 +3987,7 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 .msg .plan{font-size:var(--type-small);color:var(--tone);font-weight:600;background:var(--wash);padding:3px 7px;border-radius:var(--radius-control)}
 .msg.system{padding-inline:6px}
 .msg .removed{color:var(--muted);font-weight:440;font-size:var(--type-small)}
-.jump{position:absolute;bottom:4px;left:50%;transform:translateX(-50%);box-shadow:0 3px 12px #10232224;color:var(--accentUI);font-size:var(--type-caption);min-height:30px;padding:5px 12px;border-radius:var(--radius-panel)}
-.jump:active:enabled{transform:translateX(-50%)}
+.jump{flex:none;gap:4px;background:var(--tint);color:var(--accentUI);font-size:var(--type-caption);min-height:28px;padding:4px 9px;border-radius:var(--radius-panel);box-shadow:none}
 .jump svg{width:14px;height:14px}
 #note select{max-width:min(56%,260px);text-overflow:ellipsis;min-height:27px}
 #note textarea{line-height:1.42;height:56px;min-height:36px}
@@ -3951,10 +4393,10 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
 .planRow{padding:13px 15px;border-radius:var(--radius-card);background:var(--soft);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #prefsBody .planSetting{display:flex;align-items:center;gap:12px;background:var(--soft);border-radius:var(--radius-card);padding:12px;margin:0 0 14px;cursor:pointer}
 .planSetting .sub{display:block;font-weight:400}
-#planSwitch,#autoUpdate{appearance:none;flex:none;width:36px;height:22px;border-radius:var(--radius-card);background:var(--muted);padding:3px;margin:0;border:none;cursor:pointer}
-#planSwitch:checked,#autoUpdate:checked{background:#087567}
-#planSwitch::before,#autoUpdate::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
-#planSwitch:checked::before,#autoUpdate:checked::before{margin-left:14px}
+#kirokuSwitch,#planSwitch,#autoUpdate{appearance:none;flex:none;width:36px;height:22px;border-radius:var(--radius-card);background:var(--muted);padding:3px;margin:0;border:none;cursor:pointer}
+#kirokuSwitch:checked,#planSwitch:checked,#autoUpdate:checked{background:#087567}
+#kirokuSwitch::before,#planSwitch::before,#autoUpdate::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#kirokuSwitch:checked::before,#planSwitch:checked::before,#autoUpdate:checked::before{margin-left:14px}
 #phaseLine{gap:12px;font-size:var(--type-label);margin:0 2px 10px}
 #phaseLine strong:first-child{max-width:34%}
 #phaseLine strong:last-child{flex:none;color:var(--accentUI)}
@@ -4118,6 +4560,80 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
  #newform{gap:9px}
  .projectOptions{gap:12px}
 }
+/* Memory and trusted working folders */
+.projectLibraries{display:flex;gap:8px}
+.projectLibraries button{flex:1;gap:6px;padding:8px;color:var(--accentUI);white-space:nowrap}
+.projectLibraries button>svg:last-child{width:14px;margin-left:auto}
+.projectLibraries .count{background:var(--soft)}
+.memoryMac{display:flex;gap:12px;padding:16px;background:var(--soft);border-radius:var(--radius-card);line-height:1.5}
+.memoryMac svg{background:var(--tint);color:var(--accentUI);padding:7px;width:36px;height:36px;border-radius:var(--radius-card)}
+.memoryMac h3{font-size:var(--type-body)}
+.memoryMac p{margin-top:7px}
+#sheet:has(.memoryPage){width:min(638px,94vw);height:min(708px,94vh);padding:23px 25px 17px}
+#sheet[open]:has(.memoryPage){display:flex;flex-direction:column}
+#sheet:has(.memoryPage) header{margin-bottom:6px}
+#sheet #content:has(.memoryPage){min-height:0;flex:1}
+#prefs:has(.memoryPage){height:min(696px,94vh)}
+#prefsNav:has([data-step="8"]){overflow:auto}
+#prefSteps:has([data-step="8"]){margin-top:18px;gap:3px}
+#prefSteps:has([data-step="8"]) button{padding-block:8px}
+#prefsBody:has(.memoryPage){padding-bottom:12px}
+.memoryPage{display:flex;flex-direction:column;gap:12px;height:100%;min-height:305px;line-height:1.46}
+.memoryIntro h3{font-size:var(--type-body)}
+.memoryIntro p{margin-top:4px;line-height:1.5}
+.backProject{justify-self:start;max-width:100%;border:0;gap:4px;min-height:24px;padding:1px 4px 1px 0;color:var(--accentUI)}
+.backProject svg{width:14px}
+.memoryTools .grow{position:relative}
+.memoryTools .grow svg{color:var(--muted);width:16px;position:absolute;left:11px;top:50%;transform:translateY(-50%);pointer-events:none}
+.memoryTools .memoryQuery{font-size:var(--type-label);padding-left:34px;min-height:36px}
+.memoryTools button{white-space:nowrap;min-height:36px}
+.memoryRows{border-block:1px solid var(--line);flex:1;min-height:88px;outline-offset:-3px}
+.memoryRows article{padding:13px 5px 10px}
+.memoryRows article+article{border-top:1px solid var(--line)}
+.memorySource,.memoryActions,.memoryFeedback,#workspaceStatus{font-size:var(--type-caption);color:var(--muted);gap:6px}
+.memorySource svg,.memoryActions svg{width:15px;height:15px}
+.memorySource strong,.memorySource svg,.memoryScope,.memoryFeedback:not(.error),#workspaceStatus:not(.error){color:var(--accentUI)}
+.memorySource time{margin-left:auto}
+.memoryRows article p{line-height:1.5;margin:6px 0;user-select:text;-webkit-user-select:text}
+.memoryActions button{min-height:27px;padding:4px 7px;font-size:var(--type-caption);gap:5px;color:var(--accentUI)}
+.memoryActions [data-memory="forget"]{color:var(--muted)}
+.memoryActions [data-memory="forget"]:hover{color:var(--red);background:var(--dangerFill)}
+.memoryPages{min-height:28px;gap:6px}
+.memoryEmpty{color:var(--muted);font-size:var(--type-label);margin:auto;display:grid;align-content:center;justify-items:center;text-align:center;height:100%;max-width:260px;gap:8px}
+.memoryEmpty svg{width:26px;height:26px;color:var(--accentUI)}
+.memoryRetry{margin:12px 3px}
+.memoryFeedback,#prefs .memoryFeedback.error,#workspaceStatus.error{margin:0}
+.memoryFeedback.error,#workspaceStatus.error{color:var(--red)}
+#prefsBody .memoryPage .planSetting{margin:0;font-size:var(--type-label);line-height:1.4}
+#prefsBody .memoryPage .planSetting .sub{font-size:var(--type-caption);margin-top:3px}
+#memoryEditor,#sheet:has(#folderPanel){width:min(530px,94vw);max-height:94vh}
+#memoryEditor .stack,.shareReview,#folderPanel{grid-template-columns:minmax(0,1fr)}
+#memoryEditor header,#sheet:has(#folderPanel) header{margin-bottom:10px}
+.memoryScope{display:flex;gap:6px;align-items:center;font-size:var(--type-label)}
+.memoryDraft textarea{line-height:1.5;min-height:110px;max-height:32vh;margin:6px 0 3px}
+#memoryCount{text-align:right;font-size:var(--type-caption)}
+#memoryText[aria-invalid=true]+#memoryCount{color:var(--red)}
+#memoryEditor .info{max-height:20vh;line-height:1.5;font-size:var(--type-label)}
+#memoryEditor .shareReview .info{margin:8px 0;max-height:29vh;background:var(--tint);font-size:var(--type-body)}
+#memoryEditor summary{font-weight:560;color:var(--accentUI);font-size:var(--type-label);margin-bottom:5px}
+#memoryEditor .error{margin-top:0}
+#saveSelection{position:fixed;z-index:25;color:var(--accentUI);box-shadow:0 3px 16px #10232233;min-height:32px}
+#workingList{max-height:31vh;font-size:var(--type-label)}
+#workingList .row,#workingList>p{padding:12px 4px;border-top:1px solid var(--line)}
+#workingList bdi{overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+#workingList svg{color:var(--accentUI)}
+#workingList button{padding:5px 9px;min-height:30px;font-size:var(--type-caption)}
+@media(max-height:700px){
+  #prefs:has(.memoryPage) header{padding-top:15px}
+  #prefs:has(.memoryPage) #prefsFoot{padding-block:10px}
+  #prefSteps:has([data-step="8"]) button{padding-block:6px}
+  #prefSteps:has([data-step="8"]){margin-top:12px;gap:2px}
+  .memoryPage{gap:8px}
+  .memoryRows article{padding-block:9px}
+  #sheet:has(.memoryPage){padding-block:16px}
+  #projectControls{gap:9px}
+}
+
 </style>
 </head>
 <body>
@@ -4184,13 +4700,12 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
     <section class="panel" id="chat" aria-label="Conversation">
       <header class="row" data-icon="chat">
         <h2 class="grow">Conversation</h2>
+        <button type="button" class="jump" id="latest" aria-controls="talk" hidden data-icon="down">Jump to latest</button>
         <button class="mini ghost" id="find" title="Search conversation" aria-label="Search conversation" data-icon="search"></button>
         <button class="mini ghost" id="wide" title="Expand conversation" aria-label="Expand conversation" data-icon="expand"></button>
       </header>
       <div class="row" id="searchBar" hidden><input type="search" id="search" aria-label="Search conversation" placeholder="Find a message or agent"><span class="count" id="matches"></span><button id="clearSearch" class="mini ghost" aria-label="Close search" data-icon="x"></button></div>
-      <div class="thread"><div class="scroll" id="talk" aria-label="Messages" tabindex="0"></div>
-        <button class="jump" id="latest" hidden data-icon="down">Latest</button>
-      </div>
+      <div class="thread"><div class="scroll" id="talk" aria-label="Messages" tabindex="0"><div id="transcript"></div></div></div>
       <form class="footer" id="note">
         <textarea id="notetext" rows="2" placeholder="Write a note…" aria-label="Your note" aria-describedby="audience deliveryHint"></textarea>
         <p class="sub" id="audience" hidden></p>
@@ -4253,10 +4768,6 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
       <div class="stack setupInfo"><div class="catalog" id="startCatalog"></div></div>
     </div>
     <div class="projectOptions">
-      <div class="vaultChoice">
-        <label class="row"><input type="checkbox" id="createVault" aria-describedby="vaultHint">Create a vault for this project</label>
-        <p class="sub" id="vaultHint">Agents add notes to a folder inside this project as they work and read them before searching the internet.</p>
-      </div>
       <div id="newAccess"></div>
     </div>
     <div class="row setupFoot">
@@ -4322,6 +4833,8 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:2px solid v
   <div id="updateBody" class="scroll"></div>
   <div id="updateActions" class="actions"></div>
 </dialog>
+<button id="saveSelection" hidden data-icon="memory">Save to memory</button>
+<dialog id="memoryEditor" aria-labelledby="memoryTitle"></dialog>
 <dialog id="sheet" aria-labelledby="heading">
   <header class="row"><h2 class="grow" id="heading"></h2><button class="ghost mini" data-close data-icon="x" aria-label="Close"></button></header>
   <div id="content"></div><p class="error" role="alert" hidden></p>

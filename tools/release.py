@@ -8,6 +8,7 @@
     python3 tools/release.py publish   puts exactly those files on GitHub, and reads them back. Only after someone has installed and approved them
 
 Everything is in the folder "RookTurn Release" beside this repository: the keys, and one folder for each version. RELEASE_FOLDER names another one.
+To include Kiroku from the Make window, stage both pinned archives in "Kiroku VERSION" there before making that version. Finder does not inherit shell settings.
 A version is made once. What was installed and approved is what goes online, so nothing is ever built again in between.
 make can be given the commit it is meant for, and then makes no other. make --reserve signs with the reserve key, for the day the main key is gone.
 """
@@ -135,16 +136,32 @@ def ready(spare=False):
     return run("git", "-C", ROOT, "rev-parse", "HEAD")
 
 
+def build_environment(version):
+    """A version-specific folder opts the Finder build in without a shell setting."""
+    env = os.environ.copy()
+    archives = PLACE / ("Kiroku " + version)
+    if os.path.lexists(archives):
+        env.setdefault("ROOKTURN_KIROKU_ARCHIVES", str(archives.absolute()))
+    return env
+
+
 def make(wanted=None, spare=False):
     commit = ready(spare)
     if wanted and commit != wanted:
         stop("the source has changed since this was prepared. It was meant for %s, and here is %s now." % (wanted[:7], commit[:7]))
     a = about()
     version, at = a["version"], PLACE / a["version"]
-    run(ROOT / "build.sh", "--release", cwd=ROOT)
+    env = build_environment(version)
+    run(ROOT / "build.sh", "--release", cwd=ROOT, env=env)
     app = ROOT / "dist" / (a["name"] + ".app")
     if set(run("/usr/bin/lipo", "-archs", app / "Contents/MacOS" / a["name"]).split()) != {"arm64", "x86_64"}:
         stop("the app is not for both processor types.")
+    if "ROOKTURN_KIROKU_ARCHIVES" in env:
+        import kiroku
+        try:
+            kiroku.verify(app / "Contents")
+        except (OSError, ValueError) as error:
+            stop("Kiroku did not pass the release check. " + str(error))
     build = json.loads((app / "Contents/Resources/app.json").read_text(encoding="utf-8"))["build"]
     work = Path(tempfile.mkdtemp(prefix=".making-", dir=PLACE))
     try:

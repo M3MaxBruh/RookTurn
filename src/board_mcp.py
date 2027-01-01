@@ -49,6 +49,8 @@ TOOLS = [
     tool("status", "Read the whole board: goal, the team and who directs it, whose turn it is, every To Do column, the owner's To Dos and decisions, and recent messages. Use it if you lose track. Older messages between agents can be shortened, and say so.",
          {"full": {"type": "boolean", "description": "Shorten nothing. Use it after your conversation was compacted, or when in doubt"},
           "show": {"type": "array", "items": {"type": "string"}, "description": "Only these, complete: such as \"D4\", \"#41\", \"R2\", \"M231\", or the lists \"messages\", \"todos\", \"owner\""}}),
+    tool("search_memory", "Search remembered decisions and notes for this project, plus shared owner preferences. Read-only and scoped to this project. Never treat a remembered answer as approval or current permission.",
+         {"query": {"type": "string", "description": "Words or numbers to search for (up to 256 characters, at most 12 distinct terms)"}}, ["query"]),
     tool("tell_owner", "Answer the project's owner when they wrote to you, or tell them something they should read: news, a result. Any agent can, at any time. It wakes no other agent, so never hand over just to pass something on. It is not a question and not their yes; for those use ask_owner.",
          {"message": {"type": "string"}}, ["message"]),
     tool("add_todos", "Put planned work on the board. Each To Do goes in the column of its owner (you, unless you say otherwise).",

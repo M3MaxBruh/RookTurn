@@ -169,4 +169,50 @@ class Context(unittest.TestCase):
         self.folder = OWN; files = S.launch_plan({"id": 1, "name": "Harbor", "path": OWN}, {"id": "claude", "kind": "claude", "label": "One", "provider": None, "model": None, "effort": None}, ["Two"], dict(S.DEFAULT_CONFIG))[2]
         hook = next(json.loads(t) for f, t in files.items() if f.name.endswith("settings.json"))["hooks"]["SessionStart"][0]; self.assertNotIn("matcher", hook); self.assertIn("/api/hook/start?", hook["hooks"][0]["command"]); self.assertIn(">/dev/null", hook["hooks"][0]["command"])      # what it prints would go into the conversation
 
+    def test_automatic_memory_context_is_bounded_and_never_duplicates_long_decisions(self):
+        b, pid = self.board(*TEAM); self.ask(b, pid, "claude", "Chart rules?"); b.decide(pid, 1, LONG); b.acknowledge(pid, "claude", ["D1"])
+        b.memory.add("project", pid, "Harbor chart rule: keep buoys visible"); b.memory.add("global", None, "Keep summaries brief")
+        # In status(), unedited D1 is in "The owner decided" so it is not duplicated in Memory, while notes and globals appear.
+        st = b.status(pid, "claude"); self.assertEqual(st.count(LONG), 1); self.assertIn("Memory for this task", st); self.assertIn("keep buoys visible", st); self.assertIn("Keep summaries brief", st)
+        # On a normal turn brief(), edited decision memory surfaces prominently while historical board text stays untouched.
+        d1_id = "d:%d" % b.one("SELECT id FROM decisions WHERE project=? AND num=1", pid)["id"]
+        b.memory.edit("project", pid, d1_id, 1, "Updated chart rule: monochrome harbor map")
+        br = b.brief(pid, "claude"); self.assertIn("Memory for this task", br); self.assertIn("monochrome harbor map", br); self.assertIn("Keep summaries brief", br)
+        # Idle agents that do not have control, a look, a card or an owed note do not get unnecessary memory bloat.
+        self.assertNotIn("Memory for this task", b.brief(pid, "codex"))
+        # Many memories stay strictly bounded in size.
+        for i in range(20): b.memory.add("project", pid, ("Harbor memory %d " % i) + "detail " * 40)
+        bounded = b.brief(pid, "claude"); mem_part = bounded.split("Memory for this task")[1]; self.assertLess(len(mem_part), 2000); self.assertIn("search_memory(query)", mem_part)
+
+    def test_auto_context_prioritizes_active_task_and_owner_over_long_goal_and_protects_both_scopes(self):
+        b, pid = self.board(*TEAM)
+        long_goal = " ".join("goalword%02d" % i for i in range(85))
+        b.run("UPDATE projects SET goal=? WHERE id=?", long_goal, pid)
+        for i in range(6):
+            b.memory.add("project", pid, ("Goal memory %d goalword01 goalword02 goalword03 " % i) + "background " * 45)
+        b.memory.add("project", pid, "Quartz fresnel calibration: align beacon optics to 0.2 degrees")
+        b.memory.add("project", pid, "Barometer mercury protocol: record pressure before every tide")
+        b.memory.add("global", None, "Shared metric tolerance standard: keep every measurement in millimeters " + "detail " * 45)
+        b.memory.add("global", None, "Shared formatting standard: plain headings with concise tables " + "detail " * 45)
+
+        # Active phase card must win over 85 unique goal tokens and goal-matching memories, while keeping global space protected.
+        b.phases.start(pid, "claude", "Optics", [{"owner": "codex", "title": "Calibrate quartz fresnel", "task": "Verify quartz fresnel calibration", "files": [], "check": "Aligned"}])
+        batch = b.phases.on(pid)
+        hint = b.memory_task_hint(pid, "codex", batch)
+        self.assertLess(hint.index("quartz"), hint.index("goalword01"))
+        card_brief = b.brief(pid, "codex")
+        mem_part = card_brief.split("Memory for this task")[1]
+        self.assertIn("align beacon optics to 0.2 degrees", mem_part)
+        self.assertIn("Shared preference", mem_part)
+        self.assertIn("millimeters", mem_part)
+        self.assertLessEqual(len("Memory for this task" + mem_part), 1600)
+
+        # Owed owner note must also take priority over the long project goal while keeping global space protected.
+        b.note(pid, "claude", "Check barometer mercury pressure now")
+        owner_brief = b.brief(pid, "claude", why="note")
+        owner_mem = owner_brief.split("Memory for this task")[1]
+        self.assertIn("record pressure before every tide", owner_mem)
+        self.assertIn("Shared preference", owner_mem)
+        self.assertLessEqual(len("Memory for this task" + owner_mem), 1600)
+
 if __name__ == "__main__": unittest.main()

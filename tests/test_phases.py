@@ -328,5 +328,36 @@ class Phase(unittest.TestCase):
         self.assertIs(turn.call_args[0][1], L.ANSWERING); use("tell_owner", message="Soon"); self.work("codex", 1); self.assertIn("check_cards", use("done", message="x")[0]); self.assertTrue(self.hear("claude")); a.give_up("I got lost"); self.assertIsNone(self.hear("claude")); self.assertIsNone(self.hear("claude")); self.assertEqual([e["title"] for e in b.q("SELECT title FROM errands")], ["Claude could not check the cards"])
         b.note(self.pid, "claude", "Try again"); self.assertIn("All 1 cards", self.hear("claude")); self.assertEqual(use("check_cards", cards=[back(1)])[1], True); self.work("codex", 1); self.assertEqual(use("check_cards", cards=yes(1))[1], False)
 
+    def test_director_hears_once_when_phase_worker_needs_owner(self):
+        """A waiting phase director hears once per worker approval hold with a safe summary, never loops, preserves submitted cards and respects STOP."""
+        b = self.board("claude", "codex", "gemini")
+        self.begin(card("codex", "build parser", "a.py"), card("gemini", "run checks", "b.py"))
+        self.work("codex", 1, "Parser ready")
+        self.go("gemini", "start_todo", number=2)
+        self.assertIsNone(self.hear("claude"))
+        ask = b.approvals.add(self.pid, "gemini", source="screen", kind="other", title="Needs an answer in its window", text="python3 -c 'SECRET_PHASE_CMD'", why="Only its own window can answer this.")
+        text = self.hear("claude")
+        self.assertIsNotNone(text)
+        self.assertIn("#2 Gemini (gemini) · run checks", text)
+        self.assertIn("owner", text.lower())
+        self.assertIn("wait", text.lower())
+        self.assertNotIn("SECRET_PHASE_CMD", text)
+        self.assertNotIn("python3", text)
+        self.assertIsNone(self.hear("claude"))
+        self.assertEqual(self.states(), {1: "submitted", 2: "running"})
+        # Paused team is never woken for a new approval.
+        b.stop_work(self.pid, True)
+        ask2 = b.approvals.add(self.pid, "gemini", source="hook", kind="command", title="Run a command", text="echo secret_paused")
+        self.assertIsNone(self.hear("claude"))
+        b.stop_work(self.pid, False)
+        b.approvals.settle(self.pid, ask, "window")
+        b.approvals.settle(self.pid, ask2, "window")
+        self.go("gemini", "finish_todo", number=2, result="Checks passed")
+        review = self.hear("claude")
+        self.assertIn("All 2 cards are in", review)
+        self.assertIn("Parser ready", review)
+        self.assertIn("Checks passed", review)
+        self.assertIn("finished", self.go("claude", "check_cards", cards=yes(1, 2)))
+
 if __name__ == "__main__":
     unittest.main()

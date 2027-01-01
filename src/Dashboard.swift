@@ -41,7 +41,7 @@ func ours(_ said: [String: Any]?) -> Bool {
 }
 
 let dataFolder = testing["BOARD_DATA"] ?? NSHomeDirectory() + "/Library/Application Support/" + (about["data_folder"] as? String ?? "Dashboard")
-/// Where the board takes answers to approvals, and the orders of an update. Only this program may use it.
+/// Where the board takes approvals, updates, working folders and Memory from this window.
 let answersPath = dataFolder + "/run/answers.sock"
 
 /// Hands one answer to the board over its private socket, and returns what the board said. Nil if it could not be delivered.
@@ -61,21 +61,71 @@ func deliver(_ answer: [String: Any], wait: Int = 20) -> [String: Any]? {
     let joined = withUnsafePointer(to: &at) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
     guard joined == 0 else { return nil }
 
-    func line() -> [String: Any]? {
-        var got = Data(), byte: UInt8 = 0
-        while got.count < 100_000, read(fd, &byte, 1) == 1 {
-            if byte == 10 { return (try? JSONSerialization.jsonObject(with: got)) as? [String: Any] }
-            got.append(byte)
+    // Each exchange has exactly one line in each direction. Require its terminator
+    // within the byte budget and decode only after all UTF-8 bytes have arrived.
+    func line(limit: Int = 100_000, overflow: [String: Any]? = nil) -> [String: Any]? {
+        var got = Data(), buffer = [UInt8](repeating: 0, count: 16_384)
+        while got.count < limit {
+            let capacity = min(buffer.count, limit - got.count)
+            let n = read(fd, &buffer, capacity)
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { return nil }
+            if let end = buffer[..<n].firstIndex(of: 10) {
+                guard end == n - 1 else { return nil }
+                got.append(contentsOf: buffer[..<end])
+                return (try? JSONSerialization.jsonObject(with: got)) as? [String: Any]
+            }
+            got.append(contentsOf: buffer[..<n])
         }
-        return nil
+        return overflow
     }
     guard let hello = line(), hello["port"] as? Int == boardURL.port, let once = hello["once"] as? String else { return nil }
     var out = answer
     out["once"] = once
     guard var data = try? JSONSerialization.data(withJSONObject: out) else { return nil }
     data.append(10)
-    guard data.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == data.count else { return nil }
+    let sent = data.withUnsafeBytes { bytes -> Bool in
+        var offset = 0
+        while offset < bytes.count {
+            let n = write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { return false }
+            offset += n
+        }
+        return true
+    }
+    guard sent else { return nil }
+    if answer.count == 1, answer["memory"] != nil {
+        return line(limit: 4 * 1024 * 1024, overflow: ["ok": false, "error": "The memory reply was too large. Try a narrower search."])
+    }
     return line()
+}
+
+/// This handler returns plain values through WebKit's Promise, never JavaScript source.
+@MainActor
+final class MemoryHandler: NSObject, WKScriptMessageHandlerWithReply {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        let origin = message.frameInfo.securityOrigin
+        guard message.name == "memory", message.frameInfo.isMainFrame,
+              origin.`protocol` == boardURL.scheme, origin.host == boardURL.host, origin.port == boardURL.port,
+              let page = message.webView?.url, page.scheme == boardURL.scheme, page.host == boardURL.host, page.port == boardURL.port,
+              let request = message.body as? [String: Any], request.count == 2,
+              let action = request["action"] as? String,
+              ["list", "add", "edit", "share", "forget", "setup"].contains(action),
+              let data = request["data"] as? [String: Any] else {
+            replyHandler(["ok": false, "error": "The Mac window refused this memory request."], nil)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            // Never promote page-supplied keys to the private socket envelope.
+            let envelope: [String: Any] = ["memory": ["action": action, "data": data]]
+            let response = JSONSerialization.isValidJSONObject(envelope) ? deliver(envelope) : nil
+            DispatchQueue.main.async {
+                replyHandler(response ?? ["ok": false, "error": "The Mac window couldn’t confirm the result. Check Memory before trying again."], nil)
+            }
+        }
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
@@ -115,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         config.userContentController.add(self, name: "dashboard")
         config.userContentController.add(self, name: "approval")
         config.userContentController.add(self, name: "update")
+        config.userContentController.addScriptMessageHandler(MemoryHandler(), contentWorld: .page, name: "memory")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -291,11 +342,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         let from = message.frameInfo.securityOrigin
-        guard message.frameInfo.isMainFrame, from.host == boardURL.host, from.port == boardURL.port else { return }
+        guard message.frameInfo.isMainFrame, from.`protocol` == boardURL.scheme, from.host == boardURL.host, from.port == boardURL.port else { return }
         if message.name == "approval" { return approve(message.body) }
         if message.name == "update" { return updates.handle(message.body) }
         guard message.name == "dashboard" else { return }
-        if let theme = (message.body as? [String: Any])?["theme"] as? String { return dress(theme) }
+        if let body = message.body as? [String: Any] {
+            if let theme = body["theme"] as? String { return dress(theme) }
+            if let action = body["workspace"] as? String { return workspace(action, body) }
+            return
+        }
         guard message.body as? String == "choose-folder" else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -309,6 +364,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             guard let data = try? JSONSerialization.data(withJSONObject: [path]), let list = String(data: data, encoding: .utf8) else { return }
             self.web.evaluateJavaScript("folderChosen(\(list)[0])", completionHandler: nil)
         }
+    }
+
+    /// Parse a strict integer from a JavaScript message dictionary without accepting booleans.
+    func strictInt(_ value: Any?) -> Int? {
+        guard let num = value as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
+        let d = num.doubleValue
+        guard d.isFinite, d.rounded() == d, d >= Double(Int.min), d <= Double(Int.max) else { return nil }
+        return num.intValue
+    }
+
+    /// JSON-safe main-frame callback for trusted Gemini working folder operations.
+    func workspaceReply(_ payload: [String: Any]) {
+        guard let current = self.web.url, current.scheme == boardURL.scheme, current.host == boardURL.host, current.port == boardURL.port else { return }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload), var text = String(data: data, encoding: .utf8) else { return }
+        text = text.replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        self.web.evaluateJavaScript("window.workspaceAnswered?.(\(text))", completionHandler: nil)
+    }
+
+    /// Add or remove a trusted working folder for Gemini on one project. Add always picks via NSOpenPanel and ignores any path from JavaScript.
+    func workspace(_ action: String, _ body: [String: Any]) {
+        guard let project = strictInt(body["project"]), project > 0 else { return }
+        if action == "add" {
+            if window.attachedSheet != nil {
+                return workspaceReply(["project": project, "ok": false, "error": "Finish choosing a folder first.", "cancelled": false])
+            }
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.resolvesAliases = true
+            panel.prompt = "Trust Folder"
+            panel.message = "Choose an extra working folder for Gemini in this project.\nGemini may read, edit, and load project settings or tools from this folder on its next launch or reconnect. Only choose folders you trust."
+            panel.beginSheetModal(for: window) { answer in
+                guard answer == .OK, let path = panel.url?.path, !path.isEmpty else {
+                    return self.workspaceReply(["project": project, "ok": false, "error": "", "cancelled": true])
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let said = deliver(["workspace": "add", "project": project, "path": path])
+                    let reply: [String: Any] = [
+                        "project": project,
+                        "ok": said?["ok"] as? Bool ?? false,
+                        "error": said?["error"] as? String ?? (said == nil ? "The choice did not reach the board, so nothing was changed." : ""),
+                        "cancelled": false,
+                    ]
+                    DispatchQueue.main.async { self.workspaceReply(reply) }
+                }
+            }
+            return
+        }
+        if action == "remove" {
+            guard let path = body["path"] as? String, !path.isEmpty else {
+                return workspaceReply(["project": project, "ok": false, "error": "Choose a folder to remove.", "cancelled": false])
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let said = deliver(["workspace": "remove", "project": project, "path": path])
+                let reply: [String: Any] = [
+                    "project": project,
+                    "ok": said?["ok"] as? Bool ?? false,
+                    "error": said?["error"] as? String ?? (said == nil ? "The request did not reach the board, so nothing was changed." : ""),
+                    "cancelled": false,
+                ]
+                DispatchQueue.main.async { self.workspaceReply(reply) }
+            }
+            return
+        }
+        workspaceReply(["project": project, "ok": false, "error": "Unknown workspace action.", "cancelled": false])
     }
 
     /// Allow or Deny was clicked. The page hears whether it counted.

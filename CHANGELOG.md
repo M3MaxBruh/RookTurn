@@ -2,6 +2,15 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.15.0
+
+- **Memory.** Open **Memory** in a project's **⋯** menu in the Mac app to search, edit, or forget answered decisions and notes without changing history. Click **Save to memory** on selected text, or **Share a copy** for **Settings → Memory**.
+- **My rules for every project** stays separate and takes priority. Remembered answers never grant permission, and optional Kiroku search starts off.
+- **Working folders for Gemini.** Open **Working folders** in a project's **⋯** menu in the Mac app to add or remove trusted folders for Gemini's next launch.
+- **Approval alerts** catch live Gemini command, file, and post-denial prompts, stop false Codex input cards, and alert a waiting director once.
+- **Conversation scrolling** follows new replies and shows **Jump to latest** when you scroll up.
+- **Vaults** move to the project's **⋯** menu (**Add a vault to this project**) instead of New project.
+
 ## 0.14.0
 
 - **Internet access for local agents** starts off in every project. Turn it on when you start a project, in its menu, or when adding a local agent. You can switch it off during a turn.
