@@ -3978,7 +3978,8 @@ main:has(.focus) .compact#showInbox{display:inline-flex}
 #searchBar{padding:8px 14px;border-bottom:1px solid var(--line)}
 #searchBar input{font-size:var(--type-label);padding:6px 9px}
 .thread{min-height:0;flex:1;position:relative}
-#talk{height:100%;overflow-anchor:none;outline-offset:-3px}
+/* A rebound while the transcript grows can look like a scroll back into history. */
+#talk{height:100%;overflow-anchor:none;overscroll-behavior-y:none;outline-offset:-3px}
 #transcript{display:flow-root}
 .day{display:flex;align-items:center;gap:12px;color:var(--muted);font-weight:550;font-size:var(--type-small);letter-spacing:.12px;margin:8px 0 15px}
 .day:first-child{margin-top:0}

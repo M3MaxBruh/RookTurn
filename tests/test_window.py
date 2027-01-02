@@ -61,6 +61,10 @@ class Window(B.Flow):
                 },
                 switchTo:other=>{show(other?q:p);return talk.querySelector(".msg:last-child").dataset.msg}
             };
+            /* A rebound from past the bottom can look like a reader scrolling back
+               when a reply or a resize moves the bottom during the gesture. */
+            chatTest.minGap=0;
+            talk.addEventListener("scroll",()=>{chatTest.minGap=Math.min(chatTest.minGap,chatTest.gap())});
             show(p);
             return [talk.scrollTop>0,chatTest.following()];
         })()""".replace("\n", " ")), [True, True])
@@ -102,6 +106,7 @@ class Window(B.Flow):
         scroll(-200)
         self.assertEqual(self.js("chatTest.reply()"), "205")
         follows()
+        self.assertGreaterEqual(self.js("chatTest.minGap"), -1)
         scroll(100)
         self.assertEqual(self.js("chatTest.switchTo(true)"), "520")
         follows()
