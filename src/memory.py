@@ -833,9 +833,10 @@ class Memory:
                     break
         return picked
 
-    def auto_context(self, pid, task_hint="", skip_decisions=(), already_text="", goal_hint=""):
+    def auto_context(self, pid, task_hint="", skip_decisions=(), already_text="", goal_hint="", skip_recalled=(), shown_out=None):
         """Bounded, labelled, native-only memory selection for the current task. Caller holds board.cond."""
         skip_ids = {"d:%d" % int(x) for x in skip_decisions}
+        recalled_keys = set(skip_recalled)
         proj_all = self._project_records(pid)
         global_all = self._global_records()
         if not proj_all and not global_all:
@@ -843,8 +844,12 @@ class Memory:
 
         proj_candidates = []
         for rec in proj_all:
-            # Skip unedited decisions already present in full in this exact same message.
+            # Skip unedited decisions already present in full in this exact same message
+            # or already delivered in full in this conversation.
             if rec["source"] == "decision" and not rec["edited"] and rec["id"] in skip_ids:
+                continue
+            # Skip decisions already auto-recalled at this revision in this conversation.
+            if rec["source"] == "decision" and (rec["id"], rec["revision"]) in recalled_keys:
                 continue
             if len(rec["text"]) >= 40 and rec["text"] in already_text:
                 continue
@@ -906,6 +911,9 @@ class Memory:
         shown = len(shown_entries)
         if not shown:
             return ""
+        if shown_out is not None:
+            shown_out.extend(proj_picked[:p_next])
+            shown_out.extend(global_picked[:g_next])
         lines = [header] + [entry for entry, _ in shown_entries]
         total_available = len(proj_all) + len(global_all)
         if total_available > shown:

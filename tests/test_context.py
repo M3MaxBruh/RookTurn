@@ -215,4 +215,168 @@ class Context(unittest.TestCase):
         self.assertIn("Shared preference", owner_mem)
         self.assertLessEqual(len("Memory for this task" + owner_mem), 1600)
 
+    def test_unchanged_decision_memories_do_not_repeat_across_ordinary_turns(self):
+        b, pid = self.board(*TEAM)
+        d1_num = self.ask(b, pid, "claude", "Theme choice?")
+        b.decide(pid, d1_num, "Cobalt dark theme")
+        d1_row_id = b.one("SELECT id FROM decisions WHERE project=? AND num=?", pid, d1_num)["id"]
+        d1_mid = "d:%d" % d1_row_id
+        # Normal delivery puts D1 in claude's knows; ack moves it to acknowledged history.
+        first_claude = b.brief(pid, "claude")
+        self.assertIn("Cobalt dark theme", first_claude)
+        self.assertIn(("D1", "Cobalt dark theme"), b.facts(pid, "claude")["knows"])
+        b.acknowledge(pid, "claude", ["D1"])
+
+        # Project notes and shared preferences still appear on ordinary turns while unchanged D1 is skipped.
+        b.memory.add("project", pid, "Harbor project note: keep pier drawings offline")
+        b.memory.add("global", None, "Shared preference: keep summaries concise")
+        for _ in range(2):
+            br = b.brief(pid, "claude")
+            self.assertIn("Memory for this task", br)
+            self.assertNotIn("Cobalt dark theme", br)
+            self.assertIn("keep pier drawings offline", br)
+            self.assertIn("keep summaries concise", br)
+
+        # Fresh/cleared persistent agent (no unread D1 mail left in inbox) gets first recall once,
+        # without marking D1 delivered in knows, so a later To Do resting on D1 still receives
+        # authoritative delivery via rests_on.
+        b.drain(pid, "codex")
+        b.forget(pid, "codex")
+        codex_turn1 = b.brief(pid, "codex", why="turn")
+        self.assertIn("Memory for this task", codex_turn1)
+        self.assertIn("Cobalt dark theme", codex_turn1)
+        self.assertNotIn(("D1", "Cobalt dark theme"), b.facts(pid, "codex")["knows"])
+        self.assertIn((d1_mid, 1), b.facts(pid, "codex")["recalled"])
+
+        codex_turn2 = b.brief(pid, "codex", why="turn")
+        self.assertNotIn("Cobalt dark theme", codex_turn2)
+        self.assertIn("keep pier drawings offline", codex_turn2)
+        self.assertIn("keep summaries concise", codex_turn2)
+
+        b.add_todos(pid, "owner", [{"title": "Style the harbor map as D1 says", "owner": "codex"}])
+        codex_turn3 = b.brief(pid, "codex", why="turn")
+        self.assertIn("Your To Dos rest on this: D1", codex_turn3)
+        self.assertEqual(codex_turn3.count("Cobalt dark theme"), 1)
+        self.assertIn(("D1", "Cobalt dark theme"), b.facts(pid, "codex")["knows"])
+        codex_turn4 = b.brief(pid, "codex", why="turn")
+        self.assertNotIn("Cobalt dark theme", codex_turn4)
+
+        # A clipped excerpt in knows does not block first recall or later full rests_on delivery.
+        d2_num = self.ask(b, pid, "claude", "Chart policy?")
+        b.decide(pid, d2_num, LONG)
+        clipped_turn = b.brief(pid, "claude-2", why="turn")
+        self.assertIn("status with show [\"D2\"]", clipped_turn)
+        self.assertNotIn("never delete a chart", clipped_turn)
+        self.assertNotIn(("D2", LONG), b.facts(pid, "claude-2")["knows"])
+        b.acknowledge(pid, "claude", ["D2"])
+        c2_recall1 = b.brief(pid, "claude-2", why="turn")
+        self.assertIn("Keep the harbor map offline", c2_recall1)
+        self.assertNotIn(("D2", LONG), b.facts(pid, "claude-2")["knows"])
+        c2_recall2 = b.brief(pid, "claude-2", why="turn")
+        self.assertNotIn("Keep the harbor map offline", c2_recall2)
+        b.add_todos(pid, "owner", [{"title": "Review charts as D2 says", "owner": "claude-2"}])
+        c2_rests = b.brief(pid, "claude-2", why="turn")
+        self.assertIn("Your To Dos rest on this: D2", c2_rests)
+        self.assertEqual(c2_rests.count(LONG), 1)
+        self.assertNotIn(LONG, b.brief(pid, "claude-2", why="turn"))
+
+        # Editing a decision memory surfaces each new revision once, then stops until edited again.
+        b.memory.edit("project", pid, d1_mid, 1, "Updated theme: midnight slate")
+        self.assertIn("midnight slate", b.brief(pid, "claude"))
+        self.assertNotIn("midnight slate", b.brief(pid, "claude"))
+        b.memory.edit("project", pid, d1_mid, 2, "Final theme: harbor navy")
+        self.assertIn("harbor navy", b.brief(pid, "claude"))
+        self.assertNotIn("harbor navy", b.brief(pid, "claude"))
+
+        # Explicit status and search_memory always return the decision regardless of knows/recalled.
+        for _ in range(2):
+            st = b.status(pid, "claude")
+            self.assertIn("The owner decided:", st)
+            self.assertIn("Cobalt dark theme", st)
+            self.assertIn("harbor navy", st)
+        self.assertIn("harbor navy", b.status(pid, "claude", full=True))
+        self.assertIn("Cobalt dark theme", b.status(pid, "claude", show=["D1"]))
+        b.cond.release()
+        try:
+            self.assertIn("harbor navy", b.search_memory(pid, "claude", {"query": "navy"}))
+        finally:
+            b.cond.acquire()
+
+        # After status shows an unchanged decision to a fresh agent, the immediate next ordinary turn
+        # does not redundantly repeat it, while knows stays separate so rests_on still delivers it.
+        b.forget(pid, "codex")
+        b.run("DELETE FROM todos WHERE project=?", pid)
+        st_codex = b.status(pid, "codex")
+        self.assertIn("harbor navy", st_codex)
+        self.assertIn("Cobalt dark theme", st_codex)
+        self.assertNotIn(("D1", "Cobalt dark theme"), b.facts(pid, "codex")["knows"])
+        self.assertNotIn("harbor navy", b.brief(pid, "codex", why="turn"))
+        b.add_todos(pid, "owner", [{"title": "Check colors as D1 says", "owner": "codex"}])
+        self.assertIn("Your To Dos rest on this: D1", b.brief(pid, "codex", why="turn"))
+
+        # Fresh, compacted, new-session, reconnected or cancelled conversations clear recalled.
+        handler = mock.Mock(board=b)
+        hook = lambda kind, **d: S.Handler.hook(handler, kind, pid, "claude", d)
+        old_sid, new_sid = ("%08x-0000-4000-8000-000000000000" % i for i in (11, 12))
+        hook("seen", session_id=old_sid)
+        self.assertIn("harbor navy", b.brief(pid, "claude"))
+        self.assertNotIn("harbor navy", b.brief(pid, "claude"))
+        for reset in (
+            lambda: b.forget(pid, "claude"),
+            lambda: hook("start", source="compact", session_id=old_sid),
+            lambda: hook("seen", session_id=new_sid),
+            lambda: (b.bye(pid, "claude"), b.beat(pid, "claude")),
+            lambda: b.cancel_wait(pid, "claude", True),
+        ):
+            reset()
+            self.assertEqual(b.facts(pid, "claude")["recalled"], set())
+            self.assertIn("harbor navy", b.brief(pid, "claude"))
+            self.assertNotIn("harbor navy", b.brief(pid, "claude"))
+
+    def test_stateless_local_agents_still_receive_decision_memories_every_turn(self):
+        b, pid = self.board("claude", "local", "claude")
+        b.run("UPDATE agents SET kind='local', provider='omlx', model='m' WHERE kind='local'")
+        who = b.ids(pid)[1]
+        self.ask(b, pid, "claude", "Buoy color?")
+        b.decide(pid, 1, "Signal orange")
+        b.acknowledge(pid, "claude", ["D1"])
+        d1_mid = "d:%d" % b.one("SELECT id FROM decisions WHERE project=? AND num=1", pid)["id"]
+        b.memory.edit("project", pid, d1_mid, 1, "Signal orange with reflective strip")
+
+        # Direct brief() and wait() both deliver decision memories on every turn without populating recalled.
+        for _ in range(2):
+            br = b.brief(pid, who, why="turn")
+            self.assertIn("Memory for this task", br)
+            self.assertIn("Signal orange with reflective strip", br)
+            self.assertEqual(b.facts(pid, who)["recalled"], set())
+        for _ in range(2):
+            b.run("UPDATE projects SET turn=? WHERE id=?", who, pid)
+            w = b.wait(pid, who, 0.01)
+            self.assertIn("Memory for this task", w)
+            self.assertIn("Signal orange with reflective strip", w)
+
+    def test_budget_evicted_decisions_are_not_marked_recalled(self):
+        b, pid = self.board(*TEAM)
+        for i in range(1, 7):
+            num = self.ask(b, pid, "claude", "Topic%d choice?" % i)
+            b.decide(pid, num, "Answer token%d only" % i)
+            b.acknowledge(pid, "claude", ["D%d" % num])
+        b.drain(pid, "codex")
+        b.forget(pid, "codex")
+        b.add_todos(pid, "owner", [{"title": "Work on topic1 topic2 topic3 topic4", "owner": "codex"}])
+        t1 = b.brief(pid, "codex", why="turn")
+        for i in range(1, 5):
+            self.assertIn("token%d" % i, t1)
+        for i in (5, 6):
+            self.assertNotIn("token%d" % i, t1)
+        self.assertEqual(len(b.facts(pid, "codex")["recalled"]), 4)
+
+        b.run("DELETE FROM todos WHERE project=?", pid)
+        b.add_todos(pid, "owner", [{"title": "Now check topic5 and topic6", "owner": "codex"}])
+        t2 = b.brief(pid, "codex", why="turn")
+        for i in range(1, 5):
+            self.assertNotIn("token%d" % i, t2)
+        for i in (5, 6):
+            self.assertIn("token%d" % i, t2)
+
 if __name__ == "__main__": unittest.main()

@@ -521,11 +521,11 @@ class Board:
             "window": None, "shut": "", "reopened": 0.0,      # window: what was last seen of its own Terminal window. shut: why it is gone, if the owner closed that. reopened: when it was opened again for that reason
             "warned": {},      # (plan, limit) -> the reset of the one it was told is low
             "doubt": 0.0,      # since when a turn that ended with an error may have been the end of its plan
-            "fresh": True, "knows": set(), "had": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full
+            "fresh": True, "knows": set(), "had": set(), "recalled": set()})      # in this conversation. fresh: no status yet. knows: which of the owner's answers it was given. had: which messages (M12) and results (#3) it wrote or was given in full. recalled: (memory id, revision) decision memories already shown in automatic context
 
     def forget(self, pid, agent):
         """Its conversation is new, was cleared or was shortened, so it may no longer have what the board told it."""
-        self.facts(pid, agent).update(fresh=True, knows=set(), had=set())
+        self.facts(pid, agent).update(fresh=True, knows=set(), had=set(), recalled=set())
 
     def settling(self, pid, agent):
         """The board has just opened and this agent has not been heard from: its terminal may still be open. Not after a proper quit, which ended it."""
@@ -1051,22 +1051,27 @@ class Board:
         parts = [self.memory_active_hint(pid, agent, batch), p["goal"]]
         return "\n".join(x for x in parts if x)
 
-    def memory_skip_decisions(self, pid, agent, full, batch, mail):
-        """Decision row ids already printed in this message so unedited ones are not duplicated."""
+    def memory_skip_decisions(self, pid, agent, full, batch, mail, knows=None):
+        """Decision row ids already printed in this message, or already delivered in full in this conversation."""
         skip = {r["id"] for r in self.q("SELECT id FROM decisions WHERE project=? AND answered IS NOT NULL AND acked IS NULL", pid)}
         jobs = self.todos(pid, agent, "open", "doing", "blocked")
-        acked = self.q("SELECT id, num, todo FROM decisions WHERE project=? AND acked IS NOT NULL ORDER BY num", pid)
+        acked = self.q("SELECT id, num, todo, answer FROM decisions WHERE project=? AND acked IS NOT NULL ORDER BY num", pid)
+        persistent = not full and self.member(pid, agent)["kind"] != "local"
+        if knows is None:
+            knows = self.facts(pid, agent)["knows"]
         for x in acked:
             key = "D%d" % x["num"]
             if any(t["id"] == x["todo"] or re.search(r"\b%s\b" % key, t["title"]) for t in jobs):
                 skip.add(x["id"])
             if any(NEWS_OF.match(m) and NEWS_OF.match(m)[1] == key for m in mail):
                 skip.add(x["id"])
+            if persistent and x["answer"] and (key, x["answer"]) in knows:
+                skip.add(x["id"])
         if full or (not batch and self.member(pid, agent)["kind"] == "local"):
             skip |= {x["id"] for x in acked[-12:]}
         return skip
 
-    def memory_block(self, pid, agent, why, full, batch, mail, text):
+    def memory_block(self, pid, agent, why, full, batch, mail, text, knows=None):
         """Bounded, labelled, native-only automatic memory selection for the current task."""
         p = self.project(pid)
         active = bool(full or p["turn"] == agent or why in ("turn", "card", "look", "note") or self.look_for(pid, agent) or self.owed(pid, agent) or (batch and self.phases.next(self.phases.cards(batch), agent)))
@@ -1074,13 +1079,21 @@ class Board:
             return ""
         if batch and p["turn"] == agent and not full and not self.phases.unsettled(batch) and not self.owed(pid, agent):
             return ""
-        return self.memory.auto_context(
+        is_persistent = self.member(pid, agent)["kind"] != "local"
+        f = self.facts(pid, agent)
+        shown = [] if is_persistent else None
+        out = self.memory.auto_context(
             pid,
             self.memory_active_hint(pid, agent, batch),
-            self.memory_skip_decisions(pid, agent, full, batch, mail),
+            self.memory_skip_decisions(pid, agent, full, batch, mail, knows=knows),
             text,
             goal_hint=p["goal"] or "",
+            skip_recalled=f["recalled"] if (is_persistent and not full) else (),
+            shown_out=shown,
         )
+        if is_persistent and shown:
+            f["recalled"].update((r["id"], r["revision"]) for r in shown if r["source"] == "decision")
+        return out
 
     def search_memory(self, pid, agent, args):
         """Read-only search strictly scoped to this board session's project and global preferences. Never hold self.cond."""
@@ -1156,7 +1169,7 @@ class Board:
             more = self.owner_lines(pid, agent, knows, full) if agent == d else self.rests_on(pid, agent, knows)
             more = ([self.team_line(pid, agent)] if agent == d and self.phases.unsettled(batch) else []) + more + [x for x in (self.ack_line(pid, agent, knows),) if x]
             out_text = "\n".join(lines + ([""] + more if more else []))
-            mem = self.memory_block(pid, agent, why, full, batch, mail, out_text)
+            mem = self.memory_block(pid, agent, why, full, batch, mail, out_text, knows=knows)
             return out_text + ("\n\n" + mem if mem else "")
         short = bool(d) and d != agent and not full      # the director hands out the work, so a member needs only its own
         lines += ["", self.team_line(pid, agent, short), "Your To Dos: " + self.listing(pid, agent)]
@@ -1171,7 +1184,7 @@ class Board:
         lines += self.owner_lines(pid, agent, knows, full)
         ack = self.ack_line(pid, agent, knows)
         out_text = "\n".join(lines + (["", ack] if ack else []))
-        mem = self.memory_block(pid, agent, why, full, batch, mail, out_text)
+        mem = self.memory_block(pid, agent, why, full, batch, mail, out_text, knows=knows)
         return out_text + ("\n\n" + mem if mem else "")
 
     def reply(self, pid, agent, text):
@@ -1287,6 +1300,8 @@ class Board:
         above = lambda key, result: result if (key, result) not in knows or len(result) < 40 else "(it stands in full elsewhere in this text)"
         last("The owner did earlier", errands, 6, lambda e: "Y%d %s%s" % (e["num"], e["title"], ": " + above("Y%d" % e["num"], e["result"]) if e["result"] else ""), "owner")
         last("The owner decided", decisions, 12, lambda e: "D%d %s Answer: %s" % (e["num"], e["question"], above("D%d" % e["num"], e["answer"])), "owner")
+        if self.member(pid, agent)["kind"] != "local":
+            self.facts(pid, agent)["recalled"].update(("d:%d" % e["id"], 1) for e in decisions[-12:])
         # The owner's answers are also messages. Those that already stand with their question are left out here, and only those: a note the owner wrote stays.
         # Where the owner took a tick back, all of it stays, in its order: otherwise the last word would seem to be the old one.
         back = {m["body"].split()[0] for m in self.q("SELECT body FROM messages WHERE project=? AND sender='owner' AND body LIKE 'Y% is not done after all: %'", pid)}

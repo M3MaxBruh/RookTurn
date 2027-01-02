@@ -273,9 +273,24 @@ class Memory(unittest.TestCase):
         self.assertNotIn("amber cache", a1_storage)
 
         # Automatic context for director and worker never crosses projects.
+        # On a continuing conversation where D1/D2 were already delivered in mail, unchanged decisions do not repeat,
+        # while project notes and shared preferences still appear strictly within scope.
         with b.cond:
             b.add_todos(p1, "claude", [{"title": "Review storage engine and deploy day", "owner": "codex"}])
             b.add_todos(p2, "claude", [{"title": "Review storage engine and deploy day", "owner": "codex"}])
+            b1_cont = b.brief(p1, "claude")
+            self.assertIn("Memory for this task", b1_cont)
+            self.assertNotIn("cobalt archive", b1_cont)
+            self.assertIn("Harbor pier rule: never use orange", b1_cont)
+            self.assertIn("Write concise plain summaries", b1_cont)
+            self.assertNotIn("amber", b1_cont)
+            self.assertNotIn("Mesa canyon", b1_cont)
+
+            # On a fresh/cleared conversation, first recall surfaces matching project decisions strictly within scope.
+            for pid in (p1, p2):
+                for aid in ("claude", "codex"):
+                    b.drain(pid, aid)
+                    b.forget(pid, aid)
             b1_dir = b.brief(p1, "claude")
             b2_dir = b.brief(p2, "claude")
             b.run("UPDATE projects SET turn='codex' WHERE id IN (?,?)", p1, p2)
@@ -1128,6 +1143,69 @@ class Memory(unittest.TestCase):
         self.assertLessEqual(len(out_huge), memory.AGENT_SEARCH_TOTAL_CHARS)
         self.assertIn("[truncated]", out_huge)
         self.assertNotIn("TAIL_END", out_huge)
+
+    def test_auto_context_skip_recalled_and_phase_next_card_dedup(self):
+        b = self.b
+        pid, _ = self._make_project(b, "Harbor")
+        _, d1_id, _ = self._decide(b, pid, "claude", "Lantern fuel?", "Use whale-free solar lantern", ack=True)
+        _, d2_id, _ = self._decide(b, pid, "claude", "Dock timber?", "Use seasoned cedar planks", ack=True)
+        note = self._call(b, "add", {"scope": "project", "project": pid, "text": "Harbor note: inspect moorings weekly"})["item"]
+        glob = self._call(b, "add", {"scope": "global", "text": "Shared rule: keep diffs small"})["item"]
+
+        # Direct auto_context records only emitted items in shown_out and skips only matching (id, revision) decisions.
+        shown = []
+        with b.cond:
+            text1 = b.memory.auto_context(pid, "lantern timber", shown_out=shown)
+        self.assertIn("solar lantern", text1)
+        self.assertIn("cedar planks", text1)
+        self.assertEqual({r["id"] for r in shown}, {d1_id, d2_id, glob["id"]})
+
+        shown_all = []
+        with b.cond:
+            text1_all = b.memory.auto_context(pid, "lantern timber moorings", shown_out=shown_all)
+        self.assertIn("inspect moorings weekly", text1_all)
+        self.assertEqual({r["id"] for r in shown_all}, {d1_id, d2_id, note["id"], glob["id"]})
+
+        with b.cond:
+            text2 = b.memory.auto_context(
+                pid,
+                "lantern timber moorings",
+                skip_recalled={(d1_id, 1), (note["id"], 1), (glob["id"], 1)},
+            )
+        self.assertNotIn("solar lantern", text2)
+        self.assertIn("cedar planks", text2)
+        # Owner notes and shared preferences are never suppressed by skip_recalled.
+        self.assertIn("inspect moorings weekly", text2)
+        self.assertIn("keep diffs small", text2)
+
+        # Editing D1 increments its revision so old (d1_id, 1) no longer skips it.
+        self._call(b, "edit", {"scope": "project", "project": pid, "id": d1_id, "revision": 1, "text": "Use LED harbor beacons"})
+        with b.cond:
+            text3 = b.memory.auto_context(pid, "beacons", skip_recalled={(d1_id, 1)})
+        self.assertIn("LED harbor beacons", text3)
+
+        # Phase worker finishing Card 1 and moving directly to Card 2 does not repeat already-recalled D1/D2.
+        with b.cond:
+            b.drain(pid, "codex")
+            b.forget(pid, "codex")
+            b.phases.start(
+                pid,
+                "claude",
+                "Dock work",
+                [
+                    {"owner": "codex", "title": "Check lantern", "task": "Inspect solar lantern beacons", "files": [], "check": "OK"},
+                    {"owner": "codex", "title": "Check moorings", "task": "Inspect moorings", "files": [], "check": "OK"},
+                ],
+            )
+            card1_brief = b.brief(pid, "codex", why="card")
+            self.assertIn("LED harbor beacons", card1_brief)
+            self.assertIn("inspect moorings weekly", card1_brief)
+            b.start_todo(pid, "codex", 1)
+            next_card_out = b.finish_todo(pid, "codex", 1, "Checked lantern")
+            self.assertIn("Your next card:", next_card_out)
+            self.assertNotIn("LED harbor beacons", next_card_out)
+            self.assertIn("inspect moorings weekly", next_card_out)
+            self.assertIn("keep diffs small", next_card_out)
 
 
 if __name__ == "__main__":

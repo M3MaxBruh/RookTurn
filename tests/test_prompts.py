@@ -329,6 +329,36 @@ class Prompts(unittest.TestCase):
         with b.cond:
             self.assertEqual(b.approvals.of(pid, "gemini"), [])
 
+    def test_gemini_pending_edit_outside_workspace_in_shown_window(self):
+        lines = [
+            "Pending edit", "diff --git a/outside/tides.py b/outside/tides.py",
+            "- depth = 3", "+ depth = 5", "Reason: outside workspace",
+            "Accept this file edit?", "> 1. Yes, accept this change",
+            "  2. Yes, and always allow non-workspace access", "  3. No, reject this change",
+        ]
+        for reached in (False, True):
+            with self.subTest(reached=reached):
+                b, pid, _ = self.make_board("gemini")
+                b.hidden.link(pid, "gemini").shown = True
+                with b.cond:
+                    b.facts(pid, "gemini")["reached"] = reached
+                now = [2500.0]
+                before = len(self.notices)
+                self.feed(b, pid, "gemini", lines, now)
+                now[0] += A.STEADY + 0.2
+                self.tick(b, now)
+                self.feed(b, pid, "gemini", lines, now)
+                with b.cond:
+                    waits, _ = b.approvals.view(pid)
+                    self.assertEqual(len(waits), 1)
+                    card = waits[0]
+                    self.assertEqual((card["kind"], card["can"]), ("other", {"answer": False, "show": True}))
+                    self.assertIn("Accept this file edit?", card["text"])
+                self.assertEqual(len(self.notices), before + 1)
+                for answer in ("allow", "deny"):
+                    self.assertFalse(b.approvals.answer(pid, card["num"], answer, card["mark"])[0])
+                self.assertEqual(b.hidden.typed, [])
+
     def test_codex_input_never_triggers_false_card_and_real_prompts_still_work(self):
         # Codex input with Enter to send, Esc to cancel, both, none, wrapped lowercase & uppercase, numbered input.
         false_screens = [
