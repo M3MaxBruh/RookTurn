@@ -110,6 +110,53 @@ class Window(B.Flow):
         self.assertEqual(self.js("chatTest.reply()"), "206")
         follows()
 
+    def test_activity_refresh_keeps_the_last_message_visible(self):
+        import signal
+        self.new("claude")
+        post("/api/setup/done")
+        self.window()
+        self.addCleanup(self.srv.send_signal, signal.SIGCONT)
+        self.srv.send_signal(signal.SIGSTOP)
+        # A long clock beside a plan badge wraps the name. Replacing the cards
+        # must not briefly enlarge the conversation while the clocks are empty.
+        self.assertEqual(self.js("""(() => {
+            const p=state.projects[0], agent=p.agents.claude;
+            const talk=document.querySelector("#talk"), latest=document.querySelector("#latest");
+            const draft=document.querySelector("#notetext");
+            document.body.style.width="1250px";
+            p.turn="open";
+            p.roster=["claude","b","c","d","e","f","g"];
+            for(const id of p.roster){
+                p.agents[id]={...agent,id,label:id==="claude"?"Marigold Cypress":id,
+                    usage:"sample",clock:38000,running:false,state:"listening"};
+            }
+            state.usage={on:true,sources:{sample:{name:"Sample",state:"ok",windows:[],text:"92%"}}};
+            p.messages=[{id:501,created:1700000000,sender:"claude",kind:"tell",body:"Long reply. ".repeat(300)},
+                        {id:502,created:1700000001,sender:"system",body:"Someone opened the board."}];
+            selectProject(p.id);
+            draft.focus({preventScroll:true});
+            const last=talk.querySelector(".msg:last-child"), gap=()=>talk.scrollHeight-talk.clientHeight-talk.scrollTop;
+            window.refreshTest={frames:[],done:false};
+            let step=0;
+            function check(){
+                refreshTest.frames.push([gap(),latest.hidden,document.activeElement===draft,
+                    last===talk.querySelector(".msg:last-child")]);
+                if(++step===9){refreshTest.done=true;return}
+                if(step%2){
+                    p.agents.claude.activity="Reading "+step;
+                    selectProject(p.id);
+                }
+                requestAnimationFrame(check);
+            }
+            requestAnimationFrame(check);
+            return [talk.scrollTop>0,document.querySelectorAll("#clock .periods").length];
+        })()""".replace("\n", " ")), [True, 7])
+        self.assertTrue(until(lambda: self.js("refreshTest.done") is True, 4))
+        frames = self.js("refreshTest.frames")
+        for gap, hidden, focused, same in frames:
+            self.assertLessEqual(abs(gap), 1, frames)
+            self.assertTrue(hidden and focused and same, frames)
+
     def test_plan_rows_in_the_window(self):
         self.new("claude", "codex", "claude")
         post("/api/setup/done")

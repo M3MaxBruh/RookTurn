@@ -2,6 +2,10 @@
 
 The newest version is at the top. About RookTurn in the app's menu shows which one you have.
 
+## 0.15.1
+
+- If you’re at the bottom of a conversation, you stay there when an agent’s activity updates.
+
 ## 0.15.0
 
 - **Memory.** Open **Memory** in a project's **⋯** menu in the Mac app to search, edit, or forget answered decisions and notes without changing history. Click **Save to memory** on selected text, or **Share a copy** for **Settings → Memory**.

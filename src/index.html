@@ -2275,12 +2275,15 @@ function faces(p) {
       ${progress}</button>${badge}${tools}</div>`;
   }).join(""));
   updatePlans(p);
+  // Empty clocks can unwrap names and briefly enlarge the chat, clamping
+  // its scroll position. Fill them before focus or sizeSlots forces layout.
+  tick();
   if(replaced&&position){
     const face=$$(".face").find(el=>el.dataset.agent===position);
     const action=["web","plan","show","interrupt","reopen"].find(key=>key in focus.dataset);
     (action&&face?.parentElement.querySelector("[data-"+action+"]")||face)?.focus({preventScroll:true});
   }
-  sizeSlots();tick();
+  sizeSlots();
   const key=p.id+":"+p.turn;
   if(c._turn!==key){
     c._turn=key;
