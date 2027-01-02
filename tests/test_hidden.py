@@ -195,12 +195,46 @@ class Hidden(B.Flow):
 
     def test_a_view_closed_by_force_leaves_the_agent_running(self):
         """Terminal asks whether to end what runs in the window. Terminate there ends only the view."""
-        pid = self.new("claude", "codex"); mine = self.open(pid); starts, want = (self.term / "args-claude").read_text(), b"I am claude"
-        for force in ([signal.SIGHUP], [signal.SIGHUP, signal.SIGKILL], [signal.SIGKILL]):
-            child, fd = self.show(pid, "claude"); self.assertIn(want, self.read(fd, want)); want = b"half a li"; self.assertTrue(until(lambda: every()[pid]["agents"]["claude"]["shown"])); view = [v["pid"] for v in terminals.viewers(self.data / "run", pid)]; self.assertEqual(len(view), 1)
-            os.write(fd, b"half a li"); family = [child] + terminals.below(terminals.processes(), child); self.assertIn(view[0], family)
-            for s in force: terminals.signal_all([{"pid": k} for k in family], s)
-            self.shut(child, fd); self.assertTrue(until(lambda: not every()[pid]["agents"]["claude"]["shown"])); time.sleep(0.5); self.assertEqual(self.open(pid), mine); self.assertTrue(self.up(pid), every()[pid]["agents"])
+        import hidden
+        pid = self.new("claude", "codex")
+        mine = self.open(pid)
+        starts = (self.term / "args-claude").read_text()
+
+        def reopen(want):
+            # Keep the same rows so a resize cannot crop the pending line from the saved screen.
+            child, fd = self.show(pid, "claude", hidden.ROWS, hidden.COLS)
+            self.assertIn(want, self.read(fd, want))
+            self.assertTrue(until(lambda: every()[pid]["agents"]["claude"]["shown"]))
+            return child, fd
+
+        pending = b""
+        for fragment, force in [(b"half a li", [signal.SIGHUP]),
+                                (b"ne of", [signal.SIGHUP, signal.SIGKILL]),
+                                (b" input", [signal.SIGKILL])]:
+            child, fd = reopen(pending or b"I am claude")
+            view = terminals.viewers(self.data / "run", pid)
+            self.assertEqual(len(view), 1)
+            # A write can finish before the viewer forwards the keys. With local echo
+            # off, the new fragment must have come back through the keeper.
+            self.assertFalse(termios.tcgetattr(fd)[3] & termios.ECHO)
+            self.assertEqual(os.write(fd, fragment), len(fragment))
+            self.assertIn(fragment, self.read(fd, fragment))
+            pending += fragment
+            family = [child] + terminals.below(terminals.processes(), child)
+            self.assertIn(view[0]["pid"], family)
+            for sig in force:
+                terminals.signal_all([{"pid": k} for k in family], sig)
+            self.shut(child, fd)
+            self.assertTrue(until(lambda: not every()[pid]["agents"]["claude"]["shown"]))
+            self.assertEqual(self.open(pid), mine)
+            self.assertTrue(self.up(pid), every()[pid]["agents"])
+
+        # Reopen even after the last SIGKILL. The original agent must receive the line exactly once.
+        _, fd = reopen(pending)
+        os.write(fd, b"\r")
+        self.assertIn(b"You said " + pending, self.read(fd, b"You said " + pending))
+        self.assertEqual((self.term / "typed-claude").read_text(), f"half a line of input {hidden.COLS}x{hidden.ROWS}\n")
+        self.assertEqual(self.open(pid), mine)
         self.assertEqual((self.term / "args-claude").read_text(), starts)
 
     # ---------- an agent in a Terminal window of its own ----------
