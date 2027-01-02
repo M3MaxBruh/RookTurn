@@ -245,6 +245,8 @@ Always four, in this order: `claude`, `codex`, `gemini`, `grok`. An account's `i
 
 ### Internet for local agents
 
+Internet access defaults to off per project. A URL in Memory alone does not authorize a page request. When enabled, each local agent can make up to 10 searches and open up to 20 pages per turn.
+
 The owner can send `internet: true` with `POST /api/projects` or `POST /api/act/add-agent` (local agents only). The latter leaves the project as it is when the field is absent. Use `POST /api/act/internet` with `{project, on}` to switch an existing project on or off. Only a boolean counts. Board tools cannot change the switch.
 
 A project includes `internet: true` when enabled. It may include `web_activity`, up to 20 entries, newest first, in memory until the app quits. Text is for display only. A request can fail.
@@ -655,7 +657,8 @@ All of these take `project` (the project id) as well.
 | `/api/act/removal-plan` | | changes nothing. See Removing a project |
 | `/api/act/remove` | `close`, `token` optional | takes the project off the board. See Removing a project |
 
-Without `project`: `/api/projects` with `path`, `goal`, `agents`, `director` and `vault` (`true` creates one, see The vault) returns `{"id": 3}`;
+`POST /api/projects` takes `path`, `goal` and `agents`. For three or more agents, include `director`, the zero-based index of the agent who will direct the team. The optional booleans `internet` and `vault` both default to false. It returns the new project ID, for example `{"id": 3}`.
+
 `/api/restore-all`, with `conversation` and `seen` as for `reopen`, brings back every offline or failed agent in every project that is not paused and returns `{"restored": 4, "problems": []}`;
 `/api/setup/...`, `/api/accounts/...` and `/api/connections/...`: see Setup;
 `/api/choose-folder` returns `{"path": "..."}`.
@@ -712,7 +715,7 @@ It can be opened in Obsidian, but needs nothing from it. The owner chooses it wh
 - `opens` says what Open vault will do: `obsidian`, `obsidian_first` (Obsidian is on this Mac but has not opened this folder yet) or `finder` (there is no Obsidian).
 - `can.vault` and `can.open_vault`, with the reason in `why.vault` and `why.open_vault`, to show as it is.
 
-**Creating.** With a new project, send `vault: true`. The project, its AGENTS.md and the vault come together or not at all. Later it is `/api/act/vault`, at any time, also while agents work or work is paused. Both take a moment. The answer to `/api/act/vault` is
+**Creating.** The Mac app offers **Add a vault to this project** in the project’s **⋯** menu after creation. You can use `/api/act/vault` while agents are working or paused. The New project form omits `vault`. The API still accepts `vault: true` at creation to create the project, AGENTS.md and vault together. The answer to `/api/act/vault` is
 `{"name": "Harbor Notes Vault", "new": true, "todo": 12}`. `new` is false if the folder was there already, with its `Start here.md`: then it is used as it is. A folder of that name without that file is left alone, and the vault is called "Harbor Notes Vault 2". Nothing is ever overwritten.
 An error says why, and leaves nothing half done. An agent that is open already hears of a new vault with its next board call.
 

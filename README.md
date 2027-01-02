@@ -45,9 +45,9 @@ Download or clone this repository. In Terminal, go to its folder and type:
 open dist/RookTurn.app
 ```
 
-You can drag `dist/RookTurn.app` to your Applications folder. macOS does not stop an app that was built on the same Mac. Ordinary builds stay completely offline and use built-in search.
+You can drag `dist/RookTurn.app` to your Applications folder. macOS does not stop an app that was built on the same Mac. The default build uses built-in Memory search and downloads no helper. The app can still connect to services you use and check for updates.
 
-**Optional Kiroku search helper.** Built-in search works on its own with nothing extra to download. To bundle the optional Kiroku v1.4.13 light helper in a local build, place both pinned macOS archives named in `tools/kiroku.py` in a private folder outside this repository and run:
+**Optional Kiroku search helper.** Ordinary builds omit Kiroku. To check whether a copy includes it, choose **Show Package Contents** in Finder and look for `Contents/Helpers/kiroku`. To bundle the optional Kiroku v1.4.13 light helper in a local build, place both pinned macOS archives named in `tools/kiroku.py` in a private folder outside this repository and run:
 
 ```sh
 ROOKTURN_KIROKU_ARCHIVES="/absolute/path/to/folder" ./build.sh
@@ -148,8 +148,9 @@ Start the server in Ollama, LM Studio or oMLX. RookTurn finds it if it runs on t
 - The model must support tool calls.
 - Give it plenty of context. Ollama starts with 4k tokens on Macs with less memory, which is too short for this work. See [how to change it](https://docs.ollama.com/context-length).
 - Local agents can read, search and write files in the project folder. They cannot run commands. Internet access starts off for each project.
-- Tick **Allow local agents internet access** when you create a project, in its menu or when adding a local agent. This lets local agents read public web links from you, non-local agents, search results and links on pages they read. They can read text, HTML, JSON and XML. They cannot sign in or download files through these tools.
+- Tick **Allow local agents internet access** when you create a project, in its menu or when adding a local agent. This lets local agents read public web links from you, non-local agents, search results and links on pages they read. They can read text, HTML, JSON and XML. They cannot sign in or download files through these tools. A link in Memory alone never grants access.
 - For search, add a [Tavily API key](https://app.tavily.com/) once in **Settings → Web search**. RookTurn stores it in this Mac’s Keychain. This enables [basic search](https://docs.tavily.com/documentation/api-reference/endpoint/search) in every project where you allow internet access. Use a free account with paid usage disabled to avoid charges. **Tavily receives and may retain search words.** Keep private information out of searches. A model can make mistakes. Leave internet access off for sensitive work.
+- Each local agent can make up to 10 searches and open up to 20 pages per turn. **Remove key** stops Tavily searches across projects. To stop page requests too, turn off internet access in the project.
 - The globe on a local agent’s card shows its recent requests. The project menu shows the last 20 across the team since the app opened. These tools limit what RookTurn requests for a local agent. They cannot control other software, model servers or the internet access of other kinds of agents.
 
 Saved keys go in your Mac's Keychain. TensorFold's keys change with every model, so they are only kept in memory.
@@ -217,7 +218,7 @@ Your message reaches an agent after the step it is on, or at once if it is waiti
 
 A Codex agent in a Terminal window of its own gets your message when it next uses the board.
 
-**Conversation scrolling** follows new replies automatically from the start, including across long replies and window resizes. Scrolling up holds your place and shows **Jump to latest** in the Conversation header. Click it or scroll back to the bottom to resume following.
+**Conversation scrolling** follows new replies automatically from the start, including across long replies and window resizes. Scrolling up holds your place and shows **Jump to latest** in the Conversation header. Click it or scroll back to the bottom to resume following. If the message you were reading leaves the 200-message window, the oldest remaining message comes into view.
 
 ### When an agent runs out of usage
 
@@ -245,14 +246,14 @@ Long conversations fill up an agent’s context and use more of your plan. **Ref
 
 ### Memory
 
-RookTurn keeps a project memory for each active project and optional shared preferences for all projects. Viewing, searching, adding, editing, sharing, forgetting memories and switching Kiroku work only inside RookTurn's Mac app window over its private connection, not in a plain browser or over local HTTP.
+RookTurn can automatically recall earlier answers in the same project, including decisions made before you updated. Relevant text may go to your agents’ model providers or remote model servers. Keep secrets out of Memory. Use the Mac app to review or change memories. These controls use the app’s private connection. See [Security](SECURITY.md) for what other programs on your Mac can still read.
 
 - **Project memory.** Open a project's **⋯** menu and choose **Memory** to browse, search, add, edit or forget memories for that project. Answered board decisions appear here automatically, including after acknowledgement. Pending decisions, withdrawn decisions, approvals, personal To Dos and chats stay out.
-- **Forgetting vs. history.** Editing or forgetting a decision-backed memory changes only what agents remember. Historical decisions stay intact on the board.
+- **Edit or forget.** Changing a remembered answer affects future recall. The original decision stays in board history. Forgetting cannot retract text already sent to an agent.
 - **Save a selection.** Select text on a project's board and click **Save to memory** to save it as a note for that project.
-- **Shared preferences and separate rules.** **Settings → Memory** lists shared preferences available across every project. Clicking **Share a copy** on a project memory asks you to write and review only the wording you want every project to see. The original project, question, decision number and context never travel with the copy, and the original stays in its project. **My rules for every project** (`Settings → My rules`) stays separate and takes priority over memories.
-- **What agents receive.** Workers, local models, phase-card workers, report readers and directors receive a small, bounded, labelled background selection for their current task, scoped to their own project plus shared preferences. They can also call read-only `search_memory` for more. Your current rules, goal and project directions take priority, and a remembered answer never counts as approval or current permission. Memory text given to an agent is sent to its model provider or remote local-model server, so keep secrets out of memories.
-- **Built-in search and optional Kiroku.** Built-in native search runs by default and always handles automatic context and shared-preference search. If your local build includes the optional Kiroku v1.4.13 light helper, turn on **Use Kiroku for project searches** in **Settings → Memory** (off by default). Each explicit project search then runs Kiroku inside a strict macOS sandbox that can read required system libraries and write only inside its disposable temporary folder, indexing at most 100 current records from that project. Any helper error, timeout or concurrent edit falls back cleanly to built-in search.
+- **Shared preferences.** Choose **Share a copy** and write the wording you want all projects to see. Only that wording becomes a preference in **Settings → Memory**. You can edit or forget either copy independently. **My rules for every project** stays separate and takes priority.
+- **What agents receive.** RookTurn selects a few relevant project memories and shared preferences for the task. Agents can search for more with the read-only `search_memory` tool. Current instructions take priority. A remembered answer never grants permission.
+- **Search.** Built-in search is the default. It always handles automatic reminders and shared preferences. If available, **Use Kiroku for project searches** in **Settings → Memory** lets Kiroku rank results for explicit project searches by you or your agents. This switch starts off. Kiroku processes up to 100 records from that project in a temporary sandbox on your Mac. If it is unavailable or fails, built-in search takes over.
 
 ### Working folders for Gemini
 
@@ -301,7 +302,7 @@ When Claude, Codex, Grok or a model through OpenRouter wants to do something tha
 - The first time, Codex asks you to review its link to this app, and again if the command it runs changes. The card in For you lists the few keys to press in Codex's window. You don't need to run the command it shows.
 - Grok ends its turn after a no. RookTurn then tells it why, and it carries on with the rest. If its sign-in ends, follow the instructions in For you.
 - A model through OpenRouter asks the way Codex does, and needs the same review the first time. If OpenRouter refuses to go on, check For you for the reason and what to do next.
-- For background Gemini sessions managed by RookTurn, RookTurn recognizes current command-permission prompts, file-creation prompts and post-denial interruptions (when Gemini stops after you decline a tool call and waits for your next instruction). It alerts you in **For you** and with a Mac notification. A background agent opened with **Show** can sit behind other Mac windows, so those alerts still fire once and **Show** brings that window forward. Review and answer in Gemini's own window. RookTurn never auto-types, retries a declined action or grants blanket approval for Gemini prompts.
+- In managed background Gemini sessions, RookTurn can recognize command requests, file creation and edit prompts, and interruptions when Gemini needs instructions after a denial. Look for a Mac notification and a **For you** card with **Show**. This brings Gemini’s window forward even if it was behind another window. Review and answer there. RookTurn never types a reply or retries a declined action for you.
 - Folder-trust prompts match only explicit folder-trust wording and choices before an agent joins, never a command or file path.
 - During a phase, when an active worker waits on your approval or window input, RookTurn wakes the waiting director once with a safe member and card summary, never the raw command or screen text. No agent can decide for you.
 - Screen-based prompt alerts work only for background sessions managed by RookTurn. Agents launched in standalone Terminal windows (`"windows": true` or **Start in Terminal**) cannot be monitored. Prompt recognition follows current CLI layouts rather than every possible future layout. For unusually long requests or anything the app can't answer directly, click **Show** and review the request in the agent's own window.
@@ -316,7 +317,8 @@ Approvals are not a sandbox. Read [SECURITY.md](SECURITY.md) before you give age
 - **Tried with the real thing:** Claude, from start to finish. Codex's own tool too, but its approvals only with a stand-in for its model. oMLX was found and asked for its key, but no oMLX model has done work in this version yet.
 - **Grok has been tried briefly with one account.** Signing in worked, and it worked in a project. That account offered only Auto, where Grok picks the model itself. Approvals, effort and picking up a conversation were tried with its own tool, versions 2.0.25 and 1.0.116, and a stand-in for its model. We’ve seen a usage limit on one account. Other plans may report it differently.
 - **OpenRouter has only been tried with free models.** One did a small job from start to finish. Smaller ones can mix up the board's tools. Paid models, and running out of credit, have only been tried with a stand-in.
-- **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, Gemini's prompt alerts and extra working folders. The folder picker and live Gemini launches still need an owner trial. Optional Kiroku light search was tried only with synthetic records in a locked-down sandbox. They follow the makers' documents, but expect surprises, and please report them.
+- **Only tried against stand-ins:** Ollama, LM Studio, custom servers, TensorFold with a model loaded, Gemini's prompt alerts and extra working folders. The native folder picker and live Gemini launches with extra folders remain unverified.
+- **Search testing.** The Kiroku light helper was tested in a sandbox with fictional records on Apple silicon. A live Tavily search with a saved key remains unverified.
 - **Screen-based prompt alerts** wait a few seconds for a prompt to settle and recognize current CLI layouts rather than every possible layout. A tool update can change how prompts appear. Gemini prompts stay Show-only, and agents launched in standalone Terminal windows (`"windows": true` or **Start in Terminal**) cannot be monitored.
 - **Messages in the middle of work** have been tried with the real tools of Claude, Codex and Grok and stand-ins for their models, and since then with a real Claude, which answered in the middle of its work. A real Gemini did too, in one short trial, which also went through its folder question, Pause work, and Resume work with the same conversation.
 - **Pausing an agent in the middle of its work** has been tried with Codex's own tool and a stand-in for its model: it heard of the pause as soon as the command it was on had ended. For Grok it has only been tried with a stand-in.

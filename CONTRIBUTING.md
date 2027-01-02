@@ -14,19 +14,21 @@ tools/test.sh test_show         # only the tests with this in their name
 TEST_TIMES=1 tools/test.sh      # also shows each one as it ends, and how long it took
 ```
 
-Ordinary builds stay offline and need no Kiroku archives. To opt in locally to the pinned Kiroku v1.4.13 light helper, place both macOS archives listed in `tools/kiroku.py` in a private folder outside the repository and run:
+The default build downloads nothing and omits the optional Kiroku helper. To opt in locally to the pinned Kiroku v1.4.13 light helper, place both macOS archives listed in `tools/kiroku.py` in a private folder outside the repository and run:
 
 ```sh
 ROOKTURN_KIROKU_ARCHIVES="/absolute/path/to/folder" ./build.sh
 ```
 
-For `tools/release.py`, staging both archives in `Kiroku VERSION` inside the release folder opts that single version in. Never commit Kiroku archives or binaries to Git, and do not add implicit downloads to builds. `tools/kiroku-license.txt` holds Kiroku's MIT notice. Because the prebuilt light binary statically links third-party dependencies, audit and include all third-party dependency license notices before redistributing any build that bundles Kiroku.
+For `tools/release.py`, staging both archives in `Kiroku VERSION` inside the release folder opts that version in. An inherited `ROOKTURN_KIROKU_ARCHIVES` takes precedence. To omit the helper, leave the variable unset and the version folder absent. Check the final ZIP for the intended contents.
+
+Never commit Kiroku archives or binaries to Git, and do not add implicit downloads to builds. `tools/kiroku-license.txt` holds Kiroku's MIT notice. Because the prebuilt light binary statically links third-party dependencies, audit and include all third-party dependency license notices before redistributing any build that bundles Kiroku.
 
 Always run tests through `tools/test.sh`. Each test gets its own port and data folder. The tests use stand-ins for the agents and the models, so they need no account and spend nothing. They never use your real board.
 
 The tests that open and close windows (`test_terminals.py`, `test_hidden.py`, `test_window.py`) can fail now and then on a busy Mac. Run that one again by itself. If it still fails, open an issue with its whole output, your macOS and Python versions, and what else was running. When a window does not close, the output lists each process that was left; take out anything personal, such as your user name in a path.
 
-To see the page with made-up data, run `python3 tools/preview.py`. It needs no agents and changes nothing.
+To see the page with made-up data, run `python3 tools/preview.py`. It needs no agents and changes nothing. The sample omits Memory and web search state. The browser preview cannot exercise private Mac controls such as the Gemini folder picker.
 
 To try the whole app, also next to one you are using, build it and open a test copy:
 
