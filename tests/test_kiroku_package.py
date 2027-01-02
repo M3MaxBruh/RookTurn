@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import kiroku
 import release
 
+NOTICES_SHA256 = "a74f7e48654574ada693fee42640ca840ad7e46d57e71c3834bb56c2780e0e0e"
+
 
 class Package(unittest.TestCase):
     def setUp(self):
@@ -25,6 +27,44 @@ class Package(unittest.TestCase):
         self.contents = self.folder / "Contents"
         (self.contents / "Resources").mkdir(parents=True)
         self.archive = self.folder / kiroku.ARCHIVES["arm64"][0]
+        self.notices = self.contents / "Resources/kiroku-notices.txt"
+
+    def check_notice_changes(self, path, check):
+        original = path.read_bytes()
+        self.assertEqual(hashlib.sha256(original).hexdigest(), NOTICES_SHA256)
+        target = self.folder / "target.txt"
+        target.write_bytes(original)
+        with mock.patch.object(kiroku.subprocess, "run") as run:
+            for change in ("one byte", "missing", "symlink"):
+                with self.subTest(change=change):
+                    if change == "one byte":
+                        path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+                    elif change == "missing":
+                        path.unlink()
+                    else:
+                        path.symlink_to(target)
+                    with self.assertRaisesRegex(ValueError, "notice"):
+                        check()
+                    run.assert_not_called()
+        path.unlink()
+        target.unlink()
+        path.write_bytes(original)
+
+    def test_kiroku_package_rejects_bad_notice_source_before_assembly(self):
+        source = self.folder / "source.txt"
+        source.write_bytes(kiroku.NOTICES.read_bytes())
+        with mock.patch.object(kiroku, "NOTICES", source):
+            self.check_notice_changes(source, lambda: kiroku.assemble(self.folder, self.contents))
+        self.assertEqual(list((self.contents / "Resources").iterdir()), [])
+
+    def test_kiroku_package_never_follows_a_linked_notice_destination(self):
+        target = self.folder / "target.txt"
+        target.write_bytes(b"untouched")
+        self.notices.symlink_to(target)
+        with mock.patch.object(kiroku.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "notice"):
+            kiroku.assemble(self.folder, self.contents)
+        run.assert_not_called()
+        self.assertEqual(target.read_bytes(), b"untouched")
 
     def make_archive(self, *members, license_text=None):
         prefix = self.archive.name.removesuffix(".tar.gz") + "/"
@@ -125,6 +165,10 @@ class Package(unittest.TestCase):
         self.assertIn("--strict", calls[5])
         self.assertIn("--all-architectures", calls[5])
         self.assertEqual({c[3] for c in calls[-2:]}, {"arm64", "x86_64"})
+        self.assertEqual(self.notices.read_bytes(), kiroku.NOTICES.read_bytes())
+        self.check_notice_changes(self.notices, lambda: kiroku.verify(self.contents))
+        with mock.patch.object(kiroku, "run", run):
+            kiroku.verify(self.contents)
         notice = self.contents / "Resources/kiroku-license.txt"
         self.assertIn(b"Copyright (c) 2026 Kiroku Contributors", notice.read_bytes())
         self.assertTrue(notice.read_bytes().endswith(kiroku.LICENSE.read_bytes()))
@@ -140,7 +184,10 @@ class Package(unittest.TestCase):
         kiroku.verify(self.contents)
         helper = self.contents / "Helpers/kiroku"
         self.assertEqual(set(self.contents.rglob("*")), {helper, helper.parent, self.contents / "Resources",
-                                                        self.contents / "Resources/kiroku-license.txt"})
+                                                        self.contents / "Resources/kiroku-license.txt", self.notices})
+        self.assertEqual(self.notices.read_bytes(), kiroku.NOTICES.read_bytes())
+        self.check_notice_changes(self.notices, lambda: kiroku.verify(self.contents))
+        kiroku.verify(self.contents)
         with helper.open("r+b") as f:
             f.seek(1_000_000)
             byte = f.read(1)[0]

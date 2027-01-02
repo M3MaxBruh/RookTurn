@@ -22,11 +22,29 @@ ARCHIVES = {
     "x86_64": ("kiroku-v1.4.13-x86_64-apple-darwin.tar.gz", "a26e88d30070db499b1802c6d02142cde4fe0c0cc9583bf52a00c0ef34cfc73c"),
 }
 LICENSE = Path(__file__).with_name("kiroku-license.txt")
+NOTICES = Path(__file__).with_name("kiroku-notices.txt")
+NOTICES_SHA256 = "a74f7e48654574ada693fee42640ca840ad7e46d57e71c3834bb56c2780e0e0e"
 IDENTIFIER = "local.rookturn.kiroku"
 
 
+def read_notice(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Missing or non-regular Kiroku notice: " + path.name)
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise ValueError("Cannot read Kiroku notice: " + path.name) from error
+
+
+def dependency_notices():
+    data = read_notice(NOTICES)
+    if hashlib.sha256(data).hexdigest() != NOTICES_SHA256:
+        raise ValueError("Wrong SHA-256 for Kiroku dependency notices.")
+    return data
+
+
 def notice():
-    return ("Kiroku %s\n%s\n\n" % (VERSION, SOURCE)).encode() + LICENSE.read_bytes()
+    return ("Kiroku %s\n%s\n\n" % (VERSION, SOURCE)).encode() + read_notice(LICENSE)
 
 
 def binary(folder, arch):
@@ -47,7 +65,7 @@ def binary(folder, arch):
                 raise ValueError("Expected one regular file at " + wanted)
             return package.extractfile(found[0]).read()
 
-        if member("LICENSE-MIT", 4096) != LICENSE.read_bytes():
+        if member("LICENSE-MIT", 4096) != read_notice(LICENSE):
             raise ValueError("The Kiroku license does not match " + name)
         return member("kiroku", 20_000_000)
 
@@ -64,13 +82,19 @@ def check_archs(path, expected):
         raise ValueError("Unexpected processor types in " + path.name)
 
 
+def check_notices(contents):
+    resources = contents / "Resources"
+    if read_notice(resources / "kiroku-license.txt") != notice():
+        raise ValueError("Incorrect Kiroku notice.")
+    if read_notice(resources / "kiroku-notices.txt") != dependency_notices():
+        raise ValueError("Incorrect Kiroku dependency notices.")
+
+
 def verify(contents):
     helper = contents / "Helpers/kiroku"
-    license_file = contents / "Resources/kiroku-license.txt"
     if helper.is_symlink() or not helper.is_file() or not os.access(helper, os.X_OK):
         raise ValueError("Missing executable Kiroku helper.")
-    if license_file.is_symlink() or not license_file.is_file() or license_file.read_bytes() != notice():
-        raise ValueError("Missing or incorrect Kiroku notice.")
+    check_notices(contents)
     check_archs(helper, ARCHIVES)
     run("/usr/bin/codesign", "--verify", "--strict", "--all-architectures", helper)
     for arch in ARCHIVES:
@@ -83,6 +107,10 @@ def verify(contents):
 def assemble(folder, contents):
     if not folder.is_absolute():
         raise ValueError("Set ROOKTURN_KIROKU_ARCHIVES to an absolute folder path.")
+    notices = dependency_notices()
+    destination = contents / "Resources/kiroku-notices.txt"
+    if destination.is_symlink() or destination.exists():
+        raise ValueError("Kiroku dependency notices already exist in Resources.")
     with tempfile.TemporaryDirectory(dir=contents) as temp:
         slices = []
         for arch in ARCHIVES:
@@ -93,10 +121,13 @@ def assemble(folder, contents):
         helper = Path(temp) / "kiroku"
         run("/usr/bin/lipo", "-create", *slices, "-output", helper)
         helper.chmod(0o755)
-        run("/usr/bin/codesign", "--force", "--sign", "-", "--identifier", IDENTIFIER, "--options", "runtime", helper)
-        (contents / "Helpers").mkdir()
         with (contents / "Resources/kiroku-license.txt").open("xb") as f:
             f.write(notice())
+        with destination.open("xb") as f:
+            f.write(notices)
+        check_notices(contents)
+        run("/usr/bin/codesign", "--force", "--sign", "-", "--identifier", IDENTIFIER, "--options", "runtime", helper)
+        (contents / "Helpers").mkdir()
         helper.rename(contents / "Helpers/kiroku")
     verify(contents)
 

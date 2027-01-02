@@ -20,9 +20,11 @@ The default build downloads nothing and omits the optional Kiroku helper. To opt
 ROOKTURN_KIROKU_ARCHIVES="/absolute/path/to/folder" ./build.sh
 ```
 
-For `tools/release.py`, staging both archives in `Kiroku VERSION` inside the release folder opts that version in. An inherited `ROOKTURN_KIROKU_ARCHIVES` takes precedence. To omit the helper, leave the variable unset and the version folder absent. Check the final ZIP for the intended contents.
+The public 0.15.1 ZIP includes Kiroku for explicit project searches. It is off by default. For `tools/release.py`, staging both archives in `Kiroku VERSION` inside the release folder opts that version in. An inherited `ROOKTURN_KIROKU_ARCHIVES` takes precedence. To omit the helper, leave the variable unset and the version folder absent.
 
-Never commit Kiroku archives or binaries to Git, and do not add implicit downloads to builds. `tools/kiroku-license.txt` holds Kiroku's MIT notice. Because the prebuilt light binary statically links third-party dependencies, audit and include all third-party dependency license notices before redistributing any build that bundles Kiroku.
+Keep archives and binaries out of Git and keep builds offline. When the helper changes, verify both Mac archives against the upstream release. Review the pinned source, lockfile, native code and Rust runtime for both targets. Update `tools/kiroku-license.txt`, `tools/kiroku-notices.txt`, the archive and notice hashes in `tools/kiroku.py` and the expected notice hash in `tests/test_kiroku_package.py` together. Include required attributions, license texts and source access for the new versions.
+
+With `ROOKTURN_KIROKU_ARCHIVES` set, run `tools/test.sh test_kiroku_package` to check both real slices and the packaging safeguards. Before distributing a bundled build, verify that the final ZIP contains `Contents/Helpers/kiroku` and both `kiroku-license.txt` and `kiroku-notices.txt` in `Contents/Resources`.
 
 Always run tests through `tools/test.sh`. Each test gets its own port and data folder. The tests use stand-ins for the agents and the models, so they need no account and spend nothing. They never use your real board.
 
@@ -54,7 +56,7 @@ It opens a window called RookTurn TEST with two made-up projects, two approvals 
 | `src/memory.py`, `src/memory_text.py`, `src/kiroku_search.py` | project and global memory store, text validation, built-in search and optional sandboxed Kiroku ranking |
 | `src/phases.py`, `src/changes.py`, `src/claims.py` | parallel phases, file claims and review comparison |
 | `src/vault.py` | optional per-project Markdown vault |
-| `tools/kiroku.py`, `tools/kiroku-license.txt` | opt-in offline verification and packaging of the pinned Kiroku light helper |
+| `tools/kiroku.py`, `tools/kiroku-license.txt`, `tools/kiroku-notices.txt` | offline verification and packaging of the pinned Kiroku light helper and its notices |
 | `src/terminals.py` | finding and ending exactly the right processes |
 | `src/connections.py`, `src/local_agent.py`, `src/web.py` | local models and per-project internet access |
 | `src/accounts.py`, `src/catalog.py` | sign-in checks, and the models and effort levels to choose from |

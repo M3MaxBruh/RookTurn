@@ -7,6 +7,7 @@ The newest version is at the top. About RookTurn in the app's menu shows which o
 Since 0.13.1, RookTurn can recall earlier decisions and keep your place in Conversation.
 
 - Open **Memory** in the project’s **⋯** menu to review answers, save notes or share a separate copy across projects. Agents can automatically receive relevant past answers. Their model providers may see them too. Memories never grant permission.
+- The 0.15.1 ZIP includes Kiroku for explicit project searches. Kiroku is off by default, so RookTurn uses built-in search.
 - Internet access for local agents starts off in each project. Turn it on to open public links. Search requires a Tavily key. Tavily receives your search words.
 - Choose trusted **Working folders** for Gemini’s next start. For recognized prompts in background Gemini sessions, click **Show** and answer in Gemini.
 - The last line stays visible as agent activity changes. Scroll up to read earlier messages and use **Jump to latest** to return.

@@ -29,6 +29,8 @@ You can download the finished app or build it yourself. The download keeps itsel
 
 ### Download it
 
+The 0.15.1 ZIP includes Kiroku for explicit project searches. RookTurn uses built-in search by default. To try Kiroku, turn on **Use Kiroku for project searches** in **Settings → Memory**. Automatic reminders and shared preferences always use built-in search.
+
 1. Get `RookTurn-VERSION.zip` from the [newest release](https://github.com/M3MaxBruh/RookTurn/releases/latest) and unpack it by double-click.
 2. Drag RookTurn to your Applications folder. Do this before you open it: from the downloads folder, macOS may run it in a temporary place, and there it cannot update itself.
 3. Open it. macOS stops it, because the app is not notarized: nobody at Apple has checked it. Close the warning. Do not choose Move to Trash.
@@ -47,13 +49,13 @@ open dist/RookTurn.app
 
 You can drag `dist/RookTurn.app` to your Applications folder. macOS does not stop an app that was built on the same Mac. The default build uses built-in Memory search and downloads no helper. The app can still connect to services you use and check for updates.
 
-**Optional Kiroku search helper.** Ordinary builds omit Kiroku. To check whether a copy includes it, choose **Show Package Contents** in Finder and look for `Contents/Helpers/kiroku`. To bundle the optional Kiroku v1.4.13 light helper in a local build, place both pinned macOS archives named in `tools/kiroku.py` in a private folder outside this repository and run:
+**Optional Kiroku search helper.** To include [Kiroku v1.4.13](https://github.com/GBMilady/kiroku/releases/tag/v1.4.13) in a local build, place both light macOS archives listed in `tools/kiroku.py` in a private folder outside this repository. Then run this command.
 
 ```sh
 ROOKTURN_KIROKU_ARCHIVES="/absolute/path/to/folder" ./build.sh
 ```
 
-`tools/kiroku.py` checks each archive's SHA-256 digest and MIT license before packaging `Contents/Helpers/kiroku`. Kiroku is MIT-licensed (`tools/kiroku-license.txt`), and its prebuilt light binary statically links third-party dependencies. Audit and include all required third-party license notices before redistributing any build that includes Kiroku.
+The build checks the archive hashes, Kiroku’s MIT license and the dependency notices. To check a copy in Finder, choose **Show Package Contents**. Bundled builds contain `Contents/Helpers/kiroku` and two files under `Contents/Resources`, [kiroku-license.txt](tools/kiroku-license.txt) and [kiroku-notices.txt](tools/kiroku-notices.txt).
 
 ### The first time
 
